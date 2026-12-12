@@ -19,15 +19,21 @@ public actor Qwen {
             throw Failure("Scarica Qwen nelle impostazioni di FRB AI.")
         }
         try Task.checkCancellation()
-        guard os_proc_available_memory() > 1_300_000_000 else {
-            throw Failure("Memoria disponibile insufficiente. Chiudi altre app e riprova.")
-        }
         running = true
         defer { running = false }
         var params = llama_model_default_params()
+        params.use_mmap = true
         #if targetEnvironment(simulator)
-        params.n_gpu_layers = 0
+        let lowMemory = true
+        #else
+        let available = os_proc_available_memory()
+        guard available == 0 || available > 512_000_000 else {
+            throw Failure("Memoria disponibile insufficiente. Chiudi altre app e riprova. Qwen resta installato.")
+        }
+        let lowMemory = available <= 1_300_000_000
         #endif
+        // CPU inference can page file-backed weights in without allocating a GPU copy.
+        if lowMemory { params.n_gpu_layers = 0 }
         guard let model = llama_model_load_from_file(file.path, params) else {
             throw Failure("Impossibile aprire Qwen. Verifica il modello nelle impostazioni.")
         }
@@ -35,6 +41,7 @@ public actor Qwen {
         var config = llama_context_default_params()
         config.n_ctx = 4096
         config.n_batch = 256
+        if lowMemory { config.n_ubatch = 64 }
         guard let ctx = llama_init_from_model(model, config), let vocab = llama_model_get_vocab(model) else {
             throw Failure("Memoria insufficiente per avviare Qwen.")
         }
