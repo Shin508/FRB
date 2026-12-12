@@ -1,0 +1,135 @@
+import Foundation
+import Combine
+
+struct ProfileDetails: Codable, Equatable {
+    var firstName = ""
+    var lastName = ""
+    var schoolClass = ""
+    var photo: Data?
+
+    var trimmed: Self {
+        Self(firstName: firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+             lastName: lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+             schoolClass: schoolClass.trimmingCharacters(in: .whitespacesAndNewlines),
+             photo: photo)
+    }
+
+    var initials: String {
+        let clean = trimmed
+        return (String(clean.firstName.prefix(1)) + String(clean.lastName.prefix(1))).uppercased()
+    }
+
+    func validated() throws -> Self {
+        let clean = trimmed
+        guard !clean.firstName.isEmpty, !clean.lastName.isEmpty, !clean.schoolClass.isEmpty else {
+            throw FRBError("Inserisci nome, cognome e classe.")
+        }
+        return clean
+    }
+}
+
+struct LocalAccount: Codable, Equatable {
+    let email: String
+    var details: ProfileDetails
+    // nil means the initial tour is complete.
+    var tutorialStep: Int? = 0
+
+    init(email: String, details: ProfileDetails) throws {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.validEmail(address) else {
+            throw FRBError("Inserisci un indirizzo email valido, ad esempio nome@scuola.it.")
+        }
+        self.email = address
+        self.details = try details.validated()
+    }
+
+    static func validEmail(_ address: String) -> Bool {
+        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, address.utf8.count <= 254, parts[0].utf8.count <= 64,
+              !parts[0].hasPrefix("."), !parts[0].hasSuffix("."), !parts[0].contains("..") else { return false }
+        let pattern = #"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}\z"#
+        return address.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
+@MainActor
+final class AccountSession: ObservableObject {
+    enum State: Equatable {
+        case registration
+        case active(LocalAccount)
+        case signingOut
+        case unavailable
+    }
+
+    @Published private(set) var state: State = .registration
+    private let file: URL
+
+    init(file: URL) {
+        self.file = file
+        reload()
+    }
+
+    static func start() -> AccountSession {
+        #if DEBUG
+        if FRBApp.testing {
+            let testID = ProcessInfo.processInfo.environment["FRB_ACCOUNT_TEST"].flatMap { UUID(uuidString: $0) }
+            let url = URL.temporaryDirectory.appendingPathComponent((testID ?? UUID()).uuidString + ".plist")
+            let session = AccountSession(file: url)
+            if testID == nil {
+                let details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "3A")
+                try? session.register(email: "ada@example.org", details: details)
+                try? session.setTutorialStep(nil)
+            }
+            return session
+        }
+        #endif
+        return AccountSession(file: URL.applicationSupportDirectory.appendingPathComponent("FRBProfile.plist"))
+    }
+
+    func reload() {
+        do {
+            let data = try Data(contentsOf: file)
+            state = .active(try PropertyListDecoder().decode(LocalAccount.self, from: data))
+        } catch CocoaError.fileReadNoSuchFile {
+            state = .registration
+        } catch {
+            // Never replace a temporarily inaccessible profile with a new one.
+            state = .unavailable
+        }
+    }
+
+    func register(email: String, details: ProfileDetails) throws {
+        guard case .registration = state else { throw FRBError("Profilo già presente.") }
+        try save(LocalAccount(email: email, details: details))
+    }
+
+    func update(_ details: ProfileDetails) throws {
+        guard case .active(var account) = state else { throw FRBError("Profilo non disponibile.") }
+        account.details = try details.validated()
+        try save(account)
+    }
+
+    func setTutorialStep(_ step: Int?) throws {
+        guard case .active(var account) = state else { throw FRBError("Profilo non disponibile.") }
+        account.tutorialStep = step
+        try save(account)
+    }
+
+    private func save(_ account: LocalAccount) throws {
+        let directory = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let data = try PropertyListEncoder().encode(account)
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        state = .active(account)
+    }
+
+    func signOut() throws {
+        guard case .active = state else { return }
+        try FileManager.default.removeItem(at: file)
+        state = .signingOut
+    }
+
+    func finishSignOut() {
+        if case .signingOut = state { state = .registration }
+    }
+}

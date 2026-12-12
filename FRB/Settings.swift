@@ -29,6 +29,7 @@ struct SettingsView:View {
                 }
             }
             Section("Preferenze") {
+                ProfileLink(showName: true)
                 Picker(selection:$theme) {
                     ForEach(["Automatico","Chiaro","Scuro"],id:\.self) { Text($0) }
                 } label: { SettingsLabel("Aspetto","circle.lefthalf.filled",.indigo) }

@@ -13,6 +13,7 @@ import AppIntents
         #endif
     }
     @UIApplicationDelegateAdaptor(PushDelegate.self) var delegate
+    @StateObject private var account = AccountSession.start()
     @StateObject var agenda = Agenda()
     @StateObject var sync = CircularSync.shared
     @AppStorage("theme") var theme = "Automatico"
@@ -24,13 +25,14 @@ import AppIntents
             AppGate()
                 .background(KeyboardDismissal())
                 .scrollDismissesKeyboard(.interactively)
-                .environmentObject(agenda).environmentObject(sync)
+                .environmentObject(agenda).environmentObject(sync).environmentObject(account)
                 .environment(\.locale,Locale(identifier:"it_IT")).environment(\.timeZone,SchoolTime.calendar.timeZone)
                 .preferredColorScheme(theme == "Automatico" ? nil : (theme == "Scuro" ? .dark:.light))
         }.modelContainer(for:[SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self],inMemory:Self.testing)
     }
 }
 struct AppGate: View {
+    @EnvironmentObject private var session: AccountSession
     @Environment(\.scenePhase) var phase
     @AppStorage("lock") var lock = false
     @State private var showingBrand = !FRBApp.testing
@@ -40,7 +42,7 @@ struct AppGate: View {
     @State var error = ""
     var body: some View {
         ZStack {
-            if !lock || unlocked { RootTabs(pendingRoute: $pendingRoute) }
+            if !lock || unlocked { accountContent }
             else {
                 VStack(spacing:18) {
                     Image(systemName:"lock.fill").font(.largeTitle)
@@ -81,6 +83,35 @@ struct AppGate: View {
         }
         .onChange(of:lock) { _,value in
             if value { WidgetData.defaults?.removeObject(forKey:"week"); WidgetCenter.shared.reloadAllTimelines() }
+        }
+    }
+
+    @ViewBuilder private var accountContent: some View {
+        switch session.state {
+        case .unavailable:
+            ContentUnavailableView {
+                Label("Profilo non disponibile", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text("Non riesco a leggere il profilo salvato. Sblocca il dispositivo e riprova.")
+            } actions: {
+                Button("Riprova") { session.reload() }
+            }
+        case .registration:
+            AccountForm(account: nil)
+        case .active(let account):
+            if let step = account.tutorialStep {
+                AppTutorial(firstName: account.details.firstName, start: step, save: session.setTutorialStep)
+            } else {
+                RootTabs(pendingRoute: $pendingRoute)
+            }
+        case .signingOut:
+            ProgressView("Disconnessione in corso…")
+                .tint(.indigo)
+                .task {
+                    pendingRoute = nil
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    session.finishSignOut()
+                }
         }
     }
 }

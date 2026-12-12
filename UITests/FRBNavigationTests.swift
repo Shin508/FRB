@@ -1,6 +1,60 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    func testRegistrationTutorialProfileAndSignOut() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launchEnvironment["FRB_ACCOUNT_TEST"] = UUID().uuidString
+        app.launch()
+        let email = app.textFields["account.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        func enter(_ id: String, _ text: String) {
+            let field = app.textFields["account." + id]
+            field.tap()
+            field.typeText(text)
+        }
+        enter("email", "anna")
+        enter("firstName", "Anna")
+        XCTAssertTrue(app.staticTexts["Inserisci un indirizzo email valido."].exists)
+        email.tap()
+        email.typeText("@example.org")
+        enter("lastName", "Rossi")
+        enter("schoolClass", "3B\n")
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(app.staticTexts["La tua giornata"].waitForExistence(timeout: 5))
+        app.buttons["Avanti"].tap()
+        XCTAssertTrue(app.staticTexts["Dalla scuola alla classe"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Dalla scuola alla classe"].waitForExistence(timeout: 8))
+        app.buttons["Indietro"].tap()
+        for _ in 1..<8 { app.buttons["Avanti"].tap() }
+        app.buttons["Inizia"].tap()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        let profile = app.buttons["openProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        XCTAssertTrue(app.staticTexts["profileEmail"].waitForExistence(timeout: 5))
+        XCTAssertFalse(email.exists)
+        enter("schoolClass", "S\n")
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        profile.tap()
+        XCTAssertEqual(app.textFields["account.schoolClass"].value as? String, "3BS")
+        app.buttons["Esci dall’account"].tap()
+        app.buttons["Esci"].tap()
+        XCTAssertTrue(email.waitForExistence(timeout: 6))
+        enter("email", "luca@example.org")
+        enter("firstName", "Luca")
+        enter("lastName", "Bianchi")
+        enter("schoolClass", "2A\n")
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(app.staticTexts["La tua giornata"].waitForExistence(timeout: 5))
+    }
+
     func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest","-AppleLanguages","(it)","-AppleLocale","it_IT"]

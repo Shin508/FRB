@@ -21,8 +21,16 @@ Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e X
 
 1. Estrai lo ZIP e apri FRB.xcodeproj su un Mac con Xcode 16 o successivo e un runtime simulatore iOS 17 o successivo. Xcode 26 con SDK iOS 26 abilita anche il codice per le superfici Liquid Glass.
 2. Seleziona lo schema condiviso FRB e un simulatore iPhone. Usa Product → Test per le suite e Product → Run per aprire l’app.
-3. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
+3. Al primo avvio crea il profilo e completa la guida. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
 4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
+
+## Profilo locale
+
+Inserisci email, nome, cognome e classe. Puoi scegliere una foto dalla libreria oppure usare le iniziali. Con **INVIO** salvi il profilo sul dispositivo e inizi il tutorial. Se chiudi l’app, riparti dal passaggio raggiunto. Dopo **Inizia** accedi direttamente all’app agli avvii successivi.
+
+Il cerchio in alto a sinistra su **Oggi** apre il profilo. Puoi anche raggiungerlo da **Scuola → Impostazioni**. Puoi cambiare i dati e la foto, tranne l’email, e rivedere la guida. L’app controlla il formato dell’email senza verificare la proprietà della casella. Il profilo non richiede un server ed è indipendente dall’accesso Google.
+
+**Esci dall’account** chiede conferma e rimuove il profilo locale, la foto e i progressi della guida. Il prossimo profilo riparte dalla registrazione e dal tutorial. L’archivio scolastico, le chat, le preferenze e i collegamenti, inclusi Gmail e i calendari, restano sul dispositivo e sono accessibili al nuovo profilo. Usa questa funzione su un dispositivo personale.
 
 ## Gmail su iPhone e iPad
 

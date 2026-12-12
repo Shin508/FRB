@@ -5,6 +5,78 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    func testAccountValidation() throws {
+        let details = ProfileDetails(firstName: "  Anna ", lastName: "D’Angelo", schoolClass: " 4 B ")
+        let account = try LocalAccount(email: " anna.rossi+classe@liceo.scuola.it ", details: details)
+        XCTAssertEqual(account.email, "anna.rossi+classe@liceo.scuola.it")
+        XCTAssertEqual(account.details.firstName, "Anna")
+        XCTAssertEqual(account.details.schoolClass, "4 B")
+        XCTAssertEqual(account.details.initials, "AD")
+        for invalid in ["", "a", "@scuola.it", "a@scuola", ".a@scuola.it", "a..b@scuola.it", "a@scuola..it",
+                        "a b@scuola.it", "a@@scuola.it", "a@-scuola.it", "a@scuola-.it", "a@scuola.1"] {
+            XCTAssertThrowsError(try LocalAccount(email: invalid, details: details), invalid)
+        }
+        let fields: [WritableKeyPath<ProfileDetails, String>] = [\.firstName, \.lastName, \.schoolClass]
+        for key in fields {
+            var incomplete = details
+            incomplete[keyPath: key] = " \n"
+            XCTAssertThrowsError(try LocalAccount(email: account.email, details: incomplete))
+        }
+    }
+
+    @MainActor func testAccountLifecycle() throws {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let session = AccountSession(file: file)
+        XCTAssertEqual(session.state, .registration)
+        let email = "anna@example.org"
+        let details = ProfileDetails(firstName: "Anna", lastName: "Verdi", schoolClass: "3C", photo: Data([1, 2]))
+        var expected = try LocalAccount(email: email, details: details)
+        try session.register(email: email, details: details)
+        XCTAssertEqual(session.state, .active(expected))
+        XCTAssertThrowsError(try session.register(email: "other@example.org", details: details))
+        try session.setTutorialStep(3)
+        expected.tutorialStep = 3
+        let reopened = AccountSession(file: file)
+        XCTAssertEqual(reopened.state, .active(expected))
+        try reopened.setTutorialStep(nil)
+        expected.tutorialStep = nil
+        expected.details = ProfileDetails(firstName: "Anita", lastName: "Rossi", schoolClass: "4B")
+        try reopened.update(expected.details)
+        XCTAssertEqual(AccountSession(file: file).state, .active(expected))
+        try reopened.signOut()
+        XCTAssertEqual(reopened.state, .signingOut)
+        XCTAssertEqual(AccountSession(file: file).state, .registration)
+        reopened.finishSignOut()
+        try reopened.register(email: "nuovo@example.org", details: expected.details)
+        guard case .active(let new) = reopened.state else { return XCTFail("Profilo assente") }
+        XCTAssertEqual(new.tutorialStep, 0)
+        XCTAssertEqual(new.email, "nuovo@example.org")
+        XCTAssertNil(new.details.photo)
+    }
+
+    @MainActor func testUnreadableProfileIsNotOverwritten() throws {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let invalid = Data([0, 1, 2])
+        try invalid.write(to: file)
+        let session = AccountSession(file: file)
+        XCTAssertEqual(session.state, .unavailable)
+        let details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "2A")
+        XCTAssertThrowsError(try session.register(email: "ada@example.org", details: details))
+        XCTAssertEqual(try Data(contentsOf: file), invalid)
+    }
+
+    func testProfileThumbnail() throws {
+        XCTAssertThrowsError(try ProfilePhoto.thumbnail(Data()))
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 360)).pngData { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 720, height: 360))
+        }
+        let image = try XCTUnwrap(UIImage(data: ProfilePhoto.thumbnail(source)))
+        XCTAssertEqual(image.size, CGSize(width: 512, height: 256))
+    }
+
     func testAgendaRequestsBypassQwen() throws {
         let calendar = SchoolTime.calendar
         let now = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:12,hour:15)))

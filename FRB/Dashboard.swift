@@ -82,6 +82,7 @@ struct Dashboard: View {
         .buttonStyle(SchoolPressStyle())
         .navigationTitle("Oggi")
         .toolbar {
+            ToolbarItem(placement:.topBarLeading) { ProfileLink() }
             ToolbarItem(placement:.topBarTrailing) {
                 NavigationLink { DashboardSettings() } label: { Image(systemName:"slider.horizontal.3") }
                     .accessibilityLabel("Personalizza Oggi")
