@@ -5,6 +5,45 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    func testInstalledModelSurvivesCleanupAndReopening() throws {
+        let fm = FileManager.default
+        let folder = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("current.part")
+        let old = folder.appendingPathComponent("old.gguf")
+        try Data([0]).write(to: old)
+        let destination = URL(string: "current.gguf", relativeTo: folder)!
+        let reopened = URL(fileURLWithPath: destination.path)
+        for data in [Data([1, 2]), Data([3, 4])] {
+            try data.write(to: source)
+            try ModelFiles.installVerifiedFile(source, at: destination, expectedBytes: 2)
+            XCTAssertFalse(fm.fileExists(atPath: old.path))
+            XCTAssertFalse(fm.fileExists(atPath: source.path))
+            XCTAssertTrue(ModelFiles.installed(at: reopened, expectedBytes: 2))
+            XCTAssertFalse(ModelFiles.installed(at: reopened, expectedBytes: 3))
+            XCTAssertEqual(try Data(contentsOf: reopened), data)
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    func testRealQwenDownloadAndAnswer() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FRB_TEST_QWEN"] == "1")
+        let fm = FileManager.default
+        let directory = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        let (file, response) = try await URLSession.shared.download(from: ModelFiles.remote)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        try fm.moveItem(at: file, to: directory.appendingPathComponent(ModelFiles.partial.lastPathComponent))
+        try await ModelFiles.verifyAndPromote(in: directory) { _ in }
+        let reopened = URL(fileURLWithPath: directory.path).appendingPathComponent(ModelFiles.model.lastPathComponent)
+        XCTAssertTrue(ModelFiles.installed(at: reopened))
+        let answer = try await FRBAI.generate("Rispondi solo con il numero. Quanto fa 2 + 2?", file: reopened)
+        XCTAssertFalse(answer.isEmpty)
+    }
+    #endif
+
     func testLocalRetrievalPrefersMatchingPassageAndKeepsSource() {
         let url = URL(string: "https://scuola.example/18")!
         let unrelated = SchoolPassage(title: "Circolare 17", body: "Laboratorio di chimica")
