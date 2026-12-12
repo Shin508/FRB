@@ -253,7 +253,7 @@ struct BulletinDetail: View {
                     }
                 }
                 Section("Analisi AI") {
-                    NavigationLink("Chiedi a FRB AI") { AssistantView(bulletin: item) }
+                    NavigationLink("Chiedi a Francesco Redi") { AssistantView(bulletin: item) }
                     if !row.summary.isEmpty { Text(row.summary).textSelection(.enabled) }
                     Button("Analizza testo e PDF salvati") { generate(item,message:false) }.disabled(busy || item.body.isEmpty)
                 }

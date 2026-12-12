@@ -266,7 +266,7 @@ async def mail_device(item: MailDevice):
     except (OSError, KeyError, ValueError, httpx.HTTPError):
         raise HTTPException(503, "Verifica le credenziali Gmail del servizio")
     if account["emailAddress"].casefold() != address:
-        raise HTTPException(409, "La casella del servizio è diversa da quella collegata in FRB")
+        raise HTTPException(409, "La casella del servizio è diversa da quella collegata in Francesco Redi")
     with connect(DB) as db:
         db.execute("""INSERT INTO mail_devices VALUES(?,?,?,?) ON CONFLICT(token) DO UPDATE SET
                    address=excluded.address,cursor=excluded.cursor,checked=excluded.checked
@@ -286,7 +286,7 @@ async def push_test(item: PushTest):
                               (item.token, item.token)).fetchone()
     if not enrolled:
         raise HTTPException(404, "Dispositivo non iscritto")
-    notice = {"aps":{"alert":{"title":"FRB","body":"La notifica di prova è arrivata."},"sound":"default"}}
+    notice = {"aps":{"alert":{"title":"Francesco Redi","body":"La notifica di prova è arrivata."},"sound":"default"}}
     try:
         async with httpx.AsyncClient(http2=True, timeout=15) as client:
             result = await deliver(client, item.token, "stefy-test", notice)

@@ -7,12 +7,32 @@ struct ActionDraft: Decodable, Identifiable {
     let kind: String, title: String, when: String, notes: String
 }
 
+struct ChatSummary: Identifiable {
+    let id: String
+    let title: String
+    let date: Date
+
+    // Input is sorted by date. A follow-up moves its chat back to the top.
+    static func recent(_ lines: [ChatLine], matching query: String = "") -> [Self] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = Dictionary(grouping: lines) { $0.conversationID ?? "precedente" }
+        return groups.compactMap { id, messages -> Self? in
+            guard let first = messages.first(where: { $0.role == "user" }),
+                  let last = messages.last,
+                  term.isEmpty || messages.contains(where: { $0.text.localizedCaseInsensitiveContains(term) })
+            else { return nil }
+            return Self(id: id, title: String(first.text.prefix(100)), date: last.date)
+        }.sorted { $0.date > $1.date }
+    }
+}
+
 struct AssistantView: View {
     let bulletin: Bulletin?
     init(bulletin: Bulletin? = nil) { self.bulletin = bulletin }
     private var activeBulletin: Bulletin? {
-        if let source = lines.first?.bulletinSource { return circulars.first { $0.source == source }?.value ?? bulletin }
-        return lines.isEmpty ? bulletin : nil
+        guard let first = lines.first else { return bulletin }
+        guard let source = first.bulletinSource else { return nil }
+        return circulars.first { $0.source == source }?.value ?? (bulletin?.id == source ? bulletin : nil)
     }
     @Environment(\.modelContext) private var db
     @EnvironmentObject private var agenda: Agenda
@@ -23,7 +43,7 @@ struct AssistantView: View {
     @Query private var books: [CollectionBook]
     @Query private var files: [SchoolFile]
     @AppStorage("stefyLocalContext") private var includeContext = false
-    @AppStorage("retain") private var retention = 0
+    @AppStorage("retain") private var retention = 7
     @AppStorage("stefyRecall") private var recall = false
     @AppStorage("stefyWeb") private var webAllowed = false
     @ObservedObject private var model = ModelDownload.shared
@@ -52,30 +72,50 @@ struct AssistantView: View {
     private var busy: Bool { work != nil }
     private var suggestion: String { bulletin == nil ? "Cosa dice l’ultima circolare?" : "Spiegami questa circolare in modo semplice." }
 
+    @State private var historySearch = ""
+    @State private var following = true
+    @FocusState private var composing: Bool
+
     var body: some View {
-        ScrollViewReader { reader in
-            messages
-                .onChange(of: pendingQuestion) { _, value in if !value.isEmpty { reader.scrollTo("currentReply", anchor: .bottom) } }
-                .onChange(of: lines.last?.date) { _, _ in if let last = lines.last { reader.scrollTo(last.persistentModelID, anchor: .bottom) } }
-        }.safeAreaInset(edge: .bottom) { composer }
-        .navigationTitle("FRB AI")
-        .toolbar {
-            NavigationLink { PrivacySettings() } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Preferenze FRB AI")
-            Button("Cronologia", systemImage: "clock") { showingHistory = true }.disabled(busy)
-            Button("Nuova chat", systemImage: "square.and.pencil") { switchChat(UUID().uuidString) }.disabled(busy)
-        }.sheet(isPresented: $showingHistory) {
-            NavigationStack {
-                List {
-                    let starts = allLines.filter { $0.role == "user" }
-                    let ids = starts.reversed().map { $0.conversationID ?? "precedente" }
-                    ForEach(ids.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, id: \.self) { id in
-                        Button(starts.first { ($0.conversationID ?? "precedente") == id }?.text ?? "Conversazione") {
-                            switchChat(id); showingHistory = false
-                        }.swipeActions { Button("Elimina", role: .destructive) { erase(id) } }
-                    }
-                }.navigationTitle("Conversazioni")
+        transcript
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .navigationTitle("Francesco Redi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cronologia", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                        .disabled(busy)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink { PrivacySettings() } label: { Image(systemName: "slider.horizontal.3") }
+                        .accessibilityLabel("Preferenze IA")
+                    Button("Nuova chat", systemImage: "square.and.pencil") {
+                        switchChat(UUID().uuidString)
+                        composing = true
+                    }.disabled(busy)
+                }
             }
-        }.sheet(item: $editing) { line in
+            .sheet(isPresented: $showingHistory, onDismiss: { historySearch = "" }) {
+                NavigationStack {
+                    let results = ChatSummary.recent(allLines, matching: historySearch)
+                    List(results) { chat in
+                        chatButton(chat)
+                            .swipeActions { Button("Elimina", role: .destructive) { erase(chat.id) } }
+                    }
+                    .overlay {
+                        if results.isEmpty {
+                            if historySearch.isEmpty {
+                                ContentUnavailableView("Nessuna chat", systemImage: "bubble.left.and.bubble.right",
+                                                       description: Text("Qui troverai le conversazioni su questo dispositivo."))
+                            } else { ContentUnavailableView.search(text: historySearch) }
+                        }
+                    }
+                    .searchable(text: $historySearch, prompt: "Cerca nei messaggi")
+                    .navigationTitle("Cronologia")
+                    .toolbar { Button("Fine") { showingHistory = false } }
+                }
+            }
+        .sheet(item: $editing) { line in
             NavigationStack { Form { TextEditor(text: $revised); Button("Salva") { line.text = revised; editing = nil } }.navigationTitle("Modifica messaggio") }
         }.sheet(isPresented: $webSheet) {
             NavigationStack {
@@ -107,6 +147,12 @@ struct AssistantView: View {
         }.onReceive(NotificationCenter.default.publisher(for: .stefyMemoryErased)) { _ in
             work?.cancel(); transient = []; switchChat(UUID().uuidString)
         }.onDisappear { work?.cancel() }
+        .onChange(of: retention) { before, after in
+            guard before == 0 || after == 0 else { return }
+            work?.cancel()
+            transient.removeAll()
+            switchChat(UUID().uuidString)
+        }
         .onChange(of: webAllowed) { _, allowed in if !allowed && searching { work?.cancel() } }
         .onAppear { model.refresh() }
     }
@@ -116,93 +162,206 @@ struct AssistantView: View {
         return min(100, max(0, Int((Double(model.received) / Double(ModelFiles.bytes)) * 100)))
     }
 
-    private var messages: some View {
-        List {
-            Section {
-                NavigationLink { LocalModelSettings() } label: {
-                    if model.ready && !model.busy {
-                        Label("Qwen 2.5 · pronto sul dispositivo", systemImage: "checkmark.circle.fill")
-                    } else if model.downloading {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Download Qwen 2.5 · \(modelPercent)%", systemImage: "arrow.down.circle")
-                            if model.received > 0 {
-                                ProgressView(value: Double(model.received), total: Double(ModelFiles.bytes))
-                            }
-                        }
-                    } else if model.verifying {
-                        Label(model.status.isEmpty ? "Verifica modello in corso…" : model.status, systemImage: "checkmark.shield")
-                    } else {
-                        Label(model.hasPartial ? "Riprendi download Qwen 2.5 · \(modelPercent)%" : "Scarica Qwen 2.5 · 1,12 GB", systemImage: "arrow.down.circle")
+    private var transcript: some View {
+        ScrollViewReader { reader in
+            let current = lines
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if current.isEmpty && pendingQuestion.isEmpty { welcome }
+                    if let item = activeBulletin {
+                        Label(item.title, systemImage: "doc.text").font(.subheadline).foregroundStyle(.secondary)
                     }
-                }
-                if !model.ready && !model.error.isEmpty {
-                    Label(model.error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-                if lines.isEmpty && bulletin == nil { Toggle("Consulta i dati scolastici", isOn: $includeContext) }
-                if let bulletin = activeBulletin { Text(bulletin.title).font(.subheadline) }
-                if let first = attached.first { Button("Rimuovi allegato · " + first.title) { attached = [] }.disabled(busy) }
-            }
-            if lines.isEmpty {
-                Section("Chiedi a Stefano Reale") {
-                    ForEach([suggestion, bulletin == nil ? "Quali sono le prossime scadenze?" : "Cosa devo fare e entro quando?"], id: \.self) { q in
-                        Button(q) { input = q }
-                    }
-                }
-            }
-            ForEach(lines) { line in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(line.role == "user" ? "Tu" : "Stefano Reale · FRB AI").font(.caption.bold()).foregroundStyle(.secondary)
-                    Text(line.text).textSelection(.enabled)
-                    if let urls = line.sourceLinks {
-                        ForEach(urls, id: \.self) { raw in
-                            if let url = URL(string: raw), url.scheme == "https" {
-                                Link("Apri fonte · " + (url.host ?? raw), destination: url)
-                            }
+                    ForEach(current) { line in message(line, latest: line === current.last) }
+                    if busy {
+                        if !pendingQuestion.isEmpty { bubble(pendingQuestion) }
+                        if partial.isEmpty {
+                            ProgressView(loadingAttachment ? "Lettura del documento" : searching ? "Ricerca sul web" : "Sto preparando la risposta…")
+                                .progressViewStyle(.circular).frame(maxWidth: .infinity)
+                        } else {
+                            Text(verbatim: partial).lineSpacing(4)
                         }
                     }
-                }.id(line.persistentModelID).contextMenu {
-                    Button("Copia") { UIPasteboard.general.string = line.text }
-                    Button("Modifica") { revised = line.text; editing = line }.disabled(busy)
+                    if offerWeb && webAllowed && !busy {
+                        Button("Integra con una ricerca web", systemImage: "globe") {
+                            retryWeb = true
+                            webQuery = String((lines.last { $0.role == "user" }?.text ?? "").prefix(180))
+                            webSheet = true
+                        }
+                    }
+                    if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(.secondary) }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 18).padding(.top, 16)
+                .frame(maxWidth: 720)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in following = false })
+            .overlay(alignment: .bottom) {
+                if !following && (!current.isEmpty || busy) {
+                    Button("Vai in fondo", systemImage: "arrow.down") {
+                        following = true
+                        reader.scrollTo("end", anchor: .bottom)
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
                 }
             }
-            if lines.last?.role == "model" { Button("Rigenera risposta") { send(regenerate: true) }.disabled(busy || !model.ready) }
-            if offerWeb && webAllowed && !busy {
-                Button("Integra la risposta con una ricerca web…") { retryWeb = true; webQuery = String((lines.last { $0.role == "user" }?.text ?? "").prefix(180)); webSheet = true }
+            .onChange(of: pendingQuestion) { _, value in
+                if !value.isEmpty { following = true; reader.scrollTo("end", anchor: .bottom) }
             }
-            if busy {
-                if !pendingQuestion.isEmpty { Text(pendingQuestion) }
-                ProgressView(loadingAttachment ? "Lettura del documento" : searching ? "Ricerca sul web" : "Stefano sta scrivendo")
-                Text(partial).textSelection(.enabled).id("currentReply")
+            .onChange(of: partial) { _, _ in
+                if following { reader.scrollTo("end", anchor: .bottom) }
             }
-            if !problem.isEmpty { Text(problem).foregroundStyle(.secondary) }
+            .onChange(of: current.last?.date) { _, date in
+                if following && date != nil { reader.scrollTo("end", anchor: .bottom) }
+            }
+        }
+    }
+
+    private func chatButton(_ chat: ChatSummary) -> some View {
+        Button {
+            switchChat(chat.id)
+            showingHistory = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "bubble.left").foregroundStyle(.secondary)
+                Text(chat.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(chat.date, style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.indigo.gradient)
+                .padding(16).background(.indigo.opacity(0.1), in: Circle()).accessibilityHidden(true)
+            Text("Come posso aiutarti?").font(.title2.bold())
+            NavigationLink { LocalModelSettings() } label: {
+                if model.ready {
+                    Label("Qwen 2.5 · Sul dispositivo", systemImage: "checkmark.circle.fill")
+                } else if model.downloading {
+                    Label("Download Qwen 2.5 · \(modelPercent)%", systemImage: "arrow.down.circle")
+                } else if model.verifying {
+                    Label("Verifica del modello…", systemImage: "checkmark.shield")
+                } else {
+                    Label(model.hasPartial ? "Riprendi download · \(modelPercent)%" : "Scarica Qwen 2.5 · 1,12 GB", systemImage: "arrow.down.circle")
+                }
+            }.font(.subheadline).tint(.indigo)
+            if !model.ready && !model.error.isEmpty { Text(model.error).font(.footnote).foregroundStyle(.red) }
+            if bulletin == nil {
+                Toggle("Consulta i dati scolastici", isOn: $includeContext).font(.subheadline).tint(.indigo)
+            }
+            let prompts = bulletin != nil ? [suggestion, "Cosa devo fare e entro quando?"] :
+                includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
+                ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"]
+            ForEach(prompts, id: \.self) { prompt in
+                Button {
+                    input = prompt
+                    composing = true
+                } label: {
+                    HStack {
+                        Text(prompt).multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "arrow.up.left").foregroundStyle(.indigo)
+                    }.font(.subheadline).padding(14).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                }.buttonStyle(.plain)
+            }
+            let chats = ChatSummary.recent(allLines)
+            if bulletin == nil && !chats.isEmpty {
+                HStack {
+                    Text("Chat recenti").font(.headline)
+                    Spacer()
+                    Button("Tutte") { showingHistory = true }.font(.subheadline)
+                }.padding(.top, 8)
+                VStack(spacing: 0) {
+                    ForEach(chats.prefix(3)) { chat in
+                        chatButton(chat)
+                        Divider()
+                    }
+                }
+            }
+            NavigationLink { PrivacySettings() } label: {
+                Label(retention == 0 ? "Solo per questa sessione" : "Chat su questo dispositivo per \(retention) giorni", systemImage: "lock")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity).disabled(busy)
+    }
+
+    private func bubble(_ text: String) -> some View {
+        Text(verbatim: text).padding(.horizontal, 15).padding(.vertical, 11)
+            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+            .padding(.leading, 40).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder private func message(_ line: ChatLine, latest: Bool) -> some View {
+        Group {
+            if line.role == "user" { bubble(line.text) }
+            else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: line.text).lineSpacing(4).textSelection(.enabled)
+                    ForEach(line.sourceLinks ?? [], id: \.self) { raw in
+                        if let url = URL(string: raw), url.scheme == "https" {
+                            Link("Apri fonte · " + (url.host ?? raw), destination: url).font(.subheadline)
+                        }
+                    }
+                    HStack(spacing: 0) {
+                        Button("Copia", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+                            .frame(width: 44, height: 44)
+                        ShareLink(item: line.text).frame(width: 44, height: 44)
+                        if latest {
+                            Button("Rigenera risposta", systemImage: "arrow.clockwise") { send(regenerate: true) }
+                                .disabled(busy || !model.ready).frame(width: 44, height: 44)
+                        }
+                    }.labelStyle(.iconOnly).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .contextMenu {
+            Button("Copia") { UIPasteboard.general.string = line.text }
+            Button("Modifica") { revised = line.text; editing = line }.disabled(busy)
         }
     }
 
     private var composer: some View {
-        VStack {
-            if !model.ready && !model.busy {
-                Text("Scarica prima Qwen 2.5 qui sopra per chattare con Stefano.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 6) {
+            if !model.ready && !lines.isEmpty {
+                NavigationLink("Configura il modello locale") { LocalModelSettings() }.font(.footnote)
             }
-            HStack {
-                Menu {
-                    Button("Allega PDF o testo") { importing = true }
-                    if webAllowed { Button("Cerca sul web…") { retryWeb = false; webQuery = String(input.prefix(180)); webSheet = true }.disabled(input.isEmpty || !model.ready) }
-                    Toggle("Prepara evento o promemoria", isOn: $propose)
-                } label: { Image(systemName: "plus.circle") }.disabled(busy).accessibilityLabel("Opzioni del messaggio")
-                TextField("Scrivi a Stefano", text: $input, axis: .vertical).lineLimit(1...4)
-                if busy { Button("Interrompi", systemImage: "stop.circle.fill") { work?.cancel() }.labelStyle(.iconOnly) }
-                else { Button("Invia", systemImage: "arrow.up.circle.fill") { send() }.labelStyle(.iconOnly)
-                    .disabled(!model.ready || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+            if let first = attached.first {
+                Button("Rimuovi allegato · " + first.title, systemImage: "xmark.circle") { attached = [] }
+                    .font(.footnote).lineLimit(1).disabled(busy)
             }
             if propose { Text("Proposta per l’agenda").font(.caption) }
-        }.padding().background(.regularMaterial)
+            HStack(alignment: .bottom, spacing: 4) {
+                Menu {
+                    Button("Allega PDF o testo", systemImage: "paperclip") { importing = true }
+                    if webAllowed {
+                        Button("Cerca sul web…", systemImage: "globe") {
+                            retryWeb = false
+                            webQuery = String(input.prefix(180))
+                            webSheet = true
+                        }.disabled(input.isEmpty || !model.ready)
+                    }
+                    Toggle("Consulta i dati scolastici", isOn: $includeContext)
+                    Toggle("Prepara evento o promemoria", isOn: $propose)
+                } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44) }
+                    .disabled(busy).accessibilityLabel("Opzioni del messaggio")
+                TextField("Scrivi a Francesco Redi", text: $input, axis: .vertical)
+                    .focused($composing).lineLimit(1...5).padding(.vertical, 11)
+                Group {
+                    if busy {
+                        Button("Interrompi", systemImage: "stop.circle.fill") { work?.cancel() }
+                    } else {
+                        Button("Invia", systemImage: "arrow.up.circle.fill") { send() }
+                            .disabled(!model.ready || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }.labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
+            }
+            .padding(4).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26))
+        }.tint(.indigo).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
     }
 
     private func switchChat(_ id: String) {
+        following = true; propose = false; composing = false
         offerWeb = false; conversation = id; input = ""; partial = ""; problem = ""; attached = []
     }
     private func erase(_ id: String) {
@@ -260,8 +419,12 @@ struct AssistantView: View {
 
     private func send(regenerate: Bool = false, search: String? = nil) {
         guard !busy, model.ready else { return }
+        composing = false; following = true
         let prior = lines
-        let previous = regenerate ? Array(prior.dropLast(2)) : prior
+        let previous = prior.dropLast(regenerate ? 2 : 0).suffix(6).map {
+            (role: $0.role, text: String($0.text.prefix(300)))
+        }
+        let target = regenerate ? prior.last?.date : nil
         let question = regenerate ? prior.last(where: { $0.role == "user" })?.text ?? "" : input
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let memory = retention > 0 ? Vault.read("stefy-ai-profile") ?? "" : ""
@@ -288,12 +451,14 @@ struct AssistantView: View {
                     older = SchoolRetrieval.select(saved.map { SchoolPassage(title: "Messaggio precedente", body: String($0.text.prefix(350))) }, query: question)
                 } else { older = [] }
                 let recalled = older.prefix(2).map(\.body).joined(separator: "\n")
-                let recentMessages = previous.suffix(6).map { "\($0.role): \($0.text.prefix(300))" }.joined(separator: "\n")
+                let recentMessages = previous.map { "\($0.role): \($0.text)" }.joined(separator: "\n")
                 let clock = ISO8601DateFormatter()
                 clock.timeZone = SchoolTime.calendar.timeZone
                 var prompt = "Ora a Roma: \(clock.string(from: .now)). Preferenze: \(memory.prefix(500))\nRicordi autorizzati:\n\(recalled)\nConversazione:\n\(recentMessages)\nFonti:\n\(context)\nDomanda:\n\(question)"
                 if propose { prompt += "\nRestituisci solo JSON con kind (evento o promemoria), title, when (ISO 8601 con offset), notes. Se mancano dati restituisci {\"question\":\"domanda\"}." }
-                var answer = try await FRBAI.generate(prompt) { partial = $0 }
+                var answer = try await FRBAI.generate(prompt) { chunk in
+                    if !Task.isCancelled && activeID == conversation { partial = chunk }
+                }
                 try Task.checkCancellation()
                 if propose {
                     let data = Data(answer.utf8)
@@ -309,12 +474,18 @@ struct AssistantView: View {
                 let citations = sources.map(\.citation).filter { seen.insert($0).inserted }
                 if !citations.isEmpty { answer += "\n\nFonti consultate\n" + citations.joined(separator: "\n") }
                 let links = Array(Set(sources.compactMap { $0.link?.absoluteString })).sorted()
-                if regenerate, let last = prior.last { last.text = answer; last.sourceLinks = links }
+                guard activeID == conversation else { return }
+                if regenerate {
+                    guard let last = lines.last, last.role == "model", last.date == target else { return }
+                    last.text = answer
+                    last.sourceLinks = links
+                }
                 else { append("user", question); append("model", answer, links: links) }
                 offerWeb = search == nil && (sources.isEmpty || answer.localizedCaseInsensitiveContains("non è indicat") || answer.localizedCaseInsensitiveContains("non ho informazioni"))
             } catch {
+                guard activeID == conversation else { return }
                 problem = Task.isCancelled ? "Generazione interrotta." : error.localizedDescription
-                if !regenerate && activeID == conversation && input.isEmpty { input = question }
+                if !regenerate && input.isEmpty { input = question }
             }
         }
     }

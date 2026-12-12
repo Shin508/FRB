@@ -20,7 +20,7 @@ function attivaFRB() {
 function provaFRB() {
   const topic = PropertiesService.getUserProperties().getProperty('topic');
   if (!topic) throw new Error('Esegui prima attivaFRB.');
-  pubblica_(topic, 'FRB · Prova', 'La notifica è partita da Google. Tocca per aprire FRB.', 'stefy://oggi');
+  pubblica_(topic, 'Francesco Redi · Prova', 'La notifica è partita da Google. Tocca per aprire Francesco Redi.', 'stefy://oggi');
 }
 
 function disattivaFRB() {
@@ -84,7 +84,7 @@ function pubblica_(topic, title, message, click) {
   const key = chiaveBark_();
   const provider = key ? 'Bark' : 'ntfy';
   const url = key ? 'https://api.day.app/push' : 'https://ntfy.sh/';
-  const payload = key ? { device_key: key, title, body: message, url: click, group: 'FRB' }
+  const payload = key ? { device_key: key, title, body: message, url: click, group: 'Francesco Redi' }
     : { topic, title, message, click };
   const response = UrlFetchApp.fetch(url, {
     method: 'post', contentType: 'application/json', followRedirects: false, muteHttpExceptions: true,
@@ -134,8 +134,8 @@ function controllaCircolari_(state, topic) {
   }
   if (!fresh.size) return;
   if (known.size) {
-    const latest = fresh.values().next().value || 'Apri le circolari in FRB.';
-    const title = fresh.size === 1 ? 'FRB · Nuova circolare' : 'FRB · ' + fresh.size + ' nuove circolari';
+    const latest = fresh.values().next().value || 'Apri le circolari in Francesco Redi.';
+    const title = fresh.size === 1 ? 'Francesco Redi · Nuova circolare' : 'Francesco Redi · ' + fresh.size + ' nuove circolari';
     pubblica_(topic, title, latest.slice(0, 400), 'stefy://circolari');
   }
   state.setProperty('circolari', JSON.stringify([...fresh.keys(), ...known].slice(0, 100)));
@@ -189,7 +189,7 @@ function controllaGmail_(state, topic, inboxOnly = false) {
   const queue = JSON.parse(state.getProperty('gmail'));
   if (queue.pending) {
     const message = queue.pending === 1 ? 'Hai una nuova email.' : 'Hai ' + queue.pending + ' nuove email.';
-    pubblica_(topic, 'FRB · Gmail', message, 'stefy://gmail');
+    pubblica_(topic, 'Francesco Redi · Gmail', message, 'stefy://gmail');
     queue.pending = 0;
     state.setProperty('gmail', JSON.stringify(queue));
   }

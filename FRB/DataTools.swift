@@ -76,7 +76,7 @@ struct DataTools: View {
                 }
             }
             Section("Cancella dal telefono") {
-                Text("Elimina circolari salvate, lezioni, attività, raccolte, conversazione e documenti archiviati in FRB.")
+                Text("Elimina circolari salvate, lezioni, attività, raccolte, conversazione e documenti archiviati in Francesco Redi.")
                 Button("Cancella archivio locale",role:.destructive) { confirm = true }
             }
             if !message.isEmpty { Text(message) }
@@ -86,7 +86,7 @@ struct DataTools: View {
                 do { try LocalData.erase(db); message = "Archivio locale cancellato." }
                 catch { message = error.localizedDescription }
             }
-        }.fileExporter(isPresented:$exporting,document:output,contentType:.json,defaultFilename:"Archivio-FRB") { result in
+        }.fileExporter(isPresented:$exporting,document:output,contentType:.json,defaultFilename:"Archivio-Francesco-Redi") { result in
             output = nil
             switch result { case .success: message = "Esportazione completata."; case .failure(let error): message = error.localizedDescription }
         }

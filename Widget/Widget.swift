@@ -24,13 +24,13 @@ struct DayCard: View {
     @Environment(\.widgetFamily) var family
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
-            if family != .accessoryRectangular { Label("FRB",systemImage:"book.closed").font(.caption.bold()).foregroundStyle(.indigo) }
+            if family != .accessoryRectangular { Label("Francesco Redi",systemImage:"book.closed").font(.caption.bold()).foregroundStyle(.indigo) }
             if let day = entry.next {
                 Text(day,format:.dateTime.weekday(.wide)).font(.headline)
                 ForEach(Array(entry.lessons.prefix(family == .accessoryRectangular ? 1:3).enumerated()),id:\.offset) { _,l in
                     Text(String(format:"%02d:%02d",l.minutes/60,l.minutes%60) + "  " + l.subject).lineLimit(1).font(.caption)
                 }
-            } else { Text("Configura l’orario in FRB").font(.caption) }
+            } else { Text("Configura l’orario in Francesco Redi").font(.caption) }
         }.frame(maxWidth:.infinity,alignment:.leading).containerBackground(.background,for:.widget)
         .widgetURL(URL(string:"stefy://scuola")).environment(\.locale,Locale(identifier:"it_IT"))
     }

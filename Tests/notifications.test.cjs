@@ -122,8 +122,8 @@ test('new mail and multi-page circulars arrive once without a running iPhone cli
   };
   ctx.controllaStefy();
   assert.deepEqual(sent.map(n => [n.title, n.message, n.click]), [
-    ['FRB · Gmail', 'Hai 2 nuove email.', 'stefy://gmail'],
-    ['FRB · 3 nuove circolari', 'Circolare 13', 'stefy://circolari']
+    ['Francesco Redi · Gmail', 'Hai 2 nuove email.', 'stefy://gmail'],
+    ['Francesco Redi · 3 nuove circolari', 'Circolare 13', 'stefy://circolari']
   ]);
   ctx.controllaStefy();
   assert.equal(sent.length, 2);

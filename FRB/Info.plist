@@ -21,7 +21,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleDisplayName</key>
-	<string>FRB</string>
+	<string>Francesco Redi</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -52,9 +52,9 @@
 		</dict>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>FRB usa Face ID per proteggere lo spazio scolastico.</string>
+	<string>Francesco Redi usa Face ID per proteggere lo spazio scolastico.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Leggi gli appuntamenti e salva gli eventi che confermi in FRB.</string>
+	<string>Leggi gli appuntamenti e salva gli eventi che confermi in Francesco Redi.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Visualizza e gestisci i promemoria che scegli sul tuo iPhone.</string>
 	<key>FRBPushURL</key>

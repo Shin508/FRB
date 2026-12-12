@@ -13,7 +13,7 @@ struct GmailView: View {
                 ContentUnavailableView {
                     Label("Collega il tuo account Google", systemImage:"envelope")
                 } description: {
-                    Text(error.isEmpty ? "Apri la posta in arrivo e scrivi email da FRB." : error)
+                    Text(error.isEmpty ? "Apri la posta in arrivo e scrivi email da Francesco Redi." : error)
                 } actions: {
                     Button(connecting ? "Collegamento…" : "Accedi con Google") {
                         connecting = true
@@ -78,7 +78,7 @@ private struct GmailInbox: View {
                 Button("Scrivi email",systemImage:"square.and.pencil") { composing = true }
             }
         }.sheet(isPresented:$composing) { NavigationStack { GmailCompose() } }
-        .confirmationDialog("Scollegare Gmail da FRB?",isPresented:$disconnecting) {
+        .confirmationDialog("Scollegare Gmail da Francesco Redi?",isPresented:$disconnecting) {
             Button("Scollega",role:.destructive) {
                 Task { do { try await gmail.disconnect() } catch { self.error = error.localizedDescription } }
             }

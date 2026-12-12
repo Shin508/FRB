@@ -5,6 +5,25 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    @MainActor func testRecentChatsGroupFollowUpsAndSearchReplies() {
+        func line(_ chat: String?, _ role: String, _ text: String, _ time: TimeInterval) -> ChatLine {
+            let item = ChatLine(role, text)
+            item.conversationID = chat
+            item.date = Date(timeIntervalSince1970: time)
+            return item
+        }
+        let messages = [
+            line(nil, "user", "Archivio", 1),
+            line("a", "user", "Ripasso", 2),
+            line("b", "user", "Verifica", 3),
+            line("a", "user", "Fammi un esempio", 4),
+            line("a", "model", "La fotosintesi", 5)
+        ]
+        XCTAssertEqual(ChatSummary.recent(messages).map(\.id), ["a", "b", "precedente"])
+        XCTAssertEqual(ChatSummary.recent(messages, matching: " FOTOSINTESI ").map(\.title), ["Ripasso"])
+        XCTAssertTrue(ChatSummary.recent(messages, matching: "inesistente").isEmpty)
+    }
+
     func testInstalledModelSurvivesCleanupAndReopening() throws {
         let fm = FileManager.default
         let folder = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -27,7 +46,7 @@ final class FRBTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
-    func testRealQwenDownloadAndAnswer() async throws {
+    @MainActor func testRealQwenDownloadAndAnswer() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FRB_TEST_QWEN"] == "1")
         let fm = FileManager.default
         let directory = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -41,6 +60,13 @@ final class FRBTests: XCTestCase {
         XCTAssertTrue(ModelFiles.installed(at: reopened))
         let answer = try await FRBAI.generate("Rispondi solo con il numero. Quanto fa 2 + 2?", file: reopened)
         XCTAssertFalse(answer.isEmpty)
+        var updates = [String]()
+        let full = try await FRBAI.generate("Scrivi dieci frasi complete in italiano sulla fotosintesi.", file: reopened) {
+            updates.append($0)
+        }
+        XCTAssertGreaterThan(updates.count, 1)
+        XCTAssertEqual(updates.last, full)
+        XCTAssertGreaterThan(full.count, 100)
     }
     #endif
 

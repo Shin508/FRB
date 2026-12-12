@@ -43,7 +43,7 @@ struct AppGate: View {
             else {
                 VStack(spacing:18) {
                     Image(systemName:"lock.fill").font(.largeTitle)
-                    Button("Sblocca FRB") {
+                    Button("Sblocca Francesco Redi") {
                         Task {
                             do { unlocked = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Apri il tuo spazio scolastico") }
                             catch { self.error = error.localizedDescription }
@@ -167,7 +167,7 @@ struct RootTabs: View {
             NavigationStack { CircularsView() }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text") }.tag(1)
             NavigationStack { GmailView() }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope") }.tag(2)
             NavigationStack(path:$schoolPath) { SchoolView().navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical") }.tag(3)
-            NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("FRB AI",systemImage:"bubble.left.and.bubble.right") }.tag(4)
+            NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right") }.tag(4)
         }.tint(.indigo)
         .onChange(of:open,initial:true) { _,value in if !value.isEmpty { tab = 1 } }
         .onChange(of:assistant,initial:true) { _,value in if value { tab = 4; assistant = false } }
@@ -255,7 +255,7 @@ private struct KeyboardDismissal:UIViewRepresentable {
 }
 
 struct TalkToFRB: AppIntent {
-    static var title:LocalizedStringResource = "Apri l’assistente FRB"
+    static var title:LocalizedStringResource = "Apri l’assistente Francesco Redi"
     static var openAppWhenRun = true
     func perform() async throws -> some IntentResult {
         UserDefaults.standard.set(true,forKey:"openAssistant")
@@ -264,7 +264,7 @@ struct TalkToFRB: AppIntent {
 }
 struct FRBSiri: AppShortcutsProvider {
     static var appShortcuts:[AppShortcut] {
-        AppShortcut(intent:TalkToFRB(),phrases:["Parla con \(.applicationName)"],shortTitle:"Parla con FRB",systemImageName:"bubble.left")
+        AppShortcut(intent:TalkToFRB(),phrases:["Parla con \(.applicationName)"],shortTitle:"Parla con Francesco Redi",systemImageName:"bubble.left")
         AppShortcut(intent:ReadLessons(),phrases:["Leggi le prossime lezioni con \(.applicationName)"],shortTitle:"Prossime lezioni",systemImageName:"book")
     }
 }
@@ -274,7 +274,7 @@ struct ReadLessons:AppIntent {
     static var authenticationPolicy:IntentAuthenticationPolicy = .requiresAuthentication
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard !UserDefaults.standard.bool(forKey:"lock"),let (date,lessons) = WidgetData.next(.now) else {
-            return .result(dialog:"Apri FRB per consultare o configurare l’orario.")
+            return .result(dialog:"Apri Francesco Redi per consultare o configurare l’orario.")
         }
         let day = SchoolTime.weekdays[SchoolTime.calendar.component(.weekday,from:date)-1]
         let list = lessons.map { SchoolTime.clock($0.minutes) + " " + $0.subject }.joined(separator:", ")

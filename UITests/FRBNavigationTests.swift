@@ -14,11 +14,23 @@ final class FRBNavigationTests:XCTestCase {
         app.buttons["Impostazioni"].tap()
         XCTAssertTrue(app.navigationBars["Impostazioni"].exists)
         app.navigationBars.buttons.element(boundBy:0).tap()
-        for (tab,title) in [("Scuola","Scuola"),("FRB AI","FRB AI"),("Circolari","Circolari"),("Gmail","Gmail")] {
+        for (tab,title) in [("Scuola","Scuola"),("IA","Francesco Redi"),("Circolari","Circolari"),("Gmail","Gmail")] {
             app.tabBars.buttons[tab].tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:3))
         }
     }
+    func testAssistantHistoryAndNewChat() {
+        let app = launch()
+        app.tabBars.buttons["IA"].tap()
+        XCTAssertTrue(app.staticTexts["Come posso aiutarti?"].waitForExistence(timeout: 4))
+        app.buttons["Cronologia"].tap()
+        XCTAssertTrue(app.navigationBars["Cronologia"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Nessuna chat"].exists)
+        app.buttons["Fine"].tap()
+        app.buttons["Nuova chat"].tap()
+        XCTAssertTrue(app.navigationBars["Francesco Redi"].exists)
+    }
+
     func testAgendaInSchool() {
         let app = launch()
         app.tabBars.buttons["Scuola"].tap()

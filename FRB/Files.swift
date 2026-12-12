@@ -87,8 +87,8 @@ struct FileDetail: View {
                 Button("Apri anteprima") { preview = exported }
                 ShareLink(item:exported) { Label("Esporta documento",systemImage:"square.and.arrow.up") }
             }
-            NavigationLink("Modello di FRB AI") { LocalModelSettings() }
-            Button("Riassumi con FRB AI") {
+            NavigationLink("Modello IA") { LocalModelSettings() }
+            Button("Riassumi con Francesco Redi") {
                 Task {
                     busy = true; defer { busy = false }
                     do {

@@ -23,7 +23,7 @@ actor StudyAlerts {
         for item in wanted {
             guard current == generation else { return }
             let content = UNMutableNotificationContent()
-            content.title = "FRB · Scadenza"
+            content.title = "Francesco Redi · Scadenza"
             content.body = item.title
             content.sound = .default
             let fire = item.date.addingTimeInterval(-Double(minutes)*60)

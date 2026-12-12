@@ -23,7 +23,7 @@ struct SettingsView:View {
             HStack(spacing:16) {
                 Image("Brand").resizable().frame(width:62,height:62).clipShape(RoundedRectangle(cornerRadius:16))
                 VStack(alignment:.leading,spacing:4) {
-                    Text("FRB").font(.title2.bold())
+                    Text("Francesco Redi").font(.title2.bold())
                     Text("Versione " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.0"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -63,7 +63,7 @@ private struct NotificationSettings:View {
     @State private var background = false
     var body:some View {
         Form {
-            Section("Avvisi con FRB chiusa") {
+            Section("Avvisi ad app chiusa") {
                 NavigationLink("Configura gli avvisi gratuiti") { SideloadNotificationSetup() }
             }
             Section("Su questo iPhone") {
@@ -84,7 +84,7 @@ private struct NotificationSettings:View {
                     Toggle("Push dal servizio personale",isOn:$remote)
                 }
                 if !mailStatus.isEmpty { Text(mailStatus).font(.footnote) }
-                if !remote { Text("Con Gmail collegato, FRB controlla la posta anche negli intervalli concessi da iOS.").font(.footnote) }
+                if !remote { Text("Con Gmail collegato, Francesco Redi controlla la posta anche negli intervalli concessi da iOS.").font(.footnote) }
             }
             Section {
                 TextField("Indirizzo HTTPS",text:$server).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -184,10 +184,10 @@ private struct SideloadNotificationSetup: View {
                 if !showBark {
                     Text("Copia il topic stefy- dal log di esecuzione. In ntfy tocca +, lascia ntfy.sh come server e incolla il topic. Tienilo privato.")
                 }
-                Text("Chiudi FRB, blocca l’iPhone ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
+                Text("Chiudi Francesco Redi, blocca l’iPhone ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
                 Toggle("Silenzia gli avvisi locali di Gmail e circolari", isOn: $muteLocal)
             } header: { Text("Collega e prova") } footer: {
-                Text("Dopo la prova puoi silenziare i duplicati all’apertura di FRB. Per fermare i controlli su Google esegui disattivaFRB nello script.")
+                Text("Dopo la prova puoi silenziare i duplicati all’apertura di Francesco Redi. Per fermare i controlli su Google esegui disattivaFRB nello script.")
             }
         }.navigationTitle("Avvisi ad app chiusa")
     }
@@ -209,7 +209,7 @@ private struct SideloadNotificationSetup: View {
 struct PrivacySettings: View {
     @AppStorage("lock") var lock = false
     @AppStorage("stefyLocalContext") var context = false
-    @AppStorage("retain") var retain = 0
+    @AppStorage("retain") var retain = 7
     @AppStorage("stefyWeb") var web = false
     @AppStorage("stefyRecall") var recall = false
     @State var profile = ""
@@ -223,7 +223,7 @@ struct PrivacySettings: View {
                 NavigationLink("Modello locale Qwen 2.5") { LocalModelSettings() }
                 Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context)
                 Toggle("Consenti la ricerca web su conferma", isOn: $web)
-                Picker("Conserva conversazione",selection:$retain) {
+                Picker("Conserva chat",selection:$retain) {
                     Text("Solo sessione").tag(0); Text("7 giorni").tag(7); Text("30 giorni").tag(30)
                 }
                 if retain > 0 {
@@ -238,7 +238,7 @@ struct PrivacySettings: View {
                 Toggle("Blocco con identità del dispositivo",isOn:Binding(get:{lock},set:{ value in
                     Task {
                         do {
-                            if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Modifica il blocco di FRB") { lock = value }
+                            if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Modifica il blocco di Francesco Redi") { lock = value }
                         } catch { message = error.localizedDescription }
                     }
                 }))
