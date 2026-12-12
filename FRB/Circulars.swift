@@ -413,8 +413,10 @@ enum ClassMessage {
     }
 
     static func clean(_ response: String, tone: String) throws -> String {
-        var result = source(response).components(separatedBy:.newlines)
-            .filter { $0.range(of:#"(?i)\b(?:preside|dirigente|fonti?|firmato|protocollo)\b|https?://"#,options:.regularExpression) == nil }
+        var result = source(response)
+            .replacingOccurrences(of:#"(?im)[ \t]*\bfont[ei]\s*[:\-–].*$"#,with:"",options:.regularExpression)
+            .components(separatedBy:.newlines)
+            .filter { $0.range(of:#"(?i)\b(?:preside|dirigente|font[ei]|firmato|protocollo)\b|https?://"#,options:.regularExpression) == nil }
             .joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\"«»")))
         if tone == "Informale" {
             result = result.replacingOccurrences(of:#"(?i)\b(?:bro|zio)\b[!, ]*|\bfra\b[!,]\s*"#,with:"",options:.regularExpression)

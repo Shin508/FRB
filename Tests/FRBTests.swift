@@ -32,6 +32,8 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(ClassMessage.source(text).trimmingCharacters(in:.whitespacesAndNewlines),"Portare il modulo venerdì.")
         XCTAssertEqual(try ClassMessage.clean("Bro, vedete che venerdì serve il modulo.\nFonte: scuola",tone:"Informale"),
                        "Raga, vedete che venerdì serve il modulo.")
+        XCTAssertEqual(try ClassMessage.clean("Raga, portate il modulo. Fonti: circolare 24",tone:"Informale"),
+                       "Raga, portate il modulo.")
         XCTAssertEqual(try ClassMessage.clean("Portate il modulo.",tone:"Neutro"),"Portate il modulo.")
         XCTAssertThrowsError(try ClassMessage.clean("La preside Nome Cognome",tone:"Informale"))
     }
