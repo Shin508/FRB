@@ -61,6 +61,19 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertFalse(app.staticTexts["Autorizzazioni ricevute"].exists)
     }
 
+    func testChatReminderOffline() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
+        app.buttons["IA"].firstMatch.tap()
+        let input = app.descendants(matching:.any)["chatInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout:5))
+        input.tap()
+        input.typeText("Ricordami domani alle 8 di portare il modulo")
+        app.buttons["Invia"].tap()
+        XCTAssertTrue(app.navigationBars["Promemoria"].waitForExistence(timeout:5))
+        XCTAssertEqual(app.textFields["Titolo"].value as? String,"portare il modulo")
+    }
+
     func testCreateCollectionFromChatOffline() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))

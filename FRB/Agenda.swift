@@ -114,7 +114,10 @@ struct NativeEditor: View {
     @State var error = ""
     @State var confirm = false
     @State var delete = false
-    init(kind:NativeKind,title:String,date:Date,notes:String,existing:EKCalendarItem? = nil) {
+    let onCreated: ((String) -> Void)?
+    init(kind:NativeKind,title:String,date:Date,notes:String,existing:EKCalendarItem? = nil, onCreated: ((String) -> Void)? = nil) {
+        self.onCreated = onCreated
+        _alertMinutes = State(initialValue: kind == .reminder && existing == nil && onCreated != nil ? 0 : -1)
         self.kind = kind; self.existing = existing
         _title = State(initialValue:title); _date = State(initialValue:date)
         _end = State(initialValue:(existing as? EKEvent)?.endDate ?? date.addingTimeInterval(3600))
@@ -135,6 +138,7 @@ struct NativeEditor: View {
             }
             TextField("Note",text:$notes,axis:.vertical)
             Picker(kind == .event ? "Calendario":"Elenco",selection:$calendarID) {
+                if calendars.isEmpty { Text("Nessun elenco disponibile").tag("") }
                 ForEach(calendars,id:\.calendarIdentifier) { Text($0.title).tag($0.calendarIdentifier) }
             }
             Picker("Avviso",selection:$alertMinutes) {
@@ -150,11 +154,15 @@ struct NativeEditor: View {
             if !error.isEmpty { Text(error) }
         }.navigationTitle(kind.rawValue).task {
             do {
+                guard !FRBApp.testing else { return }
                 try await agenda.access(kind)
+                try Task.checkCancellation()
                 calendars = agenda.store.calendars(for:kind == .event ? .event:.reminder).filter(\.allowsContentModifications)
                 let preferred = UserDefaults.standard.string(forKey:"calendar." + kind.rawValue)
-                calendarID = existing?.calendar.calendarIdentifier ?? calendars.first(where:{$0.calendarIdentifier == preferred})?.calendarIdentifier ??
-                    (kind == .event ? agenda.store.defaultCalendarForNewEvents : agenda.store.defaultCalendarForNewReminders())?.calendarIdentifier ?? calendars.first?.calendarIdentifier ?? ""
+                let system = kind == .event ? agenda.store.defaultCalendarForNewEvents : agenda.store.defaultCalendarForNewReminders()
+                let choices = [existing?.calendar?.calendarIdentifier, preferred, system?.calendarIdentifier].compactMap { $0 }
+                calendarID = choices.first(where:{ id in calendars.contains { $0.calendarIdentifier == id } }) ?? calendars.first?.calendarIdentifier ?? ""
+                if calendars.isEmpty { error = "Nessun elenco modificabile disponibile. Controlla la configurazione di Apple \(kind == .event ? "Calendario" : "Promemoria")." }
             } catch { self.error = error.localizedDescription }
         }.confirmationDialog("Salvare le modifiche sul tuo dispositivo?",isPresented:$confirm) { Button("Salva") { save() } }
         .confirmationDialog("Eliminare questo evento dal Calendario?",isPresented:$delete) {
@@ -189,6 +197,7 @@ struct NativeEditor: View {
                 try agenda.store.save(event,span:.thisEvent); agenda.remember(event.calendarItemIdentifier)
             } else if let rem = item as? EKReminder { try agenda.store.save(rem,commit:true) }
             UserDefaults.standard.set(calendarID,forKey:"calendar." + kind.rawValue)
+            if existing == nil { onCreated?(title) }
             finish()
         } catch { self.error = error.localizedDescription }
     }

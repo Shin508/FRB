@@ -5,7 +5,19 @@ import os
 public actor Qwen {
     public static let shared = Qwen()
     private var running = false
-    private init() { llama_backend_init() }
+    private var initialized = false
+    private init() {}
+    private static let inFlight = "frb.qwen.inFlight"
+
+    // A native abort or an OS termination skips defer. Keep the rest of the
+    // app usable until the user explicitly retries local inference.
+    public static let interruptedAtLaunch = UserDefaults.standard.bool(forKey: inFlight)
+    private var paused = Qwen.interruptedAtLaunch
+    public func resume() {
+        guard !running else { return }
+        paused = false
+        UserDefaults.standard.removeObject(forKey: Self.inFlight)
+    }
 
     struct Failure: LocalizedError {
         var errorDescription: String?
@@ -14,29 +26,27 @@ public actor Qwen {
 
     public func answer(file: URL, system: String, request: String, maxTokens: Int = 320,
                        receive: @MainActor (String) -> Void) async throws -> String {
+        guard !paused else {
+            throw Failure("L’ultima risposta è stata interrotta. Per riprovare, riattiva Qwen nelle impostazioni del modello locale.")
+        }
         guard !running else { throw Failure("L’IA sta già elaborando una richiesta.") }
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw Failure("Scarica Qwen nelle impostazioni dell’IA.")
         }
+        guard request.utf8.count <= 64_000, system.utf8.count <= 16_000 else {
+            throw Failure("Il testo supera il contesto locale. Seleziona un passaggio più breve.")
+        }
         try Task.checkCancellation()
         running = true
-        defer { running = false }
+        UserDefaults.standard.set(true, forKey: Self.inFlight)
+        defer {
+            UserDefaults.standard.removeObject(forKey: Self.inFlight)
+            running = false
+        }
         let process = ProcessInfo.processInfo
         let saving = process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        var layers: Int32 = 0
-        #if !targetEnvironment(simulator)
-        // Keep a margin for the model mapping, Metal buffers and the rest of the app.
-        if !saving && os_proc_available_memory() >= 2_000_000_000 && llama_supports_gpu_offload() {
-            layers = 16
-        }
-        #endif
-        let budget = min(max(maxTokens, 1), saving ? 256 : 640)
-        do {
-            return try await run(file, system, request, layers, saving, budget, receive)
-        } catch Setup.unavailable where layers > 0 {
-            try Task.checkCancellation()
-            return try await run(file, system, request, 0, saving, budget, receive)
-        }
+        let budget = min(max(maxTokens, 1), saving ? 192 : 512)
+        return try await run(file, system, request, saving, budget, receive)
     }
 
     private enum Setup: LocalizedError {
@@ -44,12 +54,18 @@ public actor Qwen {
         var errorDescription: String? { "Impossibile avviare Qwen. Controlla il modello e la memoria disponibile." }
     }
 
-    private func run(_ file: URL, _ system: String, _ request: String, _ layers: Int32, _ saving: Bool,
+    private func run(_ file: URL, _ system: String, _ request: String, _ saving: Bool,
                      _ budget: Int, _ receive: @MainActor (String) -> Void) async throws -> String {
         var params = llama_model_default_params()
         params.use_mmap = true
-        params.n_gpu_layers = layers
-        func checkMemory(minimum: Int = 192 * 1024 * 1024) throws {
+        // A nil devices pointer means "all devices" in llama.cpp. An explicit
+        // empty list keeps model setup and compute on the same path as CI.
+        params.n_gpu_layers = 0
+        params.devices = .allocate(capacity: 1)
+        guard let devices = params.devices else { throw Setup.unavailable }
+        devices.initialize(to: nil)
+        defer { devices.deinitialize(count: 1); devices.deallocate() }
+        func checkMemory(minimum: Int = 320 * 1024 * 1024) throws {
             try Task.checkCancellation()
             if ProcessInfo.processInfo.thermalState == .critical {
                 throw Failure("Il dispositivo è troppo caldo. Riprova tra poco.")
@@ -61,7 +77,8 @@ public actor Qwen {
             }
             #endif
         }
-        try checkMemory(minimum: 512_000_000)
+        try checkMemory(minimum: 1_300_000_000)
+        if !initialized { llama_backend_init(); initialized = true }
         guard let model = llama_model_load_from_file(file.path, params) else {
             throw Setup.unavailable
         }
@@ -77,12 +94,13 @@ public actor Qwen {
         guard count > 0 else { throw Failure("Il testo supera il contesto locale. Seleziona un passaggio più breve.") }
         var config = llama_context_default_params()
         config.n_ctx = UInt32(max(512, ((Int(count) + budget + 255) / 256) * 256))
-        config.n_batch = 128
-        config.n_ubatch = 32
+        config.n_batch = 64
+        config.n_ubatch = 16
         config.n_threads = saving ? 1 : 2
         config.n_threads_batch = saving ? 1 : 2
-        config.offload_kqv = layers > 0
-        config.op_offload = layers > 0
+        config.offload_kqv = false
+        config.op_offload = false
+        try checkMemory(minimum: 512_000_000)
         guard let ctx = llama_init_from_model(model, config) else { throw Setup.unavailable }
         defer { llama_free(ctx) }
         for start in stride(from: 0, to: Int(count), by: Int(config.n_batch)) {

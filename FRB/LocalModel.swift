@@ -462,6 +462,7 @@ struct LocalModelSettings: View {
     @ObservedObject var model = ModelDownload.shared
     @State private var removing = false
     @State private var reinstalling = false
+    @State private var paused = Qwen.interruptedAtLaunch && UserDefaults.standard.bool(forKey:"frb.qwen.inFlight")
 
     private var percent: Int {
         guard ModelFiles.bytes > 0 else { return 0 }
@@ -471,7 +472,12 @@ struct LocalModelSettings: View {
     var body: some View {
         Form {
             Section("Qwen2.5-1.5B-Instruct · Q4_K_M") {
-                if model.ready && !model.busy {
+                if paused {
+                    Text("L’app si è chiusa durante una risposta. Qwen è in pausa. Puoi ancora creare promemoria, eventi, raccolte e attività.")
+                    Button("Riattiva Qwen") {
+                        Task { await Qwen.shared.resume(); paused = false }
+                    }
+                } else if model.ready && !model.busy {
                     Label("Installato e pronto sul dispositivo", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                     Text("Ora puoi scrivere nella scheda IA.")

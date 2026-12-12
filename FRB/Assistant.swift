@@ -2,9 +2,40 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-struct ActionDraft: Decodable, Identifiable {
-    var id: String { title + when }
-    let kind: String, title: String, when: String, notes: String
+struct AgendaDraft: Equatable {
+    let kind: NativeKind
+    let title: String
+    let date: Date
+
+    static func parse(_ text: String, now: Date) -> Self? {
+        let pattern = #"^(?:(?:ciao|per favore|mi|puoi|potresti|vorrei|voglio)[ ,]+)*(?:ricordami\b|ricordarmi\b|(?:crea(?:mi|re|rmi)?|crei|fai|fammi|fare|farmi|aggiungi(?:mi)?|aggiungere|inserisci|imposta(?:mi|re|rmi)?|metti(?:mi)?|programma|fissa|nuovo)?\s*(?:(?:un|il|nuovo)\s+)*(?:promemoria|evento|appuntamento)\b)"#
+        guard let start = text.range(of:pattern,options:[.regularExpression,.caseInsensitive]) else { return nil }
+        let prefix = text[start].lowercased()
+        let kind: NativeKind = prefix.hasSuffix("evento") || prefix.hasSuffix("appuntamento") ? .event : .reminder
+        var title = String(text[start.upperBound...])
+        let calendar = SchoolTime.calendar
+        var day = now
+        var explicitDay = false
+        if let match = title.range(of:#"\b(?:per\s+)?(dopodomani|domani|oggi)\b"#,options:[.regularExpression,.caseInsensitive]) {
+            let value = title[match].lowercased()
+            let offset = value.contains("dopodomani") ? 2 : value.contains("domani") ? 1 : 0
+            day = calendar.date(byAdding:.day,value:offset,to:now) ?? now
+            explicitDay = true
+            title.removeSubrange(match)
+        }
+        var date = explicitDay ? calendar.date(bySettingHour:9,minute:0,second:0,of:day) ?? day : now.addingTimeInterval(3600)
+        if let match = title.range(of:#"\b(?:alle|all’|all'|ore)\s*(?:[01]?\d|2[0-3])(?:[:.][0-5]\d)?\b(?![:.]\d)"#,options:[.regularExpression,.caseInsensitive]) {
+            let numbers = title[match].split(whereSeparator:{ !$0.isNumber }).compactMap { Int($0) }
+            if let hour = numbers.first, let time = calendar.date(bySettingHour:hour,minute:numbers.dropFirst().first ?? 0,second:0,of:day) {
+                date = time
+                if !explicitDay && time <= now { date = calendar.date(byAdding:.day,value:1,to:time) ?? time }
+                title.removeSubrange(match)
+            }
+        }
+        let cleaned = title.replacingOccurrences(of:#"^[\s,:-]*(?:(?:per|di|che)\s+)?"#,with:"",options:[.regularExpression,.caseInsensitive])
+            .split(whereSeparator:\.isWhitespace).joined(separator:" ")
+        return Self(kind:kind,title:cleaned,date:date)
+    }
 }
 
 struct ChatSummary: Identifiable {
@@ -30,9 +61,10 @@ enum LocalRequest: Equatable, Identifiable {
     case reply(String)
     case collection(String, CollectionKind, Int)
     case assignment(String)
+    case agenda(AgendaDraft)
     var id: String { String(describing: self) }
 
-    static func parse(_ raw: String) -> Self? {
+    static func parse(_ raw: String, now: Date = .now) -> Self? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         let q = text.lowercased()
         switch q {
@@ -43,6 +75,7 @@ enum LocalRequest: Equatable, Identifiable {
         case "come stai": return .reply("Tutto bene, grazie! Come posso aiutarti?")
         default: break
         }
+        if let draft = AgendaDraft.parse(text,now:now) { return .agenda(draft) }
         let command = #"^(?:(?:ciao|per favore|mi|puoi|potresti|vorrei|voglio)[ ,]+)*(?:crea(?:mi|re|rmi)?|crei|fai|fammi|fare|farmi|aggiungi(?:mi)?|aggiungere|inserisci|apri(?:mi)?|avvia|prepara(?:mi)?|nuova)\s+(?:tu\s+(?:stess[oa]\s+)?)?(?:(?:una|un|la|il|nuova|nuovo)[ ’']+)*(raccolta|colletta|attività|attivita|compito)\b"#
         guard let range = text.range(of: command, options: [.regularExpression,.caseInsensitive]) else { return nil }
         let prefix = text[range].lowercased()
@@ -117,8 +150,6 @@ struct AssistantView: View {
     @State private var searching = false
     @State private var offerWeb = false
     @State private var retryWeb = false
-    @State private var propose = false
-    @State private var action: ActionDraft?
     @State private var local: LocalRequest?
     @State private var localQuestion = ""
     @Environment(\.scenePhase) private var phase
@@ -196,12 +227,12 @@ struct AssistantView: View {
                     NewTask(source: activeBulletin?.id ?? "", title:title) { task in
                         recordLocal("task:" + task.alertID, "Ho aggiunto «\(task.title)» alle attività.")
                     }
+                case let .agenda(draft):
+                    NativeEditor(kind:draft.kind,title:draft.title,date:draft.date,notes:"", onCreated: { title in
+                        recordLocal("local", "\(draft.kind.rawValue) salvato in Apple \(draft.kind == .event ? "Calendario" : "Promemoria") · \(title)")
+                    })
                 case .reply: EmptyView()
                 }
-            }
-        }.sheet(item: $action) { draft in
-            if let date = ISO8601DateFormatter().date(from: draft.when) {
-                NavigationStack { NativeEditor(kind: draft.kind == "evento" ? .event : .reminder, title: draft.title, date: date, notes: draft.notes) }
             }
         }.fileImporter(isPresented: $importing, allowedContentTypes: [.pdf,.plainText,.commaSeparatedText]) { result in
             let id = conversation
@@ -262,7 +293,12 @@ struct AssistantView: View {
                             webSheet = true
                         }
                     }
-                    if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(.secondary) }
+                    if !problem.isEmpty {
+                        Text(problem).font(.callout).foregroundStyle(.secondary)
+                        if problem.contains("riattiva Qwen") {
+                            NavigationLink("Apri modello locale") { LocalModelSettings() }
+                        }
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 18).padding(.top, 16)
@@ -329,7 +365,6 @@ struct AssistantView: View {
                 ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"]
             if bulletin == nil {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
-                    propose = false
                     input = "Crea una raccolta di classe"
                     send()
                 }.buttonStyle(.bordered).tint(.teal)
@@ -416,7 +451,6 @@ struct AssistantView: View {
                 Button("Rimuovi allegato · " + first.title, systemImage: "xmark.circle") { attached = [] }
                     .font(.footnote).lineLimit(1).disabled(busy)
             }
-            if propose { Text("Proposta per l’agenda").font(.caption) }
             HStack(alignment: .bottom, spacing: 4) {
                 Menu {
                     Button("Allega PDF o testo", systemImage: "paperclip") { importing = true }
@@ -428,10 +462,12 @@ struct AssistantView: View {
                         }.disabled(input.isEmpty || !model.ready)
                     }
                     Toggle("Consulta i dati scolastici", isOn: $includeContext)
-                    Toggle("Prepara evento o promemoria", isOn: $propose)
+                    Button("Nuovo promemoria", systemImage:"checklist") { prepareAgenda(.reminder) }
+                    Button("Nuovo evento", systemImage:"calendar") { prepareAgenda(.event) }
                 } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44) }
                     .disabled(busy).accessibilityLabel("Opzioni del messaggio")
                 TextField("Scrivi a Francesco Redi", text: $input, axis: .vertical)
+                    .accessibilityIdentifier("chatInput")
                     .focused($composing).lineLimit(1...5).padding(.vertical, 11)
                 Group {
                     if busy {
@@ -447,7 +483,7 @@ struct AssistantView: View {
     }
 
     private func switchChat(_ id: String) {
-        following = true; propose = false; composing = false
+        following = true; composing = false
         offerWeb = false; conversation = id; input = ""; partial = ""; problem = ""; attached = []
     }
     private func erase(_ id: String) {
@@ -517,6 +553,13 @@ struct AssistantView: View {
         return SchoolRetrieval.select(pool, query: query)
     }
 
+    private func prepareAgenda(_ kind: NativeKind) {
+        let command = "Crea " + (kind == .event ? "un evento" : "un promemoria")
+        let requested = AgendaDraft.parse(input,now:.now)
+        if requested?.kind != kind { input = command + " " + input }
+        send()
+    }
+
     private func recordLocal(_ role: String, _ response: String) {
         append("user",localQuestion)
         append(role,response)
@@ -527,7 +570,7 @@ struct AssistantView: View {
     private func send(regenerate: Bool = false, search: String? = nil) {
         guard !busy else { return }
         if !regenerate, search == nil, let command = LocalRequest.parse(input) {
-            propose = false; problem = ""; offerWeb = false; composing = false; following = true
+            problem = ""; offerWeb = false; composing = false; following = true
             localQuestion = input
             if case let .reply(answer) = command { recordLocal("local",answer) }
             else { local = command }
@@ -575,27 +618,16 @@ struct AssistantView: View {
                 let clock = ISO8601DateFormatter()
                 clock.timeZone = SchoolTime.calendar.timeZone
                 var prompt = ""
-                if propose || !context.isEmpty { prompt += "Ora a Roma: \(clock.string(from: .now))\n" }
+                if !context.isEmpty { prompt += "Ora a Roma: \(clock.string(from: .now))\n" }
                 if !memory.isEmpty { prompt += "Preferenze: \(memory.prefix(500))\n" }
                 if !recalled.isEmpty { prompt += "Ricordi autorizzati:\n\(recalled)\n" }
                 if !recentMessages.isEmpty { prompt += "Conversazione:\n\(recentMessages)\n" }
                 if !context.isEmpty { prompt += "Fonti:\n\(context)\n" }
                 prompt += "Domanda:\n\(question)"
-                if propose { prompt += "\nRestituisci solo JSON con kind (evento o promemoria), title, when (ISO 8601 con offset), notes. Se mancano dati restituisci {\"question\":\"domanda\"}." }
                 var answer = try await FRBAI.generate(prompt) { chunk in
                     if !Task.isCancelled && activeID == conversation { partial = chunk }
                 }
                 try Task.checkCancellation()
-                if propose {
-                    let data = Data(answer.utf8)
-                    if let clarification = (try? JSONDecoder().decode([String:String].self, from: data))?["question"] { answer = clarification }
-                    else {
-                        let draft = try JSONDecoder().decode(ActionDraft.self, from: data)
-                        guard ["evento","promemoria"].contains(draft.kind), !draft.title.isEmpty,
-                              ISO8601DateFormatter().date(from: draft.when) != nil else { throw FRBError("Proposta incompleta. Specifica giorno e ora.") }
-                        action = draft; answer = "Proposta: \(draft.title) · \(draft.when)"
-                    }
-                }
                 let wantsSources = search != nil || asksForSources
                 let links = wantsSources ? Array(Set(sources.compactMap { $0.link?.absoluteString })).sorted() : []
                 if wantsSources && !sources.isEmpty {

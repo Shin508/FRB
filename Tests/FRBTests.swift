@@ -5,6 +5,19 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    func testAgendaRequestsBypassQwen() throws {
+        let calendar = SchoolTime.calendar
+        let now = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:12,hour:15)))
+        let expected = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:13,hour:8,minute:15)))
+        let reminder = AgendaDraft(kind:.reminder,title:"portare il modulo",date:expected)
+        XCTAssertEqual(LocalRequest.parse("Ricordami domani alle 8:15 di portare il modulo",now:now),.agenda(reminder))
+        XCTAssertEqual(LocalRequest.parse("Puoi crearmi un promemoria per portare il modulo alle 8.15?",now:now),.agenda(reminder))
+        XCTAssertEqual(AgendaDraft.parse("Crea un promemoria",now:now)?.kind,.reminder)
+        XCTAssertEqual(AgendaDraft.parse("Aggiungi un evento domani alle 18",now:now)?.kind,.event)
+        XCTAssertNil(AgendaDraft.parse("Quali promemoria ho oggi?",now:now))
+        XCTAssertNil(AgendaDraft.parse("Come creo un promemoria?",now:now))
+    }
+
     func testLocalCommandsNeedNoLanguageModel() {
         XCTAssertEqual(LocalRequest.parse("Mi crei una raccolta di classe?"),.collection("Raccolta di classe",.payment,0))
         XCTAssertEqual(LocalRequest.parse("Puoi crearmi tu stesso una raccolta per la gita da 12,50 € a testa?"),
