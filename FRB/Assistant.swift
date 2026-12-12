@@ -168,7 +168,7 @@ struct AssistantView: View {
 
     var body: some View {
         transcript
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer.tourTarget(.assistant) }
             .navigationTitle("Francesco Redi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

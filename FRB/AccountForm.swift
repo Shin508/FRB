@@ -1,7 +1,5 @@
 import SwiftUI
 import PhotosUI
-import ImageIO
-import UniformTypeIdentifiers
 
 struct ProfileLink: View {
     @EnvironmentObject private var session: AccountSession
@@ -55,25 +53,6 @@ private struct Avatar: View {
     }
 }
 
-enum ProfilePhoto {
-    // Downsample before decoding the full camera image and discard its metadata.
-    static func thumbnail(_ data: Data) throws -> Data {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 512
-        ]
-        let output = NSMutableData()
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
-        else { throw FRBError("Scegli una foto valida.") }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw FRBError("Impossibile preparare la foto.") }
-        return output as Data
-    }
-}
-
 struct AccountForm: View {
     private enum Field { case email, firstName, lastName, schoolClass }
 
@@ -86,7 +65,8 @@ struct AccountForm: View {
     @State private var attempted = false
     @State private var error = ""
     @State private var confirmExit = false
-    @State private var showGuide = false
+    @State private var cropPhoto: ProfilePhoto?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
 
     init(account: LocalAccount?) {
@@ -101,33 +81,37 @@ struct AccountForm: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                if account == nil {
-                    VStack(spacing: 6) {
-                        Text("Francesco Redi").font(.headline).foregroundStyle(.indigo)
-                        Text("Crea il tuo account").font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    }.multilineTextAlignment(.center).padding(.top, 16)
-                }
+                if account == nil { heading }
                 photoPicker
                 fields
-                if account == nil {
-                    Label("Il profilo e la foto restano su questo dispositivo. L’email non collega Gmail.",
-                          systemImage: "lock.fill")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
                 Button(action: submit) {
-                    Text(account == nil ? "INVIO" : "Salva modifiche")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 30)
+                    HStack(spacing: 10) {
+                        Text(account == nil ? "INVIO" : "Salva modifiche").font(.headline)
+                        Image(systemName: account == nil ? "arrow.right" : "checkmark")
+                            .font(.subheadline.bold()).accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(.white)
+                    .background(LinearGradient(colors: [.indigo, Color(red: 0.19, green: 0.29, blue: 0.73)],
+                                               startPoint: .leading, endPoint: .trailing),
+                                in: RoundedRectangle(cornerRadius: 18))
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(SchoolPressStyle())
                 .disabled(selection != nil)
                 .accessibilityIdentifier("saveAccount")
-                if let account {
-                    Button("Rivedi il tutorial", systemImage: "play.circle") { showGuide = true }
-                        .sheet(isPresented: $showGuide) {
-                            AppTutorial(firstName: account.details.firstName, start: 0) { step in
-                                if step == nil { showGuide = false }
-                            }
-                        }
+                if account == nil {
+                    Label("Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
+                          systemImage: "lock.fill")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Button("Rivedi il tutorial", systemImage: "play.circle") {
+                        do { try session.setTutorialStep(0) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                    .disabled(details != account?.details || selection != nil)
+                    if details != account?.details {
+                        Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
+                    }
                     Divider()
                     Button("Esci dall’account", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                         focus = nil
@@ -146,7 +130,14 @@ struct AccountForm: View {
             }
             .padding(20).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
+        .background {
+            Color(.systemGroupedBackground).ignoresSafeArea()
+            LinearGradient(colors: [.indigo.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
+                .ignoresSafeArea()
+        }
+        .sheet(item: $cropPhoto) { photo in
+            PhotoCropEditor(photo: photo) { details.photo = $0 }
+        }
         .tint(.indigo)
         .navigationTitle("Il mio profilo").navigationBarTitleDisplayMode(.inline)
         .alert("Account", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
@@ -154,25 +145,69 @@ struct AccountForm: View {
         } message: { Text(error) }
     }
 
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image("Brand").resizable().frame(width: 34, height: 34)
+                    .background(.white, in: Circle()).clipShape(Circle()).accessibilityHidden(true)
+                Text("Francesco Redi").font(.system(.headline, design: .rounded)).foregroundStyle(.indigo)
+            }
+            Text("Crea il tuo account")
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var photoPicker: some View {
-        VStack(spacing: 8) {
+        let name = [details.trimmed.firstName, details.trimmed.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 18))
+        return VStack(spacing: 8) {
             PhotosPicker(selection: $selection, matching: .images) {
-                VStack(spacing: 10) {
-                    Avatar(details: details, size: 92)
+                layout {
+                    Avatar(details: details, size: 78)
+                        .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 2))
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "camera.fill").font(.footnote)
-                                .foregroundStyle(.white).frame(width: 30, height: 30)
-                                .background(.indigo, in: Circle())
-                                .overlay(Circle().stroke(Color(.systemGroupedBackground), lineWidth: 3))
+                                .foregroundStyle(.indigo).frame(width: 28, height: 28)
+                                .background(.white, in: Circle())
                         }
-                    Text(details.photo == nil ? "Aggiungi foto (facoltativa)" : "Cambia foto").font(.subheadline.weight(.medium))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(name.isEmpty ? "Il tuo profilo" : name)
+                            .font(.system(.title3, design: .rounded, weight: .bold))
+                            .lineLimit(2).minimumScaleFactor(0.8)
+                        if !details.trimmed.schoolClass.isEmpty {
+                            Text("Classe \(details.trimmed.schoolClass)").font(.subheadline)
+                        }
+                        Text(details.photo == nil ? "Aggiungi foto (facoltativa)" : "Cambia foto")
+                            .font(.footnote.weight(.medium)).underline()
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(20).foregroundStyle(.white)
+                .background {
+                    ZStack(alignment: .trailing) {
+                        LinearGradient(colors: [Color(red: 0.11, green: 0.16, blue: 0.39),
+                                                Color(red: 0.24, green: 0.26, blue: 0.61),
+                                                Color(red: 0.05, green: 0.36, blue: 0.46)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Circle().stroke(.white.opacity(0.08), lineWidth: 24).offset(x: 44, y: 30)
+                        Circle().stroke(.white.opacity(0.18), lineWidth: 1).offset(x: 22, y: 10)
+                    }.clipShape(RoundedRectangle(cornerRadius: 24))
                 }
             }
+            .buttonStyle(SchoolPressStyle())
+            .accessibilityLabel(details.photo == nil ? "Aggiungi foto" : "Cambia foto")
             .disabled(selection != nil)
             if let item = selection {
                 ProgressView("Preparo la foto…").task(id: item) { await loadPhoto(item) }
-            } else if details.photo != nil {
-                Button("Rimuovi foto", role: .destructive) { details.photo = nil }.font(.subheadline)
+            } else if let data = details.photo {
+                HStack(spacing: 22) {
+                    Button("Ritaglia", systemImage: "crop") {
+                        do { cropPhoto = try ProfilePhoto(data: data) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                    Button("Rimuovi foto", role: .destructive) { details.photo = nil }
+                }.font(.subheadline).frame(minHeight: 44)
             }
         }
     }
@@ -184,50 +219,63 @@ struct AccountForm: View {
                 throw FRBError("Foto non disponibile.")
             }
             try Task.checkCancellation()
-            details.photo = try ProfilePhoto.thumbnail(data)
+            cropPhoto = try ProfilePhoto(data: data)
         } catch {
             if !Task.isCancelled { self.error = "Non riesco a caricare la foto. Riprova o scegli un’altra immagine." }
         }
     }
 
     private var fields: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let account {
                 Label("Email non modificabile", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                 Text(verbatim: account.email).textSelection(.enabled).accessibilityIdentifier("profileEmail")
             } else {
-                field("Email", prompt: "nome@scuola.it", value: $email, id: .email, next: .firstName)
+                field("Email", symbol: "envelope", prompt: "nome@scuola.it", value: $email, id: .email, next: .firstName)
                     .textContentType(.emailAddress).keyboardType(.emailAddress)
                 if invalidEmail && (attempted || (!email.isEmpty && focus != .email)) {
                     Text("Inserisci un indirizzo email valido.").font(.footnote).foregroundStyle(.red)
                 }
             }
-            Divider()
-            field("Nome", prompt: "Il tuo nome", value: $details.firstName, id: .firstName, next: .lastName)
+            field("Nome", symbol: "person", prompt: "Il tuo nome", value: $details.firstName, id: .firstName, next: .lastName)
                 .textContentType(.givenName)
-            Divider()
-            field("Cognome", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
+            field("Cognome", symbol: "person.text.rectangle", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
                 .textContentType(.familyName)
-            Divider()
-            field("Classe", prompt: "Es. 3B", value: $details.schoolClass, id: .schoolClass, next: nil)
+            field("Classe", symbol: "graduationcap", prompt: "Es. 3B", value: $details.schoolClass, id: .schoolClass, next: nil)
         }
-        .padding(18).modifier(HomeSurface())
     }
 
-    private func field(_ title: String, prompt: String, value: Binding<String>, id: Field, next: Field?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline.weight(.semibold))
-            TextField(title, text: value, prompt: Text(prompt))
-                .accessibilityIdentifier("account.\(id)")
-                .focused($focus, equals: id)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(id == .email ? .never : (id == .schoolClass ? .characters : .words))
-                .submitLabel(next == nil ? .done : .next)
-                .onSubmit { focus = next }
-            if attempted && id != .email && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Campo obbligatorio").font(.footnote).foregroundStyle(.red)
+    private func field(_ title: String, symbol: String, prompt: String, value: Binding<String>, id: Field, next: Field?) -> some View {
+        let missing = attempted && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let invalid = id == .email && invalidEmail && (attempted || (!email.isEmpty && focus != .email))
+        let accent: Color = missing || invalid ? .red : .indigo
+        return HStack(spacing: 14) {
+            Image(systemName: symbol).frame(width: 26).foregroundStyle(accent).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(focus == id ? accent : .secondary)
+                TextField(title, text: value, prompt: Text(prompt))
+                    .accessibilityIdentifier("account.\(id)")
+                    .focused($focus, equals: id)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(id == .email ? .never : (id == .schoolClass ? .characters : .words))
+                    .submitLabel(next == nil ? .done : .next)
+                    .onSubmit { focus = next }
+                if missing && id != .email {
+                    Text("Campo obbligatorio").font(.footnote).foregroundStyle(.red)
+                }
+            }
+            if id == .email && !invalidEmail {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Formato valido")
             }
         }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(focus == id || missing || invalid ? accent : .primary.opacity(0.06), lineWidth: focus == id ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle()).onTapGesture { focus = id }
     }
 
     private func submit() {

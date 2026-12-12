@@ -26,7 +26,9 @@ Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e X
 
 ## Profilo locale
 
-Inserisci email, nome, cognome e classe. Puoi scegliere una foto dalla libreria oppure usare le iniziali. Con **INVIO** salvi il profilo sul dispositivo e inizi il tutorial. Se chiudi l’app, riparti dal passaggio raggiunto. Dopo **Inizia** accedi direttamente all’app agli avvii successivi.
+Inserisci email, nome, cognome e classe. La scheda in alto mostra l’anteprima del profilo mentre scrivi. Puoi usare le iniziali o scegliere una foto dalla libreria. Sposta l’immagine dentro il cerchio, regola lo zoom con due dita o con il cursore e conferma con **Usa foto**. Il dispositivo conserva soltanto il ritaglio. Puoi ritagliarlo ancora dal profilo o scegliere di nuovo la foto originale.
+
+Con **INVIO** salvi il profilo sul dispositivo e inizi la guida direttamente nell’app. Un alone evidenzia ogni funzione mentre la guida passa tra le cinque schede e i sei strumenti di Scuola. Usa **Avanti** e **Indietro** per spostarti. Se chiudi l’app, riparti dal passaggio raggiunto. Dopo **Inizia** accedi direttamente all’app agli avvii successivi.
 
 Il cerchio in alto a sinistra su **Oggi** apre il profilo. Puoi anche raggiungerlo da **Scuola → Impostazioni**. Puoi cambiare i dati e la foto, tranne l’email, e rivedere la guida. L’app controlla il formato dell’email senza verificare la proprietà della casella. Il profilo non richiede un server ed è indipendente dall’accesso Google.
 

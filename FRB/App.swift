@@ -99,11 +99,8 @@ struct AppGate: View {
         case .registration:
             AccountForm(account: nil)
         case .active(let account):
-            if let step = account.tutorialStep {
-                AppTutorial(firstName: account.details.firstName, start: step, save: session.setTutorialStep)
-            } else {
-                RootTabs(pendingRoute: $pendingRoute)
-            }
+            RootTabs(pendingRoute: $pendingRoute, tour: account.tutorialStep.map { TourStep(rawValue: $0) ?? .today })
+                .id(account.tutorialStep != nil)
         case .signingOut:
             ProgressView("Disconnessione in corso…")
                 .tint(.indigo)
@@ -170,7 +167,10 @@ private struct WelcomeAnimation: View {
 
 struct RootTabs: View {
     @Binding var pendingRoute: URL?
-    @State var tab = 0
+    let tour: TourStep?
+    @State private var targets = TourTargets()
+    @State private var selectedTab = 0
+    private var tab: Int { tour?.tab ?? selectedTab }
     @State private var schoolPath: [String] = []
     @AppStorage("openGmail") private var openGmail = false
     @AppStorage("openCircular") var open = ""
@@ -186,8 +186,9 @@ struct RootTabs: View {
     @AppStorage("advance") var advance = 30
     @AppStorage("lock") var privateMode = false
 
-    init(pendingRoute: Binding<URL?>) {
+    init(pendingRoute: Binding<URL?>, tour: TourStep?) {
         _pendingRoute = pendingRoute
+        self.tour = tour
     }
 
     var alarms:[StudyAlert] {
@@ -200,26 +201,43 @@ struct RootTabs: View {
     }
     var snapshot: [WeekLesson] { privateMode ? [] : lessons.map { WeekLesson(day:$0.day,minutes:$0.start,subject:$0.subject) } }
     var body: some View {
-        TabView(selection:$tab) {
+        if let tour {
+            tabs
+                .environment(targets)
+                .environment(\.tourStep, tour)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .overlay { AppTutorial(step: tour, targets: targets) }
+        } else {
+            interactiveTabs
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: Binding(get: { tab }, set: { if tour == nil { selectedTab = $0 } })) {
             NavigationStack { Dashboard() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house") }.tag(0)
-            NavigationStack { CircularsView() }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text") }.tag(1)
-            NavigationStack { GmailView() }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope") }.tag(2)
-            NavigationStack(path:$schoolPath) { SchoolView().navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical") }.tag(3)
+            NavigationStack { CircularsView().modifier(TourSectionTitle(step: .circulars)) }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text") }.tag(1)
+            NavigationStack { GmailView().modifier(TourSectionTitle(step: .mail)) }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope") }.tag(2)
+            NavigationStack(path:$schoolPath) { SchoolView().modifier(TourSectionTitle(step: .school)).navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical") }.tag(3)
             NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right") }.tag(4)
         }.tint(.indigo)
-        .onChange(of:open,initial:true) { _,value in if !value.isEmpty { tab = 1 } }
-        .onChange(of:assistant,initial:true) { _,value in if value { tab = 4; assistant = false } }
+    }
+
+    private var interactiveTabs: some View {
+        tabs
+        .onChange(of:open,initial:true) { _,value in if !value.isEmpty { selectedTab = 1 } }
+        .onChange(of:assistant,initial:true) { _,value in if value { selectedTab = 4; assistant = false } }
         .onChange(of:openGmail,initial:true) { _,value in if value {
             let gmail = Gmail.shared
             let id = UserDefaults.standard.string(forKey:"openMailbox") ?? "primary"
             gmail.select(id == "primary" ? gmail.accounts.first?.id ?? "" : id)
-            tab = 2
+            selectedTab = 2
             openGmail = false
         } }
         .onChange(of:pendingRoute,initial:true) { _,url in
             guard let url else { return }
-            if url.host == "agenda" { schoolPath = ["agenda"]; tab = 3 }
-            else { tab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0 }
+            if url.host == "agenda" { schoolPath = ["agenda"]; selectedTab = 3 }
+            else { selectedTab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0 }
             pendingRoute = nil
         }.onChange(of:snapshot,initial:true) { _,value in
             if let shared = WidgetData.defaults, let data = try? JSONEncoder().encode(value), shared.data(forKey:"week") != data {

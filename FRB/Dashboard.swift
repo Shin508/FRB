@@ -48,6 +48,7 @@ struct Dashboard: View {
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 TimelineView(.periodic(from:.now,by:60)) { clock in focus(at:clock.date) }
+                    .tourTarget(.today)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:typeSize.isAccessibilitySize ? 1 : 2),spacing:12) {
                     NavigationLink { StudyPlan() } label: {
                         shortcut("Attività", detail:"\(pending.count) aperte", icon:"checklist", color:.indigo)
@@ -82,7 +83,7 @@ struct Dashboard: View {
         .buttonStyle(SchoolPressStyle())
         .navigationTitle("Oggi")
         .toolbar {
-            ToolbarItem(placement:.topBarLeading) { ProfileLink() }
+            ToolbarItem(placement:.topBarLeading) { ProfileLink().tourTarget(.profile) }
             ToolbarItem(placement:.topBarTrailing) {
                 NavigationLink { DashboardSettings() } label: { Image(systemName:"slider.horizontal.3") }
                     .accessibilityLabel("Personalizza Oggi")

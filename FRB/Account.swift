@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if DEBUG
+import UIKit
+#endif
 
 struct ProfileDetails: Codable, Equatable {
     var firstName = ""
@@ -76,7 +79,10 @@ final class AccountSession: ObservableObject {
             let url = URL.temporaryDirectory.appendingPathComponent((testID ?? UUID()).uuidString + ".plist")
             let session = AccountSession(file: url)
             if testID == nil {
-                let details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "3A")
+                var details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "3A")
+                if ProcessInfo.processInfo.arguments.contains("-FRBCropTest") {
+                    details.photo = UIImage(named: "Brand")?.pngData()
+                }
                 try? session.register(email: "ada@example.org", details: details)
                 try? session.setTutorialStep(nil)
             }

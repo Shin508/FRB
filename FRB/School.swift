@@ -3,23 +3,30 @@ import SwiftData
 
 struct SchoolView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.tourStep) private var tour
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 600 : 305),spacing:16)],spacing:14) {
-                tile("Agenda","calendar",.red,"Eventi e promemoria") { AgendaView() }
-                tile("Attività","checklist",.orange,"Compiti e verifiche") { StudyPlan() }
-                tile("Orario","clock.fill",.indigo,"Lezioni della settimana") { Timetable() }
-                tile("Raccolte di classe","person.2.fill",.teal,"Quote e autorizzazioni") { BooksView() }
-                tile("Documenti","folder.fill",.blue,"File e allegati salvati") { FilesView() }
-                tile("Impostazioni","gearshape.fill",.gray,"Aspetto, privacy e avvisi") { SettingsView() }
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 600 : 305),spacing:16)],spacing:14) {
+                    tile(.agenda,"calendar",.red,"Eventi e promemoria") { AgendaView() }
+                    tile(.tasks,"checklist",.orange,"Compiti e verifiche") { StudyPlan() }
+                    tile(.timetable,"clock.fill",.indigo,"Lezioni della settimana") { Timetable() }
+                    tile(.collections,"person.2.fill",.teal,"Quote e autorizzazioni") { BooksView() }
+                    tile(.documents,"folder.fill",.blue,"File e allegati salvati") { FilesView() }
+                    tile(.settings,"gearshape.fill",.gray,"Aspetto, privacy e avvisi") { SettingsView() }
+                }
+                .padding(18).frame(maxWidth:1040).frame(maxWidth:.infinity)
             }
-            .padding(18).frame(maxWidth:1040).frame(maxWidth:.infinity)
+            .onChange(of: tour, initial: true) { _, step in
+                if let step, step.tab == 3 { reader.scrollTo(step == .school ? .agenda : step, anchor: .top) }
+            }
         }.background(Color(.systemGroupedBackground)).navigationTitle("Scuola")
     }
 
-    private func tile<Destination:View>(_ title:String, _ symbol:String, _ color:Color, _ subtitle:String,
+    private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ color:Color, _ subtitle:String,
                                         @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink(destination:destination()) {
+        let title = step.content.title
+        return NavigationLink(destination:destination()) {
             HStack(spacing:14) {
                 Image(systemName:symbol).font(.title3.weight(.medium)).foregroundStyle(color)
                     .frame(width:44,height:44).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
@@ -30,6 +37,7 @@ struct SchoolView: View {
                 Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }.padding(16).modifier(HomeSurface())
         }.buttonStyle(SchoolPressStyle()).accessibilityLabel(title)
+            .tourTarget(step).id(step)
     }
 }
 

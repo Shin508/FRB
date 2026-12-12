@@ -67,14 +67,38 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), invalid)
     }
 
-    func testProfileThumbnail() throws {
-        XCTAssertThrowsError(try ProfilePhoto.thumbnail(Data()))
+    func testProfileCrop() throws {
+        XCTAssertThrowsError(try ProfilePhoto(data: Data()))
         let source = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 360)).pngData { context in
             UIColor.systemIndigo.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 720, height: 360))
         }
-        let image = try XCTUnwrap(UIImage(data: ProfilePhoto.thumbnail(source)))
-        XCTAssertEqual(image.size, CGSize(width: 512, height: 256))
+        let photo = try ProfilePhoto(data: source)
+        let crop = PhotoCrop()
+        let image = try XCTUnwrap(UIImage(data: photo.jpeg(crop: crop)))
+        XCTAssertEqual(image.size, CGSize(width: 512, height: 512))
+        let size = CGSize(width: 720, height: 360)
+        XCTAssertEqual(crop.rect(in: size), CGRect(x: 180, y: 0, width: 360, height: 360))
+        let shifted = crop.adjusted(in: size, zoom: 2, drag: CGSize(width: 50, height: -30), diameter: 300)
+        XCTAssertEqual(shifted.rect(in: size), CGRect(x: 240, y: 108, width: 180, height: 180))
+        for sample in [size, CGSize(width: 251, height: 767), CGSize(width: 1024, height: 1024)] {
+            for zoom: CGFloat in [0.2, 1, 2.5, 5, 20] {
+                for distance: CGFloat in [-2000, 0, 2000] {
+                    let drag = CGSize(width: distance, height: -distance)
+                    let result = crop.adjusted(in: sample, zoom: zoom, drag: drag, diameter: 200)
+                    let rect = result.rect(in: sample)
+                    XCTAssertTrue(CGRect(origin: .zero, size: sample).contains(rect))
+                    XCTAssertEqual(rect.width, rect.height)
+                    XCTAssertTrue((1...5).contains(result.zoom))
+                }
+            }
+        }
+    }
+
+    func testTourCoversAllSections() {
+        XCTAssertEqual(Set(TourStep.allCases.map(\.tab)), Set(0...4))
+        XCTAssertEqual(TourStep.allCases.map(\.rawValue), Array(0..<TourStep.allCases.count))
+        XCTAssertEqual(TourStep.allCases.last, .profile)
     }
 
     func testAgendaRequestsBypassQwen() throws {

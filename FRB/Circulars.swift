@@ -160,6 +160,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
 }
 
 struct CircularsView: View {
+    @Environment(\.tourStep) private var tour
     @Query(sort:[SortDescriptor(\SavedBulletin.indexedDate,order:.reverse),SortDescriptor(\SavedBulletin.indexedTitle,order:.reverse)]) var saved:[SavedBulletin]
     @Environment(\.modelContext) var db
     @EnvironmentObject var sync:CircularSync
@@ -197,7 +198,7 @@ struct CircularsView: View {
         .refreshable { await sync.refresh(db) }
         .toolbar { Button("Aggiorna",systemImage:"arrow.clockwise") { Task { await sync.refresh(db) } }.disabled(sync.busy) }
         .task(id:deepLink) {
-            if !deepLink.isEmpty {
+            if tour == nil && !deepLink.isEmpty {
                 if !saved.contains(where:{$0.source == deepLink}) { await sync.refresh(db) }
                 if let target = try? db.fetch(FetchDescriptor<SavedBulletin>()).first(where:{$0.source == deepLink}) {
                     selected = target; deepLink = ""

@@ -1,6 +1,29 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    func testCropProfilePhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest", "-FRBCropTest", "-AppleLanguages", "(it)", "-AppleLocale", "it_IT"]
+        app.launch()
+        let profile = app.buttons["openProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        app.buttons["Ritaglia"].tap()
+        let preview = app.descendants(matching: .any)["cropPreview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        app.sliders.firstMatch.adjust(toNormalizedSliderPosition: 0.4)
+        preview.swipeLeft()
+        app.buttons["Ripristina"].tap()
+        app.buttons["Annulla"].tap()
+        app.buttons["Ritaglia"].tap()
+        app.sliders.firstMatch.adjust(toNormalizedSliderPosition: 0.3)
+        app.buttons["Usa foto"].tap()
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        profile.tap()
+        XCTAssertTrue(app.buttons["Ritaglia"].waitForExistence(timeout: 5))
+    }
+
     func testRegistrationTutorialProfileAndSignOut() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
@@ -22,14 +45,28 @@ final class FRBNavigationTests:XCTestCase {
         enter("lastName", "Rossi")
         enter("schoolClass", "3B\n")
         app.buttons["saveAccount"].tap()
-        XCTAssertTrue(app.staticTexts["La tua giornata"].waitForExistence(timeout: 5))
+        func checkStep(_ index: Int, _ title: String) {
+            let heading = app.staticTexts["tourTitle"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertEqual(heading.label, title)
+            let halo = app.descendants(matching: .any)["spotlight.\(index)"].firstMatch
+            XCTAssertTrue(halo.waitForExistence(timeout: 5), title)
+            XCTAssertTrue(app.frame.intersects(halo.frame), title)
+        }
+        checkStep(0, "La tua giornata")
         app.buttons["Avanti"].tap()
-        XCTAssertTrue(app.staticTexts["Dalla scuola alla classe"].waitForExistence(timeout: 5))
+        checkStep(1, "Circolari")
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Dalla scuola alla classe"].waitForExistence(timeout: 8))
+        checkStep(1, "Circolari")
         app.buttons["Indietro"].tap()
-        for _ in 1..<8 { app.buttons["Avanti"].tap() }
+        checkStep(0, "La tua giornata")
+        let sections = ["Circolari", "Gmail", "Scuola", "Agenda", "Attività", "Orario",
+                        "Raccolte di classe", "Documenti", "Impostazioni", "Assistente IA", "Il tuo profilo"]
+        for (index, title) in sections.enumerated() {
+            app.buttons["Avanti"].tap()
+            checkStep(index + 1, title)
+        }
         app.buttons["Inizia"].tap()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 5))
         app.terminate()
@@ -52,7 +89,7 @@ final class FRBNavigationTests:XCTestCase {
         enter("lastName", "Bianchi")
         enter("schoolClass", "2A\n")
         app.buttons["saveAccount"].tap()
-        XCTAssertTrue(app.staticTexts["La tua giornata"].waitForExistence(timeout: 5))
+        checkStep(0, "La tua giornata")
     }
 
     func launch() -> XCUIApplication {
