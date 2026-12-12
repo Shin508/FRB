@@ -1,0 +1,45 @@
+name: Test e compilazione iOS
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-ios.sh
+  build_ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compila il binario per iPhone (unsigned)
+        env:
+          STEFY_PUSH_URL: ${{ vars.STEFY_PUSH_URL }}
+        run: |
+          xcodebuild build \
+            -project FRB.xcodeproj \
+            -scheme FRB \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            STEFY_PUSH_URL="$STEFY_PUSH_URL" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Prepara IPA da rifirmare
+        run: |
+          test -d build/device/Build/Products/Release-iphoneos/FRB.app
+          mkdir -p build/unsigned/Payload
+          ditto build/device/Build/Products/Release-iphoneos/FRB.app build/unsigned/Payload/FRB.app
+          cd build/unsigned
+          ditto -c -k --keepParent Payload FRB-da-firmare.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FRB-da-firmare
+          path: build/unsigned/FRB-da-firmare.ipa
+

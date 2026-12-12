@@ -1,0 +1,145 @@
+# FRB per iPhone
+
+FRB include l’indice delle circolari pubblicate nell’archivio della scuola e lo aggiorna tramite HTTPS. La ricerca per numero e titolo copre tutte le pagine. Ogni pagina mostra fino a 20 risultati. Aprendo una voce, l’app recupera testo e allegati dal sito ufficiale.
+
+Progetto SwiftUI per iOS 17 e successivi. FRB 2.0 usa il logo fornito per l’icona, la schermata di avvio e Oggi.
+
+## Stato della consegna
+
+Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. La macchina di sviluppo disponibile è Windows. Compilazione Apple, installazione, misura delle prestazioni e prova su iPhone sono ancora da eseguire. Il pacchetto contiene i sorgenti. L’IPA sarà un prodotto della build.
+
+### Verifiche eseguite il 6 dicembre 2026
+
+- Un ciclo del monitor ha acquisito 20 circolari dal sito ufficiale e le ha salvate nel database temporaneo di collaudo. Il feed RSS conteneva 10 voci. L’archivio HTML ne presentava 20 sulla prima pagina.
+- La circolare 207 ha restituito titolo, data del 4 dicembre 2026 e testo originale. Il suo collegamento «Genera PDF» ha restituito HTTP 500 dal sito scolastico.
+- La 197 esponeva quattro PDF allegati. Il bando è stato scaricato e il controllo con pypdf ha estratto testo da sette pagine. La verifica del lettore PDFKit su iOS resta da eseguire.
+- I test Python hanno verificato estrazione, filtri URL, duplicati, revisioni, transazioni, intervalli silenziosi, API autenticata, preferenze, cancellazione dispositivi, rispetto di robots.txt, richieste condizionali, coda APNs e proxy Gemini. Per Apple e Google sono stati usati trasporti di test.
+- I controlli statici verificano sintassi Swift, riferimenti del progetto, plist, storyboard, risorse e schema di build. Il controllo dei tipi con l’SDK Apple richiede Xcode.
+- Le suite Apple comprendono calendario scolastico, deduplicazione documenti, estrazione PDFKit, selezione del modello, rotazione delle chiavi, consenso AI, navigazione, creazione di un’attività e misurazione dell’avvio. I risultati di queste suite sono in attesa di un runner macOS.
+
+## Aprire il progetto
+
+1. Estrai lo ZIP e apri FRB.xcodeproj su un Mac con Xcode 16 o successivo e un runtime simulatore iOS 17 o successivo. Xcode 26 con SDK iOS 26 abilita anche il codice per le superfici Liquid Glass.
+2. Seleziona lo schema condiviso FRB e un simulatore iPhone. Usa Product → Test per le suite e Product → Run per aprire l’app.
+3. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
+4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
+
+## Gmail su iPhone
+
+Apri Gmail nella barra in basso e scegli **Accedi con Google**. Consenti la lettura e l’invio per visualizzare la posta in arrivo, aprire un messaggio e scrivere una nuova email. Agenda è in **Scuola → Agenda**.
+
+Il client OAuth iOS è configurato per `it.personale.stefy`. Durante la rifirma conserva questo Bundle ID e lo schema URL Google presente in Info.plist. Se la firma richiede un altro identificatore, registra un client iOS per il Bundle ID effettivo e aggiorna `GMAIL_CLIENT_PREFIX` in Config/Signing.xcconfig prima della build. Nel progetto Google Cloud del client abilita Gmail API. Se il consenso OAuth esterno è in fase di test, aggiungi il tuo indirizzo agli utenti di test. In questa modalità Google può chiedere di autorizzare nuovamente Gmail dopo sette giorni.
+
+In **Scuola → Impostazioni → Notifiche** trovi il permesso iOS, l’ultimo controllo locale e la configurazione degli avvisi.
+
+## Avvisi gratuiti con firma sideload
+
+Google Apps Script controlla la posta in arrivo ogni minuto circa. Ogni cinque minuti legge anche la cronologia Gmail e il feed delle circolari. Gli avvisi arrivano su iPhone tramite Bark o ntfy, anche quando chiudi FRB o usi un’altra app. Il computer può restare spento dopo la configurazione. Il tocco sull’avviso ha come destinazione la scheda Circolari o Gmail di FRB.
+
+1. Installa **Bark – Custom Notifications** sull’iPhone, consenti le notifiche e copia il tuo URL personale che inizia con `https://api.day.app/`. In alternativa puoi usare **ntfy**. [Bark su App Store](https://apps.apple.com/it/app/bark-custom-notifications/id1403753865) · [ntfy su App Store](https://apps.apple.com/it/app/ntfy/id1625396347)
+2. Sul computer apri un **nuovo progetto Apps Script** con lo stesso account Gmail usato in FRB. Sostituisci il contenuto di `Code.gs` con il codice fornito nel progetto. [Nuovo progetto Google](https://script.google.com/create) · [Code.gs](notifications/apps-script/Code.gs)
+3. Nell’editor Google apri **Impostazioni progetto** (ingranaggio) e attiva la visualizzazione del file manifest **appsscript.json**. Torna all’editor, sostituisci anche quel file e salva. Il manifest abilita la Gmail API nel progetto Google predefinito e richiede accesso alla posta in sola lettura. [appsscript.json](notifications/apps-script/appsscript.json)
+4. Per **Bark**, in **Impostazioni progetto → Proprietà script** aggiungi `BARK_DEVICE_KEY`, incolla il tuo URL come valore e salva. La chiave consente di inviare avvisi al telefono e va tenuta privata. Seleziona **attivaFRB** nella barra dell’editor, premi **Esegui** e autorizza il progetto. Per usare **ntfy**, lascia assente la proprietà Bark e copia dal **Log di esecuzione** il nome completo che inizia con `stefy-`. Su iPhone tocca **+** in ntfy, scegli **ntfy.sh** e incolla il nome nel campo *topic*. Tienilo privato perché chi lo conosce può leggere e pubblicare avvisi.
+5. **Verifica a schermo bloccato.** Chiudi FRB, blocca l’iPhone e dal computer esegui **provaFRB**. Attendi il banner «FRB · Prova». Poi fai arrivare un’email da un altro account e attendi il controllo successivo. Per verificare anche la scuola, attendi la prima nuova pubblicazione dopo l’attivazione.
+
+Puoi seguire questi passaggi anche con la versione di FRB già installata. Nella nuova build li trovi in **Scuola → Impostazioni → Notifiche → Configura gli avvisi gratuiti**, insieme ai file da copiare e all’opzione per silenziare i duplicati locali dopo la prova.
+
+Se hai già configurato il progetto Google, aggiorna i due file nello stesso progetto ed esegui di nuovo **attivaFRB**. Riutilizza il topic esistente e aggiunge il controllo al minuto. Il controllo Gmail rilegge una finestra di quindici minuti per recuperare messaggi comparsi in ritardo, scarta gli ID già contati e salva il numero di avvisi in attesa prima di contattare il servizio scelto. La scheda **Esecuzioni** registra quale servizio ha accettato ogni invio.
+
+Il primo controllo registra il punto di partenza di ogni fonte. Il banner Gmail riporta solo il numero dei nuovi messaggi. Per le circolari il banner riporta il titolo pubblico più recente e raggruppa le pubblicazioni dello stesso controllo. Un errore su una fonte lascia proseguire l’altra. Dopo un errore temporaneo il controllo riprova e una risposta incerta del servizio può produrre un duplicato. Il tempo di arrivo dipende dal trigger Google, dalle quote gratuite e dalle impostazioni di notifica su iOS. Se la prova non arriva, controlla il permesso per la schermata di blocco e la chiave Bark o il topic ntfy. In Apps Script la scheda **Esecuzioni** mostra eventuali errori di Gmail, del feed o del servizio di notifica. [Quote Google](https://developers.google.com/apps-script/guides/services/quotas) · [Servizio ntfy](https://ntfy.sh/)
+
+Per fermare entrambi i controlli esegui **disattivaFRB** nell’editor Google. Per scollegare il telefono elimina anche la proprietà Bark o rimuovi il topic da ntfy. Lo script è autonomo rispetto all’accesso Gmail sul telefono. Puoi revocare il suo permesso dalle connessioni del tuo account Google. Un account scolastico richiede che l’amministratore consenta Apps Script e la lettura Gmail.
+
+## Generare l’IPA firmata
+
+1. In Xcode → Settings → Accounts accedi al tuo account Apple sul Mac di build. Per il pacchetto con push e widget servono un team abilitato alle relative capability e profili validi per entrambi i target. Per una build di sviluppo registra l’iPhone sul team.
+2. Imposta un bundle ID univoco e un App Group in Config/Signing.xcconfig. Registra il gruppo nel portale Developer. Il bundle del widget deriva da quello dell’app con il suffisso .widget.
+3. In Signing & Capabilities seleziona il medesimo team su FRB e FRBWidget. Verifica Push Notifications sull’app e App Groups su entrambi. L’App Group deve corrispondere al valore di STEFY_APP_GROUP. Le chiavi private e i profili restano sul Mac.
+4. Dalla radice del progetto, esegui il comando seguente con il Team ID effettivo. Il comando esegue prima i test sul simulatore, archivia per iphoneos ed esporta con Config/ExportOptions.plist.
+
+```bash
+APPLE_TEAM_ID=IL_TUO_TEAM_ID bash scripts/export-ipa.sh
+```
+
+Il percorso previsto è build/export/FRB.ipa. L’esportazione predefinita usa il metodo debugging con firma automatica. Per una distribuzione ad hoc usa un profilo per i dispositivi registrati e il metodo release-testing. Per TestFlight usa la distribuzione App Store Connect tramite Organizer.
+
+Il workflow .github/workflows/ios.yml può essere avviato manualmente su un repository autorizzato con un runner macOS. Il contenuto di questa cartella, compreso .github, deve trovarsi alla radice del repository. Il workflow esegue i test e compila per iPhone, poi raccoglie il prodotto in una IPA da rifirmare.
+
+Per AltStore o Sideloadly, l’IPA da rifirmare richiede una firma valida per il dispositivo. Verifica dopo la rifirma che l’estensione sia presente e che App Group, bundle ID e ambiente APNs coincidano con quelli concessi dai profili. La disponibilità delle funzioni dipende dalle capability effettivamente autorizzate. Il nome file dell’IPA da solo non garantisce installabilità o funzionamento delle push.
+
+Guida Apple alla distribuzione sui dispositivi di sviluppo. [Apple Developer](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)
+
+## Servizio circolari e push
+
+Il backend è personale, a singolo utente. FastAPI espone le API HTTPS dietro un reverse proxy. SQLite conserva le circolari, i token dispositivo e le consegne in attesa. Il monitor condivide il processo con il server web. Esegui una sola istanza con un solo worker e volume persistente.
+
+Dalla cartella backend:
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest -v
+export STEFY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export STEFY_DB="$PWD/stefy.sqlite"
+uvicorn service:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
+```
+
+Per l’uso continuativo salva il token nel gestore dei segreti del servizio, configura il riavvio del processo e termina TLS con un certificato valido sul reverse proxy. Il token amministrativo protegge le API private e serve sull’iPhone per le iscrizioni push Gmail. .env.example elenca le variabili. Il processo legge l’ambiente del sistema. Con Docker, passa il file compilato tramite --env-file, monta un volume scrivibile dall’UID 10001 in /data e i file segreti in sola lettura.
+
+Per APNs configura APNS_TEAM_ID, APNS_KEY_ID, APNS_KEY_FILE e APNS_TOPIC. Il topic è il bundle ID effettivo dell’app firmata. APNS_KEY_FILE indica la chiave privata .p8 del tuo team sul server. Imposta APNS_PRODUCTION=0 per una build con entitlement development e 1 per production. Con la prima sincronizzazione il servizio stabilisce la base di confronto. Le nuove pubblicazioni successive generano una voce in coda per ciascun dispositivo iscritto. Le consegne transitorie si riprovano al controllo successivo. Un arresto dopo l’accettazione Apple e prima del commit può comportare un nuovo tentativo. Il servizio usa un collapse ID stabile per circolare.
+
+In **Scuola → Impostazioni → Notifiche**, salva l’indirizzo HTTPS del servizio e attiva **Nuove pubblicazioni**. Puoi anche preconfigurare l’indirizzo con la variabile di build STEFY_PUSH_URL. Le push delle circolari usano il token del dispositivo. Per il controllo locale in background l’app consulta il feed, lasciando la paginazione dell’archivio al primo piano.
+
+### Attivare le push Gmail
+
+1. Nel progetto Google Cloud del servizio abilita Gmail API e crea un client OAuth di tipo **App desktop**. Su un computer di fiducia autorizza la stessa casella collegata nell’app con lo scope di sola lettura `https://www.googleapis.com/auth/gmail.readonly` e accesso offline. Un esempio con la libreria `google-auth-oauthlib`, partendo dal JSON del client scaricato da Google, è riportato qui sotto. Il file generato contiene credenziali personali.
+2. Monta il file generato sul server in sola lettura e imposta **GMAIL_OAUTH_FILE** con il percorso leggibile dal processo. Riavvia il servizio con le variabili APNs configurate.
+3. In **Scuola → Impostazioni → Notifiche**, salva l’indirizzo HTTPS e il token personale STEFY_TOKEN, poi attiva **Push dal servizio personale** sotto Gmail. Il pulsante **Invia notifica di prova** verifica il percorso dal servizio ad Apple. La conferma d’iscrizione indica che il server ha verificato la casella e salvato il dispositivo. Un test di consegna richiede un iPhone con firma abilitata ad APNs.
+4. Metti FRB in background, blocca lo schermo e invia una nuova email alla casella. Il servizio verifica la posta ogni minuto circa e invia ad Apple un avviso con il numero di nuovi messaggi. Il tocco apre Gmail. Per le circolari la prova richiede una nuova pubblicazione successiva alla prima sincronizzazione del server.
+
+```python
+from pathlib import Path
+from google_auth_oauthlib.flow import InstalledAppFlow
+
+flow = InstalledAppFlow.from_client_secrets_file(
+    "client-desktop.json", ["https://www.googleapis.com/auth/gmail.readonly"]
+)
+credentials = flow.run_local_server(port=0, access_type="offline", prompt="consent")
+Path("gmail-authorized-user.json").write_text(credentials.to_json(), encoding="utf-8")
+```
+
+Il server conserva in SQLite la casella associata, il token APNs e il punto raggiunto nella cronologia. Dopo un errore temporaneo di consegna riprende dallo stesso punto. Scollegare Gmail rimuove l’iscrizione del telefono. Per revocare anche l’accesso del servizio elimina l’autorizzazione del client desktop dall’account Google.
+
+### Origine dei dati
+
+L’indice del sito dichiara un feed RSS dedicato. Il servizio usa il feed per la scoperta, l’archivio per ampliare la finestra, l’URL originale come identificatore e il corpo HTML dell’articolo per il testo. Segue la paginazione in caso di interruzioni tra i controlli. Consulta robots.txt e attende almeno due secondi tra le richieste ai contenuti. Quando presenti usa ETag e Last-Modified sulle pagine di dettaglio. Le revisioni vengono rilevate sulle pagine riesaminate. Un cambiamento sostanziale nella struttura del sito richiederà l’aggiornamento dell’estrattore. La cache iOS conserva le circolari acquisite. L’API restituisce fino a 300 circolari recenti.
+
+Fonti della scuola. [Archivio](https://www.isfrancescoredi.edu.it/circolare/) · [Feed RSS](https://www.isfrancescoredi.edu.it/circolare/feed/) · [Regole di accesso](https://www.isfrancescoredi.edu.it/robots.txt)
+
+## FRB AI
+
+Apri **FRB AI → Configura Qwen 2.5 → Scarica modello**. Da una circolare scegli **Chiedi a FRB AI** per partire dal documento aperto. La voce dell’assistente è Stefano Reale. La chat genera in italiano, supporta domande successive, allegati PDF o testo, interruzione, copia e rigenerazione. Le proposte di evento o promemoria passano dall’editor di conferma.
+
+- **Motore.** Il pacchetto Swift locale FRBInference collega l’XCFramework ufficiale di llama.cpp b6500 (Metal, licenza MIT). Il formato GGUF consente di usare direttamente la quantizzazione pubblicata da Qwen e mantenere il target iOS 17. Un actor serializza le richieste, decodifica il prompt in blocchi e restituisce testo UTF-8 progressivamente. Il modello e la cache vengono rilasciati a fine richiesta.
+- **Modello.** [Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), Apache 2.0, pesa 1.117.320.736 byte. La revisione e lo SHA-256 sono fissati in FRB/LocalModel.swift. Il download conserva i blocchi ricevuti e pubblica il file dopo verifica. La sostituzione di un modello richiede spazio per la nuova copia. Per distribuire un aggiornamento si aggiornano revisione, dimensione e digest nel catalogo dell’app. I pesi sono esclusi dal backup.
+- **Requisiti.** iOS 17, circa 1,2 GB liberi per la prima installazione, 4 GB nominali di RAM e almeno 1,3 GB disponibili all’avvio dell’inferenza. Queste soglie sono scelte applicative da misurare su iPhone. Il contesto è di 4.096 token con un massimo di 640 token generati. Le sintesi dei documenti lunghi vengono elaborate per parti. I PDF scansionati richiedono un livello di testo.
+- **Fonti.** La ricerca locale segmenta circolari e PDF per passaggio e pagina e ordina gli estratti per parole pertinenti, titolo, documento selezionato e riferimenti temporali. Include su consenso documenti, orario, attività, raccolte ed elementi EventKit già accessibili. Mostra le fonti effettivamente offerte al modello. L’assenza di una lezione o di un evento non basta a confermare una chiusura scolastica. Le risposte possono contenere errori, soprattutto con fonti incomplete.
+- **Web.** Disattivato inizialmente. Dopo l’abilitazione, l’utente conferma separatamente le parole da inviare a Bing. Il modello analizza gli estratti RSS, privilegiando domini istituzionali. Segue i collegamenti solo chi sceglie di aprirli. I risultati sono etichettati come web. La qualità dipende dagli estratti disponibili.
+- **Memoria.** La modalità iniziale conserva la chat per la sessione. Le opzioni a 7 e 30 giorni usano SwiftData per le conversazioni e consentono di salvare classe, preferenze e istruzioni nel Portachiavi locale. Un consenso separato permette di recuperare messaggi pertinenti scritti dall’utente in altre chat conservate. In Cronologia si apre o elimina una chat, con pressione prolungata si modifica un messaggio. In Privacy e assistente si può cancellare tutta la memoria. Le vecchie chat conservate sono raggruppate sotto una conversazione precedente.
+- **Privacy.** L’inferenza, le sintesi e le bozze usano il modello sul dispositivo. I delimitatori speciali del modello vengono neutralizzati nei dati; il prompt identifica documenti e risultati web come fonti da leggere. Il modello non dispone di strumenti autonomi per navigare, scrivere in agenda o inviare dati. Istruzioni testuali e citazioni riducono, senza eliminare, il rischio di risposte influenzate dalle fonti.
+
+Per verificare su macOS eseguire `bash scripts/test-ios.sh`. Prima del rilascio verificare su iPhone memoria, tempi di risposta, sospensione e ripresa del download, comportamento con poco spazio e generazione in modalità aereo. La prima risoluzione SwiftPM richiede rete per il framework.
+
+## Dati e integrazioni
+
+- **SwiftData** conserva attività, orario, conversazione persistente, documenti deduplicati per SHA-256, riepiloghi e raccolte. Le raccolte permettono di scegliere quote, autorizzazioni o entrambe. I totali senza nome si sommano alle consegne nominali. Gli importi sono in centesimi e il resoconto è condivisibile. Lo stato «Non partecipa» permette di escludere un requisito. L’esportazione JSON contiene anche i documenti in Base64 ed è destinata a una posizione privata.
+- **EventKit** legge eventi e promemoria dopo autorizzazione. L’agenda mostra i prossimi 30 giorni dai calendari personali scrivibili, esclude festività in abbonamento, compleanni e inviti organizzati da altri. Per un evento senza organizzatore in un calendario condiviso, EventKit può omettere l’autore. L’editor propone calendari ed elenchi scrivibili e ricorda l’ultima destinazione. Gli eventi creati da FRB sono modificabili ed eliminabili nell’app. Modifiche e cancellazioni chiedono conferma. La sincronizzazione con iCloud o altri account calendario segue le impostazioni Apple del telefono. Il database scolastico resta locale.
+- **WidgetKit e App Intents** condividono solo giorno, orario e materia attraverso l’App Group. Il blocco del dispositivo in FRB rimuove l’orario dai dati condivisi del widget. L’interfaccia protegge il contenuto quando passa in secondo piano.
+- **Conservazione**. «Solo sessione» conserva la conversazione in memoria. Le modalità a 7 e 30 giorni eliminano le righe scadute all’apertura dell’assistente e al cambio della preferenza. L’utente può cancellare la conversazione, il profilo AI e l’archivio scolastico locale. La cancellazione dell’archivio riguarda i dati di FRB. Gli elementi creati nelle app Apple seguono il ciclo di vita del calendario o elenco scelto. L’esportazione JSON è destinata alla consultazione e alla portabilità. Il ripristino automatico da quel formato non è implementato.
+- **Backup del servizio**. Usa la funzione di backup SQLite o arresta il processo prima di copiare l’intero volume, inclusi eventuali file WAL. Per un ripristino ferma il processo, ripristina volume e segreti, quindi riavvia una sola istanza.
+
+## Collaudo ancora necessario sul dispositivo
+
+Verifica avvio e navigazione, leggibilità con testo grande, tema scuro, importazione File e PDFKit, persistenza dopo riavvio e modalità aereo. Con il modello installato, prova una sintesi locale, una bozza per la classe e un comando con data ambigua. Crea un evento e un promemoria, controlla il risultato nelle app Apple e modifica l’evento da FRB. Aggiungi il widget alla Home e alla schermata di blocco. Prova la ricezione APNs ad app chiusa, il tocco sulla notifica, l’intervallo silenzioso e la revoca dell’iscrizione. Registra dispositivo, versione iOS, tipo di firma e risultati prima di distribuire una release.
+

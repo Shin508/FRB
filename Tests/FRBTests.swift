@@ -1,0 +1,110 @@
+import XCTest
+import SwiftData
+import PDFKit
+import UIKit
+@testable import FRB
+
+final class FRBTests: XCTestCase {
+    func testLocalRetrievalPrefersMatchingPassageAndKeepsSource() {
+        let url = URL(string: "https://scuola.example/18")!
+        let unrelated = SchoolPassage(title: "Circolare 17", body: "Laboratorio di chimica")
+        let goal = SchoolPassage(title: "Circolare 18 · pag. 2", body: "La 3B consegna l’autorizzazione il 15 marzo.", link: url)
+        let result = SchoolRetrieval.select([unrelated, goal], query: "Autorizzazione 3B")
+        XCTAssertEqual(result, [goal])
+        XCTAssertTrue(result[0].citation.contains("pag. 2"))
+        XCTAssertEqual(result[0].link, url)
+        XCTAssertTrue(SchoolRetrieval.select([unrelated], query: "Scadenze").isEmpty)
+    }
+
+    @MainActor func testPDFRetrievalLocatesPage() throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 300)).pdfData { context in
+            for line in ["Calendario scolastico", "Consegna autorizzazione entro marzo"] {
+                context.beginPage()
+                (line as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+        }
+        let passages = try SchoolRetrieval.document(name: "Modulo", ext: "pdf", data: data)
+        XCTAssertEqual(SchoolRetrieval.select(passages, query: "autorizzazione").first?.title, "Modulo · pag. 2")
+    }
+
+    func testIndentedRSSPublicationDate() throws {
+        let xml = """
+        <rss><channel><item>
+          <title>Assemblea</title>
+          <link>https://www.isfrancescoredi.edu.it/circolare/assemblea/</link>
+          <pubDate>Fri, 04 Dec 2026 08:55:12 +0000</pubDate>
+          <description>Avviso.</description>
+        </item></channel></rss>
+        """
+        let parser = XMLParser(data:Data(xml.utf8))
+        let reader = SchoolRSS()
+        parser.delegate = reader
+        XCTAssertTrue(parser.parse())
+        XCTAssertEqual(reader.items.first?.published,"2026-12-04")
+        XCTAssertEqual(reader.items.first?.title,"Assemblea")
+    }
+    func testWeekendAndRomeTime() throws {
+        let c = SchoolTime.calendar
+        let date = try XCTUnwrap(c.date(from:DateComponents(year:2026,month:12,day:4,hour:18)))
+        let next = try XCTUnwrap(SchoolTime.nextDay([2,3,4,5,6],from:date))
+        XCTAssertEqual(c.component(.day,from:next),7)
+        XCTAssertEqual(SchoolTime.clock(485),"08:05")
+        XCTAssertNil(SchoolTime.nextDay([],from:date))
+    }
+    @MainActor func testArchiveSearchIncludesOlderPagesAndExactNumbers() throws {
+        let rows = try (1...45).map { number in
+            let title = number == 41 ? "N. 41 Assemblea d’istituto" : "Circolare " + String(number)
+            let item = Bulletin(url:URL(string:"https://www.isfrancescoredi.edu.it/circolare/\(number)/")!,
+                                title:title,published:"2026-12-01",description:"",body:"",revision:"",attachments:[])
+            return try SavedBulletin(item)
+        }
+        XCTAssertEqual(matchingBulletins(rows,search:" 41 ").map(\.source),[rows[40].source])
+        XCTAssertEqual(matchingBulletins(rows,search:"ASSEMBLEA").map(\.source),[rows[40].source])
+        XCTAssertEqual(matchingBulletins(rows,search:"4").count,1)
+        XCTAssertEqual(matchingBulletins(rows,search:"").count,45)
+    }
+
+    @MainActor func testCollectionCountsOnlyActiveRequirements() {
+        let book = CollectionBook("Gita", source:"")
+        let person = Participant("Anna")
+        book.people = [person]
+        book.cents = 500
+        book.unassignedCents = 250
+        person.payment = "Completato"
+        let anonymous = CollectionBook("Fondo",source:"")
+        XCTAssertFalse(anonymous.isFinished)
+        anonymous.closed = true
+        XCTAssertTrue(anonymous.isFinished)
+        XCTAssertEqual(book.kind, .both)
+        XCTAssertFalse(book.isFinished)
+        book.kind = .payment
+        XCTAssertTrue(book.isFinished)
+        XCTAssertEqual(book.collected, 750)
+        book.kind = .form
+        XCTAssertFalse(book.isFinished)
+        book.unassignedForms = 2
+        XCTAssertEqual(book.receivedForms, 2)
+        person.form = "Completato"
+        XCTAssertEqual(book.receivedForms, 3)
+        XCTAssertTrue(book.isFinished)
+    }
+
+    func testDashboardOrder() {
+        XCTAssertEqual(HomeCards.decode("Attività aperte|ignora|Appuntamenti"),["Attività aperte","Appuntamenti"])
+    }
+    @MainActor func testFileDedupAndPDFText() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly:true)
+        let container = try ModelContainer(for:SchoolFile.self,configurations:config)
+        let db = container.mainContext
+        let data = UIGraphicsPDFRenderer(bounds:CGRect(x:0,y:0,width:400,height:300)).pdfData { context in
+            context.beginPage()
+            ("Modulo scolastico" as NSString).draw(at:CGPoint(x:20,y:20),withAttributes:[.font:UIFont.systemFont(ofSize:16)])
+        }
+        let first = try Documents.save(data,name:"modulo",ext:"pdf",source:"",in:db)
+        let again = try Documents.save(data,name:"seconda copia",ext:"pdf",source:"https://scuola.example/1",in:db)
+        XCTAssertEqual(first.digest,again.digest)
+        XCTAssertEqual(try db.fetchCount(FetchDescriptor<SchoolFile>()),1)
+        XCTAssertTrue(try Documents.text(again).contains("Modulo scolastico"))
+    }
+}
+

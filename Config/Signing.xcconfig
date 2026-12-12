@@ -1,0 +1,6 @@
+// Choose a unique reverse-DNS identifier and your registered App Group.
+STEFY_BUNDLE_ID = it.personale.stefy
+STEFY_APP_GROUP = group.$(STEFY_BUNDLE_ID)
+GMAIL_CLIENT_PREFIX = 515483888032-fm9gspng3hb8g0uja919t12iptmp0dt5
+// Override DEVELOPMENT_TEAM in Xcode or pass it to the build script.
+

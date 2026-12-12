@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>it</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.0</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>FRBAppGroup</key>
+	<string>$(STEFY_APP_GROUP)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleDisplayName</key>
+	<string>FRB</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UILaunchStoryboardName</key>
+	<string>LaunchScreen</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>GmailClientID</key>
+	<string>$(GMAIL_CLIENT_PREFIX).apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>stefy</string>
+				<string>com.googleusercontent.apps.$(GMAIL_CLIENT_PREFIX)</string>
+			</array>
+			<key>CFBundleURLName</key>
+			<string>FRB</string>
+		</dict>
+	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>FRB usa Face ID per proteggere lo spazio scolastico.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Leggi gli appuntamenti e salva gli eventi che confermi in FRB.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Visualizza e gestisci i promemoria che scegli sul tuo iPhone.</string>
+	<key>FRBPushURL</key>
+	<string>$(STEFY_PUSH_URL)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).circolari</string>
+	</array>
+</dict>
+</plist>

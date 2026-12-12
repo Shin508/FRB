@@ -1,0 +1,196 @@
+import EventKit
+import SwiftUI
+
+enum NativeKind: String, CaseIterable { case event = "Evento", reminder = "Promemoria" }
+
+@MainActor final class Agenda: ObservableObject {
+    let store = EKEventStore()
+    @Published var events: [EKEvent] = []
+    @Published var reminders: [EKReminder] = []
+    @Published var status = ""
+    @Published var hiddenCalendars = Set(UserDefaults.standard.stringArray(forKey:"hiddenEventCalendars") ?? [])
+    var personalCalendars:[EKCalendar] {
+        store.calendars(for:.event).filter {
+            $0.allowsContentModifications && !$0.isSubscribed && $0.type != .birthday && $0.type != .subscription
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+    func setVisible(_ calendar:EKCalendar,visible:Bool) async {
+        if visible { hiddenCalendars.remove(calendar.calendarIdentifier) }
+        else { hiddenCalendars.insert(calendar.calendarIdentifier) }
+        UserDefaults.standard.set(Array(hiddenCalendars),forKey:"hiddenEventCalendars")
+        await reload()
+    }
+    var owned: Set<String> { Set(UserDefaults.standard.stringArray(forKey:"ownedEvents") ?? []) }
+    func remember(_ id: String) { UserDefaults.standard.set(Array(owned.union([id])),forKey:"ownedEvents") }
+    func access(_ kind: NativeKind) async throws {
+        let allowed: Bool
+        if kind == .event { allowed = try await store.requestFullAccessToEvents() }
+        else { allowed = try await store.requestFullAccessToReminders() }
+        guard allowed else { throw FRBError("Accesso negato. Puoi modificarlo nelle Impostazioni di iOS.") }
+    }
+    func reload() async {
+        let today = SchoolTime.calendar.startOfDay(for:.now)
+        if EKEventStore.authorizationStatus(for:.event) == .fullAccess {
+            let until = SchoolTime.calendar.date(byAdding:.day,value:30,to:today)!
+            let personal = personalCalendars.filter { !hiddenCalendars.contains($0.calendarIdentifier) }
+            let ownedIDs = owned
+            events = personal.isEmpty ? [] : store.events(matching:store.predicateForEvents(withStart:today,end:until,calendars:personal))
+                .filter { $0.organizer == nil || $0.organizer?.isCurrentUser == true || ownedIDs.contains($0.calendarItemIdentifier) }
+                .sorted { $0.startDate < $1.startDate }
+        } else { events = [] }
+        if EKEventStore.authorizationStatus(for:.reminder) == .fullAccess {
+            let predicate = store.predicateForIncompleteReminders(withDueDateStarting:nil,ending:nil,calendars:nil)
+            reminders = await withCheckedContinuation { continuation in
+                store.fetchReminders(matching:predicate) { results in continuation.resume(returning:results ?? []) }
+            }
+        } else { reminders = [] }
+    }
+}
+
+struct AgendaView: View {
+    @EnvironmentObject var agenda: Agenda
+    @State var kind: NativeKind = .event
+    @State var new = false
+    var body: some View {
+        List {
+            Picker("Mostra",selection:$kind) { ForEach(NativeKind.allCases,id:\.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
+            let type: EKEntityType = kind == .event ? .event : .reminder
+            if EKEventStore.authorizationStatus(for:type) != .fullAccess {
+                Button("Collega " + (kind == .event ? "Calendario Apple":"Promemoria Apple")) {
+                    Task { do { try await agenda.access(kind); await agenda.reload() } catch { agenda.status = error.localizedDescription } }
+                }
+            } else if kind == .event {
+                if agenda.personalCalendars.count > 1 {
+                    DisclosureGroup("Calendari visibili") {
+                        ForEach(agenda.personalCalendars,id:\.calendarIdentifier) { calendar in
+                            Toggle(calendar.title,isOn:Binding(
+                                get:{ !agenda.hiddenCalendars.contains(calendar.calendarIdentifier) },
+                                set:{ value in Task { await agenda.setVisible(calendar,visible:value) } }))
+                        }
+                    }
+                }
+                Section("Prossimi 30 giorni") {
+                    ForEach(agenda.events,id:\.calendarItemIdentifier) { event in
+                        if agenda.owned.contains(event.calendarItemIdentifier) {
+                            NavigationLink { NativeEditor(kind:.event,title:event.title,date:event.startDate,notes:event.notes ?? "",existing:event) } label: { eventRow(event) }
+                        } else { eventRow(event) }
+                    }
+                    if agenda.events.isEmpty { Text("Nessun appuntamento").foregroundStyle(.secondary) }
+                }
+            } else {
+                ForEach(agenda.reminders,id:\.calendarItemIdentifier) { item in
+                    NavigationLink(item.title ?? "Promemoria") {
+                        NativeEditor(kind:.reminder,title:item.title,date:item.dueDateComponents?.date ?? Date(),notes:item.notes ?? "",existing:item)
+                    }
+                }
+                if agenda.reminders.isEmpty { Text("Nessun promemoria in sospeso") }
+            }
+            if !agenda.status.isEmpty { Text(agenda.status) }
+        }.navigationTitle("Agenda").toolbar { Button("Aggiungi",systemImage:"plus") { new = true } }
+        .sheet(isPresented:$new) { NavigationStack { NativeEditor(kind:kind,title:"",date:.now,notes:"") } }
+        .task { await agenda.reload() }
+        .onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in Task { await agenda.reload() } }
+    }
+    func eventRow(_ event:EKEvent) -> some View {
+        VStack(alignment:.leading) { Text(event.title ?? "Evento"); Text(event.startDate.formatted()).font(.caption).foregroundStyle(.secondary) }
+    }
+}
+
+struct NativeEditor: View {
+    let kind: NativeKind
+    var existing: EKCalendarItem?
+    @EnvironmentObject var agenda: Agenda
+    @Environment(\.dismiss) var dismiss
+    @State var title: String
+    @State var date: Date
+    @State var end: Date
+    @State var notes: String
+    @State var location: String
+    @State var priority: Int
+    @State var completed: Bool
+    @State var calendarID = ""
+    @State var calendars: [EKCalendar] = []
+    @State var alertMinutes = -1
+    @State var error = ""
+    @State var confirm = false
+    @State var delete = false
+    init(kind:NativeKind,title:String,date:Date,notes:String,existing:EKCalendarItem? = nil) {
+        self.kind = kind; self.existing = existing
+        _title = State(initialValue:title); _date = State(initialValue:date)
+        _end = State(initialValue:(existing as? EKEvent)?.endDate ?? date.addingTimeInterval(3600))
+        _notes = State(initialValue:notes); _location = State(initialValue:(existing as? EKEvent)?.location ?? "")
+        _priority = State(initialValue:(existing as? EKReminder)?.priority ?? 0)
+        _completed = State(initialValue:(existing as? EKReminder)?.isCompleted ?? false)
+    }
+    var body: some View {
+        Form {
+            TextField("Titolo",text:$title)
+            DatePicker(kind == .event ? "Inizio":"Scadenza",selection:$date)
+            if kind == .event {
+                DatePicker("Fine",selection:$end,in:date...)
+                TextField("Luogo",text:$location)
+            } else {
+                Stepper("Priorità \(priority)",value:$priority,in:0...9)
+                Toggle("Completato",isOn:$completed)
+            }
+            TextField("Note",text:$notes,axis:.vertical)
+            Picker(kind == .event ? "Calendario":"Elenco",selection:$calendarID) {
+                ForEach(calendars,id:\.calendarIdentifier) { Text($0.title).tag($0.calendarIdentifier) }
+            }
+            Picker("Avviso",selection:$alertMinutes) {
+                Text(existing == nil ? "Nessuno":"Mantieni avvisi attuali").tag(-1)
+                ForEach([0,5,15,30,60,1440],id:\.self) { Text("\($0) minuti prima").tag($0) }
+            }
+            Button(existing == nil ? "Crea in Apple \(kind == .event ? "Calendario":"Promemoria")":"Salva modifiche") {
+                if existing == nil { save() } else { confirm = true }
+            }.disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || calendarID.isEmpty || (kind == .event && end <= date))
+            if let e = existing as? EKEvent, agenda.owned.contains(e.calendarItemIdentifier) {
+                Button("Elimina evento",role:.destructive) { delete = true }
+            }
+            if !error.isEmpty { Text(error) }
+        }.navigationTitle(kind.rawValue).task {
+            do {
+                try await agenda.access(kind)
+                calendars = agenda.store.calendars(for:kind == .event ? .event:.reminder).filter(\.allowsContentModifications)
+                let preferred = UserDefaults.standard.string(forKey:"calendar." + kind.rawValue)
+                calendarID = existing?.calendar.calendarIdentifier ?? calendars.first(where:{$0.calendarIdentifier == preferred})?.calendarIdentifier ??
+                    (kind == .event ? agenda.store.defaultCalendarForNewEvents : agenda.store.defaultCalendarForNewReminders())?.calendarIdentifier ?? calendars.first?.calendarIdentifier ?? ""
+            } catch { self.error = error.localizedDescription }
+        }.confirmationDialog("Salvare le modifiche sul tuo iPhone?",isPresented:$confirm) { Button("Salva") { save() } }
+        .confirmationDialog("Eliminare questo evento dal Calendario?",isPresented:$delete) {
+            Button("Elimina",role:.destructive) {
+                guard let e = existing as? EKEvent else { return }
+                do { try agenda.store.remove(e,span:.thisEvent); finish() } catch { self.error = error.localizedDescription }
+            }
+        }
+        .onChange(of:date) { old,new in if kind == .event && end <= new { end = new.addingTimeInterval(max(60,end.timeIntervalSince(old))) } }
+    }
+    func finish() { Task { await agenda.reload() }; dismiss() }
+    func save() {
+        guard let cal = calendars.first(where:{$0.calendarIdentifier == calendarID}) else { return }
+        let item: EKCalendarItem
+        if kind == .event {
+            let event = (existing as? EKEvent) ?? EKEvent(eventStore:agenda.store)
+            event.startDate = date; event.endDate = end; event.location = location
+            item = event
+        } else {
+            let rem = (existing as? EKReminder) ?? EKReminder(eventStore:agenda.store)
+            var components = SchoolTime.calendar.dateComponents([.year,.month,.day,.hour,.minute],from:date)
+            components.timeZone = SchoolTime.calendar.timeZone
+            rem.dueDateComponents = components; rem.priority = priority; rem.isCompleted = completed
+            item = rem
+        }
+        item.title = title; item.notes = notes; item.calendar = cal
+        if alertMinutes >= 0 {
+            item.alarms = [EKAlarm(relativeOffset:-Double(alertMinutes)*60)]
+        }
+        do {
+            if let event = item as? EKEvent {
+                try agenda.store.save(event,span:.thisEvent); agenda.remember(event.calendarItemIdentifier)
+            } else if let rem = item as? EKReminder { try agenda.store.save(rem,commit:true) }
+            UserDefaults.standard.set(calendarID,forKey:"calendar." + kind.rawValue)
+            finish()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+

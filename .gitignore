@@ -1,0 +1,12 @@
+build/
+DerivedData/
+*.sqlite*
+*.p8
+*.p12
+*.mobileprovision
+.env
+__pycache__/
+.venv/
+xcuserdata/
+.DS_Store
+
