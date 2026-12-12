@@ -5,6 +5,7 @@ import UserNotifications
 struct GmailView: View {
     @ObservedObject private var gmail = Gmail.shared
     @State private var error = ""
+    @State private var choosingAccess = false
     @State private var removing: MailAccount?
     @State private var composing: MailAccount?
 
@@ -15,7 +16,9 @@ struct GmailView: View {
                     .id(ObjectIdentifier(session))
                     .toolbar {
                         ToolbarItem(placement:.topBarTrailing) {
-                            Button("Scrivi email",systemImage:"square.and.pencil") { composing = session.account }
+                            if session.account.canSend {
+                                Button("Scrivi email",systemImage:"square.and.pencil") { composing = session.account }
+                            }
                         }
                     }
                     .sheet(item:$composing) { account in
@@ -27,7 +30,7 @@ struct GmailView: View {
                 } description: {
                     Text("Collega le tue caselle Google per leggere e scrivere email.")
                 } actions: {
-                    Button(gmail.changing ? "Collegamento…" : "Accedi con Google", action:connect)
+                    Button(gmail.changing ? "Collegamento…" : "Accedi con Google", action:{ choosingAccess = true })
                         .buttonStyle(.borderedProminent).disabled(gmail.changing)
                 }
             }
@@ -44,7 +47,8 @@ struct GmailView: View {
                                 }
                             }
                         }
-                        Button("Aggiungi account", systemImage:"person.badge.plus", action:connect)
+                        Button("Cambia permessi Google", systemImage:"hand.raised") { choosingAccess = true }
+                        Button("Aggiungi account", systemImage:"person.badge.plus", action:{ choosingAccess = true })
                         Button("Scollega questa casella", systemImage:"person.badge.minus", role:.destructive) {
                             removing = session.account
                         }
@@ -53,6 +57,13 @@ struct GmailView: View {
                     }.disabled(gmail.changing)
                 }
             }
+        }
+        .confirmationDialog("Collega Gmail", isPresented: $choosingAccess, titleVisibility: .visible) {
+            Button("Solo lettura") { connect(allowSending: false) }
+            Button("Lettura e invio") { connect(allowSending: true) }
+            Button("Annulla", role: .cancel) {}
+        } message: {
+            Text("FRB leggerà la posta e controllerà i nuovi arrivi anche in background. Salva il token nel Portachiavi. Con l’invio potrai anche spedire email. Se hai già autorizzato l’invio, revoca l’accesso su Google prima di ricollegarti in sola lettura.")
         }
         .confirmationDialog("Scollegare \(removing?.address ?? "")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -63,15 +74,17 @@ struct GmailView: View {
                     catch { self.error = error.localizedDescription }
                 }
             }
+        } message: { _ in
+            Text("FRB rimuoverà il token dal dispositivo. Per revocare anche l’autorizzazione Google apri Connessioni Google in Come usiamo i dati. Gli script esterni restano attivi.")
         }
         .alert("Gmail", isPresented:Binding(get:{ !error.isEmpty },set:{ if !$0 { error = "" } })) {
             Button("OK") { error = "" }
         } message: { Text(error) }
     }
 
-    private func connect() {
+    private func connect(allowSending: Bool) {
         Task {
-            do { try await gmail.connect() }
+            do { try await gmail.connect(allowSending: allowSending) }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -125,6 +138,7 @@ private struct GmailInbox: View {
     private func inbox(wide: Bool) -> some View {
         List {
             VStack(alignment:.leading,spacing:12) {
+                if !gmail.account.canSend { Text("Sola lettura").font(.caption) }
                 Label(gmail.address,systemImage:"tray.fill").font(.subheadline.bold()).foregroundStyle(.indigo)
                 Picker("Posta in arrivo",selection:$unreadOnly) {
                     Text("Tutte").tag(false)

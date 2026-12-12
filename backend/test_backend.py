@@ -61,20 +61,39 @@ class StorageAndAPI(unittest.TestCase):
         self.token = "ab"*32
         with connect(self.path) as db:
             setup(db)
-            db.execute("INSERT INTO devices VALUES(?,?,?)",(self.token,0,0))
+            db.execute("INSERT INTO devices VALUES(?,?,?,unixepoch())",(self.token,0,0))
 
-    def test_app_subscription_without_user_credentials(self):
+    def test_app_subscription_requires_credentials(self):
         body = {"token":"cd"*32,"enabled":True,"quietStart":0,"quietEnd":0}
         with patch.dict(os.environ, APNS_KEY_FILE="configured",APNS_TEAM_ID="team",APNS_KEY_ID="key",APNS_TOPIC="app"):
-            self.assertEqual(self.client.put("/subscriptions/device",json=body).status_code,204)
+            self.assertEqual(self.client.put("/subscriptions/device",json=body).status_code,401)
+            self.assertEqual(self.client.put("/subscriptions/device",json=body,headers=self.headers).status_code,204)
             self.assertEqual(self.client.put("/v1/interval",json={"minutes":15}).status_code,401)
             self.assertEqual(self.client.put("/subscriptions/v1/interval",json={"minutes":15}).status_code,404)
             with connect(self.path) as db:
                 self.assertIsNotNone(db.execute("SELECT token FROM devices WHERE token=?",(body["token"],)).fetchone())
             body["enabled"] = False
-            self.assertEqual(self.client.put("/subscriptions/device",json=body).status_code,204)
+            self.assertEqual(self.client.put("/subscriptions/device",json=body).status_code,401)
+            self.assertEqual(self.client.put("/subscriptions/device",json=body,headers=self.headers).status_code,204)
             with connect(self.path) as db:
                 self.assertIsNone(db.execute("SELECT token FROM devices WHERE token=?",(body["token"],)).fetchone())
+
+    def test_validation_does_not_echo_private_data(self):
+        result = self.client.post("/v1/push-test",json={"token":"personal@example.org"},headers=self.headers)
+        self.assertEqual(result.status_code,422)
+        self.assertNotIn("personal",result.text)
+
+    def test_expired_subscriptions_cleanup_even_after_restart(self):
+        with connect(self.path) as db:
+            ingest(db,[item()])
+            ingest(db,[item(URL+"next/")])
+            db.execute("UPDATE devices SET renewed=1")
+            db.execute("INSERT INTO mail_devices VALUES(?,?,?,unixepoch(),1)",(self.token,"a@example.org","1"))
+            db.execute("INSERT INTO devices VALUES(?,0,0,unixepoch())",("cd"*32,))
+            setup(db)
+            self.assertEqual([r[0] for r in db.execute("SELECT token FROM devices")],["cd"*32])
+            self.assertFalse(db.execute("SELECT * FROM pending").fetchall())
+            self.assertFalse(db.execute("SELECT * FROM mail_devices").fetchall())
 
     def test_private_mail_enrollment_preserves_cursor_and_unsubscribes(self):
         body = {"token":self.token,"address":"me@example.org","enabled":True}

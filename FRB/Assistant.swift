@@ -132,7 +132,8 @@ struct AssistantView: View {
     @Query private var books: [CollectionBook]
     @Query private var files: [SchoolFile]
     @AppStorage("stefyLocalContext") private var includeContext = false
-    @AppStorage("retain") private var retention = 7
+    @AppStorage("retain") private var retention = 0
+    @AppStorage("aiEnabled") private var aiEnabled = false
     @AppStorage("stefyRecall") private var recall = false
     @AppStorage("stefyWeb") private var webAllowed = false
     @ObservedObject private var model = ModelDownload.shared
@@ -157,7 +158,11 @@ struct AssistantView: View {
     @State private var editing: ChatLine?
     @State private var revised = ""
     @State private var pendingQuestion = ""
-    private var allLines: [ChatLine] { retention == 0 ? transient : history }
+    private var allLines: [ChatLine] {
+        guard retention > 0 else { return transient }
+        let cutoff = Date.now.addingTimeInterval(-Double(retention) * 86400)
+        return history.filter { $0.date >= cutoff }
+    }
     private var lines: [ChatLine] { allLines.filter { ($0.conversationID ?? "precedente") == conversation } }
     private var busy: Bool { work != nil }
     private var suggestion: String { bulletin == nil ? "Cosa dice l’ultima circolare?" : "Spiegami questa circolare in modo semplice." }
@@ -246,8 +251,8 @@ struct AssistantView: View {
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
         }.task(id: retention) {
-            let since = Date.now.addingTimeInterval(-Double(retention)*86400)
-            history.filter { retention == 0 || $0.date < since }.forEach { db.delete($0) }
+            do { try LocalData.pruneChats(db, days: retention) }
+            catch { problem = error.localizedDescription }
         }.onReceive(NotificationCenter.default.publisher(for: .stefyMemoryErased)) { _ in
             work?.cancel(); transient = []; switchChat(UUID().uuidString)
         }.onDisappear { work?.cancel() }
@@ -257,6 +262,8 @@ struct AssistantView: View {
             transient.removeAll()
             switchChat(UUID().uuidString)
         }
+        .onChange(of: includeContext) { _, enabled in if !enabled { work?.cancel() } }
+        .onChange(of: aiEnabled) { _, enabled in if !enabled { work?.cancel() } }
         .onChange(of: webAllowed) { _, allowed in if !allowed && searching { work?.cancel() } }
         .onChange(of: phase) { _, value in if value == .background { work?.cancel() } }
         .onAppear { model.refresh() }
@@ -345,6 +352,8 @@ struct AssistantView: View {
             Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.indigo.gradient)
                 .padding(16).background(.indigo.opacity(0.1), in: Circle()).accessibilityHidden(true)
             Text("Come posso aiutarti?").font(.title2.bold())
+            if !aiEnabled { AIChoice() }
+            else { Text("Assistente IA locale. Verifica le risposte prima di usarle.").font(.caption) }
             NavigationLink { LocalModelSettings() } label: {
                 if model.ready {
                     Label("Qwen 2.5 · Sul dispositivo", systemImage: "checkmark.circle.fill")
@@ -358,7 +367,7 @@ struct AssistantView: View {
             }.font(.subheadline).tint(.indigo)
             if !model.ready && !model.error.isEmpty { Text(model.error).font(.footnote).foregroundStyle(.red) }
             if bulletin == nil {
-                Toggle("Consulta i dati scolastici", isOn: $includeContext).font(.subheadline).tint(.indigo)
+                Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(.indigo)
             }
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare e entro quando?"] :
                 includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
@@ -454,14 +463,14 @@ struct AssistantView: View {
             HStack(alignment: .bottom, spacing: 4) {
                 Menu {
                     Button("Allega PDF o testo", systemImage: "paperclip") { importing = true }
-                    if webAllowed {
+                    if aiEnabled && webAllowed {
                         Button("Cerca sul web…", systemImage: "globe") {
                             retryWeb = false
                             webQuery = String(input.prefix(180))
                             webSheet = true
                         }.disabled(input.isEmpty || !model.ready)
                     }
-                    Toggle("Consulta i dati scolastici", isOn: $includeContext)
+                    Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled)
                     Button("Nuovo promemoria", systemImage:"checklist") { prepareAgenda(.reminder) }
                     Button("Nuovo evento", systemImage:"calendar") { prepareAgenda(.event) }
                 } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44) }
@@ -576,6 +585,10 @@ struct AssistantView: View {
             else { local = command }
             return
         }
+        guard aiEnabled else {
+            problem = "Per le risposte generate attiva l’IA dalle preferenze. I comandi per l’agenda e la classe restano disponibili."
+            return
+        }
         guard model.ready else {
             problem = "Scarica Qwen per le risposte libere. Puoi già creare raccolte e attività."
             return
@@ -598,7 +611,8 @@ struct AssistantView: View {
                 let asksForSources = question.range(of: #"\b(fonti|fonte|link|riferimenti|citazioni)\b"#, options:[.regularExpression,.caseInsensitive]) != nil
                 let lookup = asksForSources && !SchoolScope(question).relevant ? previous.last(where: { $0.role == "user" })?.text ?? question : question
                 var sources = await passages(for: lookup)
-                if let search, webAllowed {
+                if let search, webAllowed, aiEnabled {
+                    try Task.checkCancellation()
                     searching = true
                     sources += try await SchoolWebSearch.find(search)
                     searching = false

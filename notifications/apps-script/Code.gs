@@ -9,7 +9,10 @@ function attivaFRB() {
       state.setProperty('topic', topic);
     }
     if (chiaveBark_()) console.log('Bark configurato. Esegui provaFRB per verificare la consegna.');
-    else console.log('In ntfy su iPhone iscriviti a questo topic su ntfy.sh: ' + topic);
+    else {
+      PropertiesService.getScriptProperties().setProperty('NTFY_TOPIC', topic);
+      console.log('Copia NTFY_TOPIC dalle proprietà del progetto personale. Non condividerlo.');
+    }
     const installed = new Set(ScriptApp.getProjectTriggers().map(trigger => trigger.getHandlerFunction()));
     if (!installed.has('controllaStefy')) ScriptApp.newTrigger('controllaStefy').timeBased().everyMinutes(5).create();
     if (!installed.has('controllaPostaStefy')) ScriptApp.newTrigger('controllaPostaStefy').timeBased().everyMinutes(1).create();
@@ -28,6 +31,7 @@ function disattivaFRB() {
     for (const trigger of ScriptApp.getProjectTriggers()) {
       if (['controllaStefy', 'controllaPostaStefy'].includes(trigger.getHandlerFunction())) ScriptApp.deleteTrigger(trigger);
     }
+    PropertiesService.getScriptProperties().deleteProperty('NTFY_TOPIC');
     for (const key of ['topic', 'circolari', 'gmail']) state.deleteProperty(key);
     for (const key of Object.keys(state.getProperties())) {
       if (key.startsWith('mailSeen.')) state.deleteProperty(key);

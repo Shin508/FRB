@@ -24,9 +24,11 @@ struct ProfileDetails: Codable, Equatable {
 
     func validated() throws -> Self {
         let clean = trimmed
-        guard !clean.firstName.isEmpty, !clean.lastName.isEmpty, !clean.schoolClass.isEmpty else {
-            throw FRBError("Inserisci nome, cognome e classe.")
-        }
+        guard !clean.firstName.isEmpty else { throw FRBError("Scegli un nome o un alias.") }
+        guard clean.firstName.count <= 80, clean.lastName.count <= 80, clean.schoolClass.count <= 24,
+              [clean.firstName, clean.lastName, clean.schoolClass].allSatisfy({
+                  $0.utf8.count <= 512 && $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+              }) else { throw FRBError("Usa una sola riga, fino a 80 caratteri per nome e cognome e 24 per la classe.") }
         return clean
     }
 }
@@ -39,7 +41,7 @@ struct LocalAccount: Codable, Equatable {
 
     init(email: String, details: ProfileDetails) throws {
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.validEmail(address) else {
+        guard address.isEmpty || Self.validEmail(address) else {
             throw FRBError("Inserisci un indirizzo email valido, ad esempio nome@scuola.it.")
         }
         self.email = address
@@ -72,6 +74,8 @@ final class AccountSession: ObservableObject {
         reload()
     }
 
+    nonisolated static var profileURL: URL { URL.applicationSupportDirectory.appendingPathComponent("FRBProfile.plist") }
+
     static func start() -> AccountSession {
         #if DEBUG
         if FRBApp.testing {
@@ -89,7 +93,7 @@ final class AccountSession: ObservableObject {
             return session
         }
         #endif
-        return AccountSession(file: URL.applicationSupportDirectory.appendingPathComponent("FRBProfile.plist"))
+        return AccountSession(file: profileURL)
     }
 
     func reload() {
@@ -109,10 +113,11 @@ final class AccountSession: ObservableObject {
         try save(LocalAccount(email: email, details: details))
     }
 
-    func update(_ details: ProfileDetails) throws {
-        guard case .active(var account) = state else { throw FRBError("Profilo non disponibile.") }
-        account.details = try details.validated()
-        try save(account)
+    func update(_ details: ProfileDetails, email: String? = nil) throws {
+        guard case .active(let account) = state else { throw FRBError("Profilo non disponibile.") }
+        var updated = try LocalAccount(email: email ?? account.email, details: details)
+        updated.tutorialStep = account.tutorialStep
+        try save(updated)
     }
 
     func setTutorialStep(_ step: Int?) throws {

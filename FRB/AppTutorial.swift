@@ -28,7 +28,7 @@ enum TourStep: Int, CaseIterable {
         case .tasks:
             ("Attività", "checklist", "Con Nuova attività aggiungi un compito o una verifica. Puoi filtrare per giorno e segnare un compito come completato anche da Oggi.")
         case .timetable:
-            ("Orario", "clock.fill", "Scegli Aggiungi lezione, indica materia, giorno e orari. Ritrovi le lezioni della settimana in Oggi, nel widget e con Siri.")
+            ("Orario", "clock.fill", "Scegli Aggiungi lezione, indica materia, giorno e orari. Ritrovi le lezioni della settimana in Oggi, e, se lo scegli, nel widget e con Siri.")
         case .collections:
             ("Raccolte di classe", "person.2.fill", "Crea una raccolta per quote, autorizzazioni o entrambe. Registra i totali oppure aggiungi le sigle dei partecipanti per sapere chi ha già pagato o consegnato il modulo.")
         case .documents:
@@ -38,7 +38,7 @@ enum TourStep: Int, CaseIterable {
         case .assistant:
             ("Assistente IA", "bubble.left.and.bubble.right.fill", "Scrivi «Ricordami domani alle 8 di portare il modulo» e conferma la proposta. Con + alleghi file o abiliti i dati scolastici. Scarica Qwen per le risposte libere e le sintesi. In Cronologia ritrovi le chat.")
         case .profile:
-            ("Il tuo profilo", "person.crop.circle.fill", "Tocca la foto o le iniziali per cambiare nome, cognome, classe e foto. L’email resta invariata. Da qui puoi anche rivedere la guida o uscire dall’account.")
+            ("Il tuo profilo", "person.crop.circle.fill", "Tocca la foto o le iniziali per cambiare nome, cognome, classe e foto. Puoi correggere l’email, rivedere la guida o eliminare profilo e dati.")
         }
     }
 }

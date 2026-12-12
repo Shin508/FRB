@@ -32,7 +32,7 @@ function setup() {
   };
   const ctx = vm.createContext({
     console: { log() {}, error() {} },
-    PropertiesService: { getUserProperties: () => state, getScriptProperties: () => ({ getProperty: key => scriptProps.get(key) }) },
+    PropertiesService: { getUserProperties: () => state, getScriptProperties: () => ({ getProperty: key => scriptProps.get(key), setProperty: (key, value) => scriptProps.set(key, value), deleteProperty: key => scriptProps.delete(key) }) },
     LockService: { getUserLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: {
       getUuid: randomUUID, DigestAlgorithm: { SHA_256: 'sha256' }, sleep() {},
@@ -85,6 +85,18 @@ function setup() {
   vm.runInContext(source, ctx);
   return { ctx, state, api, triggers, sent, scriptProps };
 }
+
+test('ntfy topic stays out of execution logs and is removed on disconnect', () => {
+  const { ctx, state, scriptProps } = setup();
+  const logs = [];
+  ctx.console.log = text => logs.push(text);
+  ctx.attivaFRB();
+  const topic = state.getProperty('topic');
+  assert.equal(scriptProps.get('NTFY_TOPIC'), topic);
+  assert.ok(logs.every(text => !text.includes(topic)));
+  ctx.disattivaFRB();
+  assert.ok(!scriptProps.has('NTFY_TOPIC'));
+});
 
 function additions(historyId, messages, nextPageToken) {
   return response(200, { historyId, nextPageToken, history: [{

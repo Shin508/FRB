@@ -9,7 +9,10 @@ enum FRBAI {
     """
     static func generate(_ prompt: String, file: URL = ModelFiles.model, system: String = policy,
                          maxTokens: Int = 320, receive: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
-        try await Qwen.shared.answer(file: file, system: system, request: prompt, maxTokens: maxTokens, receive: receive)
+        guard UserDefaults.standard.bool(forKey: "aiEnabled") else {
+            throw FRBError("Per usare l’IA apri Impostazioni → Privacy e assistente.")
+        }
+        return try await Qwen.shared.answer(file: file, system: system, request: prompt, maxTokens: maxTokens, receive: receive)
     }
 
     static func summarize(_ text: String, instructions: String) async throws -> String {
@@ -459,6 +462,7 @@ enum ModelFiles {
 }
 
 struct LocalModelSettings: View {
+    @AppStorage("aiEnabled") private var aiEnabled = false
     @ObservedObject var model = ModelDownload.shared
     @State private var removing = false
     @State private var reinstalling = false
@@ -471,6 +475,10 @@ struct LocalModelSettings: View {
 
     var body: some View {
         Form {
+            Section("IA sul dispositivo") {
+                if !aiEnabled { AIChoice() }
+                Text("Hugging Face e i suoi server di distribuzione ricevono la richiesta del modello e l’indirizzo IP. Chat e documenti vengono elaborati sul dispositivo.")
+            }
             Section("Qwen2.5-1.5B-Instruct · Q4_K_M") {
                 if paused {
                     Text("L’app si è chiusa durante una risposta. Qwen è in pausa. Puoi ancora creare promemoria, eventi, raccolte e attività.")
@@ -516,12 +524,12 @@ struct LocalModelSettings: View {
                     }
                     if model.ready {
                         Button("Reinstalla modello") { reinstalling = true }
-                            .disabled(!model.compatible)
+                            .disabled(!model.compatible || !aiEnabled)
                     } else {
                         Button(model.hasPartial ? "Riprendi download" : model.previousVersion ? "Aggiorna modello" : "Scarica modello") {
                             model.start()
                         }
-                        .disabled(!model.compatible)
+                        .disabled(!model.compatible || !aiEnabled)
                     }
                     if model.ready || model.previousVersion || model.hasPartial {
                         Button("Elimina modello e download", role: .destructive) { removing = true }

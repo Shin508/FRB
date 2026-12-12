@@ -51,6 +51,9 @@ struct GmailMessage: Decodable, Identifiable {
 struct MailAccount: Codable, Equatable, Identifiable {
     let id: String
     let address: String
+    // Older versions required both scopes. Preserve existing grants on upgrade.
+    var sendGranted: Bool? = nil
+    var canSend: Bool { sendGranted ?? true }
     var refreshKey: String { id == "legacy" ? "gmail.refresh" : "gmail.refresh." + id }
     var historyKey: String { id == "legacy" ? "gmail.history" : "gmail.history." + id }
     var notificationID: String { id == "legacy" ? "gmail.inbox" : "gmail.inbox." + id }
@@ -97,16 +100,26 @@ struct MailAccount: Codable, Equatable, Identifiable {
         defaults.set(active, forKey: "gmail.selected")
     }
 
-    func connect() async throws {
+    func connect(allowSending: Bool) async throws {
         guard !changing else { return }
         changing = true
         defer { changing = false }
         let login = GmailSession(account: MailAccount(id: UUID().uuidString, address: ""))
-        let account = try await login.authorize(existing: accounts)
+        let account = try await login.authorize(existing: accounts, allowSending: allowSending)
         sessions[account.id]?.invalidate()
         sessions[account.id] = login
-        persist(accounts.contains(account) ? accounts : accounts + [account], active: account.id)
+        var updated = accounts
+        if let index = updated.firstIndex(where: { $0.id == account.id }) { updated[index] = account }
+        else { updated.append(account) }
+        persist(updated, active: account.id)
         PushDelegate.scheduleIfNeeded()
+    }
+
+    func resetSessions() {
+        for session in sessions.values { session.invalidate() }
+        sessions.removeAll()
+        accounts = []
+        selected = ""
     }
 
     func disconnect(_ account: MailAccount) async throws {
@@ -153,7 +166,10 @@ struct MailAccount: Codable, Equatable, Identifiable {
     private var checking = false
     private var valid = true
     private var client: String { Bundle.main.object(forInfoDictionaryKey:"GmailClientID") as? String ?? "" }
-    private let scopes = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"]
+    static func scopes(allowSending: Bool) -> [String] {
+        let read = "https://www.googleapis.com/auth/gmail.readonly"
+        return allowSending ? [read, "https://www.googleapis.com/auth/gmail.send"] : [read]
+    }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { anchor ?? UIWindow() }
 
@@ -183,7 +199,8 @@ struct MailAccount: Codable, Equatable, Identifiable {
         expires = Date(timeIntervalSinceNow:TimeInterval(token.expires_in) - 60)
     }
 
-    func authorize(existing: [MailAccount]) async throws -> MailAccount {
+    func authorize(existing: [MailAccount], allowSending: Bool) async throws -> MailAccount {
+        let scopes = Self.scopes(allowSending: allowSending)
         guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where:{ $0.activationState == .foregroundActive })?.keyWindow else { throw FRBError("Riapri Gmail e riprova.") }
         anchor = window
@@ -202,22 +219,26 @@ struct MailAccount: Codable, Equatable, Identifiable {
                 if let url { continuation.resume(returning:url) }
                 else { continuation.resume(throwing:error ?? FRBError("Accesso annullato.")) }
             }
+            session.prefersEphemeralWebBrowserSession = true
             browser = session
             session.presentationContextProvider = self
             if !session.start() { continuation.resume(throwing:FRBError("Impossibile aprire Google.")) }
         }
         let items = URLComponents(url:callback, resolvingAgainstBaseURL:false)?.queryItems ?? []
         guard callback.scheme == scheme, callback.host == nil, callback.path == "/oauthredirect",
+              callback.fragment == nil, !items.contains(where: { $0.name == "error" }),
+              items.filter({ $0.name == "state" }).count == 1, items.filter({ $0.name == "code" }).count == 1,
               items.first(where:{ $0.name == "state" })?.value == state,
-              let code = items.first(where:{ $0.name == "code" })?.value else { throw FRBError("Accesso Google non autorizzato.") }
+              let code = items.first(where:{ $0.name == "code" })?.value, !code.isEmpty else { throw FRBError("Accesso Google non autorizzato.") }
         let result = try await token(["grant_type":"authorization_code","code":code,"redirect_uri":redirect,"code_verifier":verifier])
         guard let refresh = result.refresh_token, Set(scopes).isSubset(of:Set((result.scope ?? "").components(separatedBy:" "))) else {
-            throw FRBError("Consenti sia la lettura sia l’invio della posta e riprova.")
+            throw FRBError("Google non ha concesso i permessi richiesti. Puoi riprovare con la sola lettura.")
         }
         let profile: Profile = try await fetch("profile", bearer:result.access_token)
         guard !profile.emailAddress.isEmpty else { throw FRBError("Indirizzo Gmail mancante.") }
         account = existing.first { $0.address.caseInsensitiveCompare(profile.emailAddress) == .orderedSame }
             ?? MailAccount(id: account.id, address: profile.emailAddress)
+        account.sendGranted = allowSending
         try Vault.put(refresh, account.refreshKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
         use(result)
         defaults.set(profile.historyId, forKey: account.historyKey)
@@ -280,8 +301,8 @@ struct MailAccount: Codable, Equatable, Identifiable {
 
     func send(to: String, subject: String, text: String) async throws {
         let recipient = to.trimmingCharacters(in:.whitespaces)
-        guard recipient.range(of:#"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$"#,options:.regularExpression) != nil,
-              recipient.rangeOfCharacter(from:.controlCharacters) == nil else { throw FRBError("Inserisci un indirizzo email valido.") }
+        guard account.canSend else { throw FRBError("Questa casella è collegata in sola lettura.") }
+        guard LocalAccount.validEmail(recipient), LocalAccount.validEmail(address) else { throw FRBError("Inserisci un indirizzo email valido.") }
         let title = Data(subject.utf8).base64EncodedString()
         let content = Data(text.utf8).base64EncodedString(options:[.lineLength76Characters,.endLineWithCarriageReturn,.endLineWithLineFeed])
         let raw = ["From: " + address, "To: " + recipient, "Subject: =?UTF-8?B?" + title + "?=", "MIME-Version: 1.0",
@@ -327,7 +348,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
                     let center = UNUserNotificationCenter.current()
                     let status = await center.notificationSettings().authorizationStatus
                     guard valid else { return false }
-                    if (status == .authorized || status == .provisional) && !(Server.mailEnrolled && defaults.string(forKey: "mailAddress") == address)
+                    if defaults.bool(forKey:"gmailLocal") && (status == .authorized || status == .provisional) && !(Server.mailEnrolled && defaults.string(forKey: "mailAddress") == address)
                         && !defaults.bool(forKey:"muteLocalSchoolNotifications") {
                         let content = UNMutableNotificationContent()
                         content.title = "Gmail"

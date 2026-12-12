@@ -28,6 +28,14 @@ enum Vault {
         q[kSecAttrAccessible as String] = accessibility
         guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw FRBError("Salvataggio nel Portachiavi fallito.") }
     }
+    static func clearAppCredentials() throws {
+        var service = query("")
+        service.removeValue(forKey: kSecAttrAccount as String)
+        let status = SecItemDelete(service as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw FRBError("Sblocca il dispositivo e riprova a cancellare le credenziali.")
+        }
+    }
     static func remove(_ id: String) throws {
         let status = SecItemDelete(query(id) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw FRBError("Eliminazione della chiave fallita.") }
@@ -93,11 +101,14 @@ enum Server {
         validEndpoint(Bundle.main.object(forInfoDictionaryKey:"FRBPushURL") as? String ?? "")
     }
     static func validEndpoint(_ value:String) -> URL? {
-        guard let u = URL(string:value),u.scheme == "https",u.host != nil,u.user == nil,u.password == nil,u.query == nil,u.fragment == nil else { return nil }
+        guard !value.contains(where: { $0.isWhitespace }), let u = URL(string:value),u.scheme == "https",u.host?.isEmpty == false,u.user == nil,u.password == nil,u.query == nil,u.fragment == nil else { return nil }
         return u
     }
     static var pushURL:URL? {
         validEndpoint(UserDefaults.standard.string(forKey:"pushServer") ?? "") ?? bundledPushURL
+    }
+    static var wantsRemote: Bool {
+        UserDefaults.standard.bool(forKey: "circularRemote") || UserDefaults.standard.bool(forKey: "gmailRemote")
     }
     static var hasPushService:Bool { pushURL != nil }
     static var pushEnrolled:Bool {
@@ -111,13 +122,15 @@ enum Server {
     }
     static func subscription(_ endpoint:URL, token:String, enabled:Bool, address:String? = nil) async throws {
         let prefs = UserDefaults.standard
-        var req = URLRequest(url:endpoint.appendingPathComponent(address == nil ? "subscriptions/device" : "v1/mail-device"))
+        var req = URLRequest(url:endpoint.appendingPathComponent(address == nil ? "v1/device" : "v1/mail-device"))
         req.httpMethod = "PUT"
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
         var data:[String:Any] = ["token":token,"enabled":enabled]
+        guard let secret = Vault.read("push-service:" + endpoint.absoluteString), !secret.isEmpty else {
+            throw FRBError("Salva il token del servizio personale per gestire le push.")
+        }
+        req.setValue("Bearer " + secret,forHTTPHeaderField:"Authorization")
         if let address {
-            guard let secret = Vault.read("push-service:" + endpoint.absoluteString) else { throw FRBError("Inserisci il token del servizio personale per le push Gmail.") }
-            req.setValue("Bearer " + secret,forHTTPHeaderField:"Authorization")
             data["address"] = address
         } else {
             data["quietStart"] = prefs.integer(forKey:"quietStart")
@@ -170,23 +183,30 @@ enum Server {
         let endpoint = pushURL
         let currentToken = Vault.read("apns")
         let oldEndpoint = prefs.string(forKey:endpointKey).flatMap(validEndpoint)
-        let oldToken = prefs.string(forKey:tokenKey) ?? currentToken
+        let oldToken = Vault.read(tokenKey) ?? prefs.string(forKey:tokenKey) ?? currentToken
         let address = mail ? prefs.string(forKey:"gmail.address") : nil
         let oldAddress = mail ? prefs.string(forKey:"mailAddress") : nil
-        let enabled = prefs.bool(forKey:mail ? "gmailRemote" : "push") && (!mail || address != nil)
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let enabled = [.authorized, .provisional, .ephemeral].contains(status)
+            && prefs.bool(forKey:mail ? "gmailRemote" : "circularRemote") && (!mail || address != nil)
         do {
+            if oldEndpoint != nil && (oldToken == nil || (mail && oldAddress == nil)) {
+                throw FRBError("Iscrizione non verificabile. Sblocca il dispositivo e riprova.")
+            }
             if let oldEndpoint,let oldToken,
                !enabled || oldEndpoint != endpoint || oldToken != currentToken || oldAddress != address {
                 try await subscription(oldEndpoint,token:oldToken,enabled:false,address:oldAddress)
+                try Vault.remove(tokenKey)
                 prefs.removeObject(forKey:endpointKey)
                 prefs.removeObject(forKey:tokenKey)
                 if mail { prefs.removeObject(forKey:"mailAddress") }
             }
             guard enabled,let endpoint else { prefs.removeObject(forKey:statusKey); return }
             guard let currentToken else { throw FRBError("In attesa della registrazione con Apple.") }
+            try Vault.put(currentToken, tokenKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
             try await subscription(endpoint,token:currentToken,enabled:true,address:address)
             prefs.set(endpoint.absoluteString,forKey:endpointKey)
-            prefs.set(currentToken,forKey:tokenKey)
+            prefs.removeObject(forKey:tokenKey)
             if mail { prefs.set(address,forKey:"mailAddress") }
             prefs.set("Iscrizione confermata dal servizio.",forKey:statusKey)
         } catch { prefs.set(error.localizedDescription,forKey:statusKey) }
@@ -199,16 +219,17 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         if !FRBApp.testing {
             let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier:Self.refreshID,using:nil) { task in
                 guard let refresh = task as? BGAppRefreshTask else { task.setTaskCompleted(success:false); return }
+                guard Self.profileReady else { refresh.setTaskCompleted(success:true); return }
                 Self.schedule()
                 let work = Task { @MainActor in
                     do {
                         async let mailOK = Gmail.shared.checkMail()
                         let container = try ModelContainer(for:SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self)
                         let sync = CircularSync.shared
-                        await sync.refresh(container.mainContext,background:true)
+                        if CircularSync.automatic { await sync.refresh(container.mainContext,background:true) }
                         let checkedMail = await mailOK
                         if !Task.isCancelled { UserDefaults.standard.set(Date.now.timeIntervalSince1970,forKey:"backgroundChecked") }
-                        refresh.setTaskCompleted(success:sync.succeeded && checkedMail && !Task.isCancelled)
+                        refresh.setTaskCompleted(success:(!CircularSync.automatic || sync.succeeded) && checkedMail && !Task.isCancelled)
                     } catch { refresh.setTaskCompleted(success:false) }
                 }
                 refresh.expirationHandler = { work.cancel() }
@@ -225,8 +246,12 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     // A sideloading tool may change the bundle ID after Xcode expands the plist.
     static let refreshID = (Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String])?.first { $0.hasSuffix(".circolari") }
         ?? (Bundle.main.bundleIdentifier ?? "FRB") + ".circolari"
+    nonisolated static var profileReady: Bool {
+        UserDefaults.standard.integer(forKey: "privacyNotice") == PrivacyNotice.version &&
+            FileManager.default.fileExists(atPath: AccountSession.profileURL.path)
+    }
     static func scheduleIfNeeded() {
-        guard !FRBApp.testing else { return }
+        guard !FRBApp.testing, profileReady else { return }
         let identifier = refreshID
         BGTaskScheduler.shared.getPendingTaskRequests { requests in
             guard !requests.contains(where:{ $0.identifier == identifier }) else { return }
@@ -234,6 +259,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         }
     }
     static func schedule() {
+        guard profileReady else { return }
         let request = BGAppRefreshTaskRequest(identifier:refreshID)
         request.earliestBeginDate = Date(timeIntervalSinceNow:900)
         do {
@@ -242,27 +268,14 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
             log.error("Richiesta di aggiornamento circolari fallita: \(error.localizedDescription, privacy: .public)")
         }
     }
+    // Never request permission on launch. Only a switch in Settings may ask.
     @MainActor static func enableNotifications() async {
-        guard !FRBApp.testing else { return }
-        let defaults = UserDefaults.standard
-        do {
-            let center = UNUserNotificationCenter.current()
-            let status = await center.notificationSettings().authorizationStatus
-            if status == .notDetermined {
-                let allowed = try await center.requestAuthorization(options:[.alert,.sound])
-                defaults.set(allowed,forKey:"push")
-            } else if defaults.object(forKey:"push") == nil {
-                defaults.set(status == .authorized || status == .provisional,forKey:"push")
-            }
-            let wantsRemote = defaults.bool(forKey:"push") || defaults.bool(forKey:"gmailRemote")
-            if wantsRemote && Server.hasPushService {
-                guard await center.notificationSettings().authorizationStatus != .denied else {
-                    defaults.set("Consenti le notifiche nelle Impostazioni di iOS.",forKey:"pushStatus")
-                    return
-                }
-                UIApplication.shared.registerForRemoteNotifications()
-            } else { await Server.updateSubscriptions() }
-        } catch { defaults.set(error.localizedDescription,forKey:"pushStatus") }
+        guard !FRBApp.testing, profileReady else { return }
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        if Server.wantsRemote && Server.hasPushService && [.authorized,.provisional,.ephemeral].contains(status) {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        await Server.updateSubscriptions()
     }
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
@@ -273,6 +286,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in
+            guard Self.profileReady, Server.wantsRemote else { return }
             do {
                 try Vault.put(deviceToken.map { String(format:"%02x",$0) }.joined(), "apns", accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
                 await Server.updateSubscriptions()

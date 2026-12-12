@@ -12,16 +12,46 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(account.details.firstName, "Anna")
         XCTAssertEqual(account.details.schoolClass, "4 B")
         XCTAssertEqual(account.details.initials, "AD")
-        for invalid in ["", "a", "@scuola.it", "a@scuola", ".a@scuola.it", "a..b@scuola.it", "a@scuola..it",
+        for invalid in ["a", "@scuola.it", "a@scuola", ".a@scuola.it", "a..b@scuola.it", "a@scuola..it",
                         "a b@scuola.it", "a@@scuola.it", "a@-scuola.it", "a@scuola-.it", "a@scuola.1"] {
             XCTAssertThrowsError(try LocalAccount(email: invalid, details: details), invalid)
         }
-        let fields: [WritableKeyPath<ProfileDetails, String>] = [\.firstName, \.lastName, \.schoolClass]
-        for key in fields {
-            var incomplete = details
-            incomplete[keyPath: key] = " \n"
-            XCTAssertThrowsError(try LocalAccount(email: account.email, details: incomplete))
+        let minimal = try LocalAccount(email: "", details: ProfileDetails(firstName: "A"))
+        XCTAssertEqual(minimal.details.initials, "A")
+        XCTAssertThrowsError(try LocalAccount(email: "", details: ProfileDetails(firstName: "  ")))
+        XCTAssertThrowsError(try ProfileDetails(firstName: "A\nB").validated())
+        XCTAssertThrowsError(try ProfileDetails(firstName: "A", schoolClass: String(repeating: "a", count: 25)).validated())
+    }
+
+    @MainActor func testLeastPrivilegeForGmail() throws {
+        XCTAssertEqual(GmailSession.scopes(allowSending: false), ["https://www.googleapis.com/auth/gmail.readonly"])
+        XCTAssertTrue(GmailSession.scopes(allowSending: true).contains("https://www.googleapis.com/auth/gmail.send"))
+        let old = Data(#"{"id":"legacy","address":"a@example.org"}"#.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(MailAccount.self, from: old).canSend)
+        let account = MailAccount(id: "one", address: "a@example.org", sendGranted: false)
+        XCTAssertFalse(try JSONDecoder().decode(MailAccount.self, from: JSONEncoder().encode(account)).canSend)
+    }
+
+    @MainActor func testExpiryAndSessionOnly() throws {
+        let container = try ModelContainer(for: ChatLine.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let db = container.mainContext
+        let now = Date.now
+        for age in [0, 6, 8, 31] {
+            let line = ChatLine("user", String(age))
+            line.date = now.addingTimeInterval(-Double(age) * 86400)
+            db.insert(line)
         }
+        try db.save()
+        for (days, count) in [(30, 3), (7, 2), (0, 0)] {
+            try LocalData.pruneChats(db, days: days, now: now)
+            XCTAssertEqual(try db.fetchCount(FetchDescriptor<ChatLine>()), count)
+        }
+    }
+
+    @MainActor func testReportDefaultsToTotals() {
+        let book = CollectionBook("Viaggio", source: "")
+        book.people = [Participant("PrivateAlias")]
+        XCTAssertFalse(BookDetail(book: book).report.contains("PrivateAlias"))
     }
 
     @MainActor func testAccountLifecycle() throws {
@@ -44,6 +74,10 @@ final class FRBTests: XCTestCase {
         expected.details = ProfileDetails(firstName: "Anita", lastName: "Rossi", schoolClass: "4B")
         try reopened.update(expected.details)
         XCTAssertEqual(AccountSession(file: file).state, .active(expected))
+        try reopened.update(expected.details, email: "")
+        guard case .active(let edited) = reopened.state else { return XCTFail() }
+        XCTAssertEqual(edited.email, "")
+        XCTAssertNil(edited.tutorialStep)
         try reopened.signOut()
         XCTAssertEqual(reopened.state, .signingOut)
         XCTAssertEqual(AccountSession(file: file).state, .registration)
@@ -216,6 +250,9 @@ final class FRBTests: XCTestCase {
     #if targetEnvironment(simulator)
     @MainActor func testRealQwenDownloadAndAnswer() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FRB_TEST_QWEN"] == "1")
+        let old = UserDefaults.standard.object(forKey: "aiEnabled")
+        UserDefaults.standard.set(true, forKey: "aiEnabled")
+        defer { UserDefaults.standard.set(old, forKey: "aiEnabled") }
         let fm = FileManager.default
         let directory = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)

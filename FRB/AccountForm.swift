@@ -1,5 +1,7 @@
 import SwiftUI
 import PhotosUI
+import SwiftData
+import LocalAuthentication
 
 struct ProfileLink: View {
     @EnvironmentObject private var session: AccountSession
@@ -15,7 +17,7 @@ struct ProfileLink: View {
                     if showName {
                         VStack(alignment: .leading) {
                             Text(account.details.firstName + " " + account.details.lastName)
-                            Text("Profilo · " + account.details.schoolClass).font(.subheadline).foregroundStyle(.secondary)
+                            Text(account.details.schoolClass.isEmpty ? "Profilo" : "Profilo · " + account.details.schoolClass).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -65,23 +67,34 @@ struct AccountForm: View {
     @State private var attempted = false
     @State private var error = ""
     @State private var confirmExit = false
+    @State private var deleting = false
+    @State private var remotePending = false
+    @State private var recovering = false
+    @Environment(\.modelContext) private var db
+    @EnvironmentObject private var agenda: Agenda
     @State private var cropPhoto: ProfilePhoto?
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
 
     init(account: LocalAccount?) {
         self.account = account
+        _email = State(initialValue: account?.email ?? "")
         _details = State(initialValue: account?.details ?? ProfileDetails())
     }
 
     private var invalidEmail: Bool {
-        account == nil && !LocalAccount.validEmail(email.trimmingCharacters(in: .whitespacesAndNewlines))
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !address.isEmpty && !LocalAccount.validEmail(address)
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                if account == nil { heading }
+                if account == nil {
+                    heading
+                    Text("Basta un nome o un alias. Gli altri dati sono facoltativi e servono solo a personalizzare il profilo.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
                 photoPicker
                 fields
                 Button(action: submit) {
@@ -97,7 +110,7 @@ struct AccountForm: View {
                                 in: RoundedRectangle(cornerRadius: 18))
                 }
                 .buttonStyle(SchoolPressStyle())
-                .disabled(selection != nil)
+                .disabled(selection != nil || recovering)
                 .accessibilityIdentifier("saveAccount")
                 if account == nil {
                     Label("Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
@@ -108,23 +121,32 @@ struct AccountForm: View {
                         do { try session.setTutorialStep(0) }
                         catch { self.error = error.localizedDescription }
                     }
-                    .disabled(details != account?.details || selection != nil)
-                    if details != account?.details {
+                    .disabled(details != account?.details || email != account?.email || selection != nil)
+                    if details != account?.details || email != account?.email {
                         Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
                     }
                     Divider()
-                    Button("Esci dall’account", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                    Button("Blocca ed esci", systemImage: "lock") {
+                        var reason: NSError?
+                        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &reason) else {
+                            error = "Configura il codice del dispositivo per usare il blocco."
+                            return
+                        }
+                        NotificationCenter.default.post(name: .lockFRB, object: nil)
+                    }
+                    Text("Per rientrare serviranno il codice del dispositivo o la biometria.").font(.footnote)
+                    Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
                         focus = nil
                         confirmExit = true
                     }
                     .frame(minHeight: 44)
-                    .confirmationDialog("Uscire dall’account?", isPresented: $confirmExit, titleVisibility: .visible) {
-                        Button("Esci", role: .destructive) {
-                            do { try session.signOut() } catch { self.error = error.localizedDescription }
+                    .confirmationDialog("Eliminare definitivamente profilo, documenti, chat e dati scolastici?", isPresented: $confirmExit, titleVisibility: .visible) {
+                        Button("Elimina tutto", role: .destructive) {
+                            deleteProfile()
                         }
                         Button("Annulla", role: .cancel) {}
                     } message: {
-                        Text("Il profilo e la foto verranno rimossi. Chi crea il prossimo profilo potrà accedere all’archivio scolastico, alle chat e alle caselle Gmail collegate. Anche gli altri collegamenti del dispositivo resteranno attivi.")
+                        Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
                     }
                 }
             }
@@ -135,6 +157,15 @@ struct AccountForm: View {
             LinearGradient(colors: [.indigo.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
         }
+        .navigationBarBackButtonHidden(deleting)
+        .disabled(deleting)
+        .confirmationDialog("Revoca sul server non confermata", isPresented: $remotePending, titleVisibility: .visible) {
+            Button("Elimina solo dal dispositivo", role: .destructive) { deleteProfile(localOnly: true) }
+            Button("Annulla", role: .cancel) {}
+        } message: {
+            Text("Riprova con il servizio disponibile. Se elimini ora, dovrai rimuovere l’iscrizione sul server separatamente.")
+        }
+        .overlay { if deleting { ProgressView("Eliminazione…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
         .sheet(item: $cropPhoto) { photo in
             PhotoCropEditor(photo: photo) { details.photo = $0 }
         }
@@ -227,26 +258,23 @@ struct AccountForm: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let account {
-                Label("Email non modificabile", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
-                Text(verbatim: account.email).textSelection(.enabled).accessibilityIdentifier("profileEmail")
-            } else {
-                field("Email", symbol: "envelope", prompt: "nome@scuola.it", value: $email, id: .email, next: .firstName)
+            Group {
+                field("Email facoltativa", symbol: "envelope", prompt: "nome@scuola.it", value: $email, id: .email, next: .firstName)
                     .textContentType(.emailAddress).keyboardType(.emailAddress)
                 if invalidEmail && (attempted || (!email.isEmpty && focus != .email)) {
                     Text("Inserisci un indirizzo email valido.").font(.footnote).foregroundStyle(.red)
                 }
             }
-            field("Nome", symbol: "person", prompt: "Il tuo nome", value: $details.firstName, id: .firstName, next: .lastName)
+            field("Nome o alias", symbol: "person", prompt: "Il tuo nome", value: $details.firstName, id: .firstName, next: .lastName)
                 .textContentType(.givenName)
-            field("Cognome", symbol: "person.text.rectangle", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
+            field("Cognome facoltativo", symbol: "person.text.rectangle", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
                 .textContentType(.familyName)
-            field("Classe", symbol: "graduationcap", prompt: "Es. 3B", value: $details.schoolClass, id: .schoolClass, next: nil)
+            field("Classe facoltativa", symbol: "graduationcap", prompt: "Es. 3B", value: $details.schoolClass, id: .schoolClass, next: nil)
         }
     }
 
     private func field(_ title: String, symbol: String, prompt: String, value: Binding<String>, id: Field, next: Field?) -> some View {
-        let missing = attempted && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let missing = id == .firstName && attempted && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let invalid = id == .email && invalidEmail && (attempted || (!email.isEmpty && focus != .email))
         let accent: Color = missing || invalid ? .red : .indigo
         return HStack(spacing: 14) {
@@ -264,7 +292,7 @@ struct AccountForm: View {
                     Text("Campo obbligatorio").font(.footnote).foregroundStyle(.red)
                 }
             }
-            if id == .email && !invalidEmail {
+            if id == .email && !email.isEmpty && !invalidEmail {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Formato valido")
             }
         }
@@ -278,19 +306,43 @@ struct AccountForm: View {
         .contentShape(Rectangle()).onTapGesture { focus = id }
     }
 
+    private func deleteProfile(localOnly: Bool = false) {
+        deleting = true
+        Task {
+            defer { deleting = false }
+            do { try await session.deleteLocalData(db, agenda: agenda, localOnly: localOnly) }
+            catch AccountSession.RemovalError.remotePending { remotePending = true }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func submit() {
         attempted = true
         let clean = details.trimmed
         if invalidEmail { focus = .email; return }
         if clean.firstName.isEmpty { focus = .firstName; return }
-        if clean.lastName.isEmpty { focus = .lastName; return }
-        if clean.schoolClass.isEmpty { focus = .schoolClass; return }
         focus = nil
         do {
             if account == nil {
-                try session.register(email: email, details: details)
+                // Previous releases could remove only the profile, leaving private records behind.
+                if try LocalData.hasPrivateArchive(db) {
+                    recovering = true
+                    Task {
+                        defer { recovering = false }
+                        do {
+                            guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
+                                localizedReason: "Collega al profilo i dati FRB già presenti su questo dispositivo") else { return }
+                            if UserDefaults.standard.object(forKey: "retain") == nil {
+                                UserDefaults.standard.set(7, forKey: "retain")
+                            }
+                            try session.register(email: email, details: details)
+                        } catch { self.error = error.localizedDescription }
+                    }
+                } else {
+                    try session.register(email: email, details: details)
+                }
             } else {
-                try session.update(details)
+                try session.update(details, email: email)
                 dismiss()
             }
         } catch { self.error = error.localizedDescription }

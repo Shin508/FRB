@@ -22,15 +22,39 @@ enum NativeKind: String, CaseIterable { case event = "Evento", reminder = "Prome
     }
     var owned: Set<String> { Set(UserDefaults.standard.stringArray(forKey:"ownedEvents") ?? []) }
     func remember(_ id: String) { UserDefaults.standard.set(Array(owned.union([id])),forKey:"ownedEvents") }
+    private var revision = 0
+
+    func connected(_ kind: NativeKind) -> Bool {
+        let type: EKEntityType = kind == .event ? .event : .reminder
+        return UserDefaults.standard.bool(forKey: "agenda." + kind.rawValue)
+            && EKEventStore.authorizationStatus(for: type) == .fullAccess
+    }
+
+    func disconnectAll() {
+        revision += 1
+        for kind in NativeKind.allCases {
+            UserDefaults.standard.removeObject(forKey: "agenda." + kind.rawValue)
+        }
+        events = []
+        reminders = []
+        status = ""
+        hiddenCalendars = []
+        store.reset()
+    }
+
     func access(_ kind: NativeKind) async throws {
+        let current = revision
         let allowed: Bool
         if kind == .event { allowed = try await store.requestFullAccessToEvents() }
         else { allowed = try await store.requestFullAccessToReminders() }
+        guard current == revision else { throw CancellationError() }
         guard allowed else { throw FRBError("Accesso negato. Puoi modificarlo nelle Impostazioni di iOS.") }
+        UserDefaults.standard.set(true, forKey: "agenda." + kind.rawValue)
     }
     func reload() async {
+        let current = revision
         let today = SchoolTime.calendar.startOfDay(for:.now)
-        if EKEventStore.authorizationStatus(for:.event) == .fullAccess {
+        if connected(.event) {
             let until = SchoolTime.calendar.date(byAdding:.day,value:30,to:today)!
             let personal = personalCalendars.filter { !hiddenCalendars.contains($0.calendarIdentifier) }
             let ownedIDs = owned
@@ -38,11 +62,12 @@ enum NativeKind: String, CaseIterable { case event = "Evento", reminder = "Prome
                 .filter { $0.organizer == nil || $0.organizer?.isCurrentUser == true || ownedIDs.contains($0.calendarItemIdentifier) }
                 .sorted { $0.startDate < $1.startDate }
         } else { events = [] }
-        if EKEventStore.authorizationStatus(for:.reminder) == .fullAccess {
+        if connected(.reminder) {
             let predicate = store.predicateForIncompleteReminders(withDueDateStarting:nil,ending:nil,calendars:nil)
-            reminders = await withCheckedContinuation { continuation in
+            let results: [EKReminder] = await withCheckedContinuation { continuation in
                 store.fetchReminders(matching:predicate) { results in continuation.resume(returning:results ?? []) }
             }
+            if current == revision && connected(.reminder) { reminders = results }
         } else { reminders = [] }
     }
 }
@@ -54,8 +79,8 @@ struct AgendaView: View {
     var body: some View {
         List {
             Picker("Mostra",selection:$kind) { ForEach(NativeKind.allCases,id:\.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
-            let type: EKEntityType = kind == .event ? .event : .reminder
-            if EKEventStore.authorizationStatus(for:type) != .fullAccess {
+            if !agenda.connected(kind) {
+                Text("L’accesso completo consente di leggere e modificare gli elementi. Le modifiche possono sincronizzarsi con altri dispositivi. Puoi revocarlo nelle impostazioni di iOS.").font(.footnote)
                 Button("Collega " + (kind == .event ? "Calendario Apple":"Promemoria Apple")) {
                     Task { do { try await agenda.access(kind); await agenda.reload() } catch { agenda.status = error.localizedDescription } }
                 }

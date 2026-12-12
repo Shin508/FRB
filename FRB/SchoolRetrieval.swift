@@ -87,7 +87,7 @@ final class SchoolWebSearch: NSObject, XMLParserDelegate {
         parts.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "format", value: "rss")]
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(from: parts.url!)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw FRBError("Ricerca web non disponibile.") }

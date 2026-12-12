@@ -37,6 +37,7 @@ struct SettingsView:View {
                 NavigationLink { NotificationSettings() } label: { SettingsLabel("Notifiche","bell.fill",.red) }
             }
             Section("Dati e servizi") {
+                NavigationLink { PrivacyNotice() } label: { SettingsLabel("Come usiamo i dati","info.circle.fill",.teal) }
                 NavigationLink { PrivacySettings() } label: { SettingsLabel("Privacy e assistente","hand.raised.fill",.blue) }
                 NavigationLink { DataTools() } label: { SettingsLabel("Archivio ed esportazione","externaldrive.fill",.gray) }
             }
@@ -48,6 +49,8 @@ private struct NotificationSettings:View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var gmail = Gmail.shared
     @AppStorage("push") var circulars = false
+    @AppStorage("circularRemote") private var circularRemote = false
+    @AppStorage("gmailLocal") private var gmailLocal = false
     @AppStorage("gmailRemote") var remote = false
     @AppStorage("pushStatus") var circularStatus = ""
     @AppStorage("mailPushStatus") var mailStatus = ""
@@ -74,7 +77,9 @@ private struct NotificationSettings:View {
                 Link("Apri impostazioni iOS",destination:URL(string:UIApplication.openSettingsURLString)!)
             }
             Section("Circolari") {
-                Toggle("Nuove pubblicazioni",isOn:$circulars)
+                Toggle("Avvisi locali",isOn: notification($circulars))
+                Toggle("Push dal servizio personale",isOn: notification($circularRemote, service: true))
+                Text("Le push inviano al server il token Apple e la fascia silenziosa. Gli avvisi locali richiedono l’aggiornamento delle circolari.").font(.footnote)
                 if !circularStatus.isEmpty { Text(circularStatus).font(.footnote) }
                 else if circulars { Text("Controllo locale negli intervalli concessi da iOS.").font(.footnote) }
             }
@@ -82,7 +87,9 @@ private struct NotificationSettings:View {
                 if gmail.primary.isEmpty { Text("Collega il tuo account dalla scheda Gmail.").foregroundStyle(.secondary) }
                 else {
                     LabeledContent("Casella per le push",value:gmail.primary)
-                    Toggle("Push dal servizio personale",isOn:$remote)
+                    Toggle("Avvisi locali per tutte le caselle",isOn: notification($gmailLocal))
+                    Toggle("Push dal servizio personale",isOn: notification($remote, service: true))
+                    Text("Invia al server il token Apple e l’indirizzo della prima casella. L’accesso del server a Google va autorizzato e revocato separatamente.").font(.footnote)
                 }
                 if !mailStatus.isEmpty { Text(mailStatus).font(.footnote) }
                 if !gmail.accounts.isEmpty { Text("iOS controlla tutte le caselle negli intervalli consentiti. Il servizio personale segue solo la prima casella collegata.").font(.footnote) }
@@ -103,9 +110,10 @@ private struct NotificationSettings:View {
                 }.disabled(testing || !Server.hasPushService)
                 if !message.isEmpty { Text(message).font(.footnote) }
             } header: { Text("Servizio Apple Push") } footer: {
-                Text("Questo servizio richiede una firma abilitata ad Apple Push. Per Gmail il server deve avere accesso alla stessa casella.")
+                Text("Solo per il tuo server personale. Serve un token anche per le circolari. Disattiva le push prima di cambiare server.")
             }
             Section("Studio e raccolte") {
+                Text("L’avviso segnala una scadenza senza mostrarne il titolo.").font(.footnote)
                 Toggle("Avvisa prima delle scadenze",isOn:Binding(get:{studyAlerts},set:{ value in
                     guard value else { studyAlerts = false; return }
                     Task {
@@ -125,22 +133,44 @@ private struct NotificationSettings:View {
             allowed = [.authorized,.provisional,.ephemeral].contains(status)
             background = UIApplication.shared.backgroundRefreshStatus == .available
         }
-        .onChange(of:circulars) { _,_ in refresh() }
-        .onChange(of:remote) { _,enabled in
-            if enabled && !Server.hasPushService { message = "Inserisci e salva l’indirizzo del servizio push." }
-            refresh()
-        }
+    }
+
+    private func notification(_ preference: Binding<Bool>, service: Bool = false) -> Binding<Bool> {
+        Binding(get: { preference.wrappedValue }, set: { value in
+            if !value {
+                preference.wrappedValue = false
+                if service { refresh() }
+                return
+            }
+            if service {
+                guard let url = Server.pushURL, Vault.read("push-service:" + url.absoluteString) != nil else {
+                    message = "Salva prima indirizzo e token del servizio personale."
+                    return
+                }
+            }
+            Task {
+                do {
+                    allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.sound,.alert])
+                    guard allowed else { message = "Consenti le notifiche nelle Impostazioni di iOS."; return }
+                    preference.wrappedValue = true
+                    if service { refresh() }
+                } catch { message = error.localizedDescription }
+            }
+        })
     }
 
     private func refresh() {
         Task {
-            await Server.updateSubscriptions()
             await PushDelegate.enableNotifications()
         }
     }
     private func save() {
         let cleaned = server.trimmingCharacters(in:.whitespacesAndNewlines).trimmingCharacters(in:CharacterSet(charactersIn:"/"))
         guard let endpoint = Server.validEndpoint(cleaned) else { message = "Inserisci un indirizzo HTTPS valido."; return }
+        guard !Server.wantsRemote || endpoint == Server.pushURL else {
+            message = "Disattiva prima le push sul server precedente."
+            return
+        }
         do {
             if !secret.isEmpty { try Vault.put(secret,"push-service:" + endpoint.absoluteString); secret = "" }
             savedServer = endpoint.absoluteString
@@ -157,6 +187,9 @@ private struct SideloadNotificationSetup: View {
 
     var body: some View {
         Form {
+            Section("Servizio esterno facoltativo") {
+                Text("Lo script legge Gmail su Google anche ad app chiusa. Bark o ntfy ricevono il conteggio dei messaggi e i titoli delle circolari. Chi conosce il topic ntfy può leggere e pubblicare avvisi. Scollegare Gmail in FRB non ferma lo script.")
+            }
             Section("Sul dispositivo") {
                 Picker("Guida per", selection: $showBark) {
                     Text("Bark").tag(true)
@@ -183,7 +216,7 @@ private struct SideloadNotificationSetup: View {
             }
             Section {
                 if !showBark {
-                    Text("Copia il topic stefy- dal log di esecuzione. In ntfy tocca +, lascia ntfy.sh come server e incolla il topic. Tienilo privato.")
+                    Text("Copia il valore di NTFY_TOPIC dalle proprietà del progetto personale. In ntfy tocca +, lascia ntfy.sh come server e incolla il topic. Tienilo privato.")
                 }
                 Text("Chiudi Francesco Redi, blocca il dispositivo ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
                 Toggle("Silenzia gli avvisi locali di Gmail e circolari", isOn: $muteLocal)
@@ -208,22 +241,40 @@ private struct SideloadNotificationSetup: View {
 }
 
 struct PrivacySettings: View {
+    @EnvironmentObject private var agenda: Agenda
     @AppStorage("lock") var lock = false
     @AppStorage("stefyLocalContext") var context = false
-    @AppStorage("retain") var retain = 7
+    @AppStorage("retain") var retain = 0
+    @AppStorage("autoCirculars") private var autoCirculars = true
+    @AppStorage("shareWeek") private var shareWeek = false
+    @AppStorage("aiEnabled") private var aiEnabled = false
     @AppStorage("stefyWeb") var web = false
     @AppStorage("stefyRecall") var recall = false
     @State var profile = ""
     @State var erasing = false
     @State var message = ""
     @Environment(\.modelContext) var db
-    @Query var lines:[ChatLine]
     var body: some View {
         Form {
-            Section("Privacy e intelligenza artificiale") {
+            Section("Sul dispositivo") {
+                Toggle("Aggiorna automaticamente le circolari", isOn: $autoCirculars)
+                Toggle("Mostra l’orario nel widget e con Siri", isOn: $shareWeek).disabled(lock)
+                Text("Condivide giorno, ora e materia. L’orario può essere visibile sulla schermata di blocco. Il blocco di FRB sospende questa funzione.")
+                    .font(.footnote)
+                if agenda.connected(.event) || agenda.connected(.reminder) {
+                    Button("Scollega Calendario e Promemoria") { agenda.disconnectAll() }
+                }
+                Link("Gestisci i permessi di iOS", destination: URL(string: UIApplication.openSettingsURLString)!)
+            }
+            Section("Intelligenza artificiale") {
+                AIChoice()
+                if aiEnabled {
+                    Text("Il contesto può includere documenti, circolari, attività, raccolte, orario, eventi e promemoria collegati. Le ricerche inviano a Bing le parole che confermi.")
+                        .font(.footnote)
+                }
                 NavigationLink("Modello locale Qwen 2.5") { LocalModelSettings() }
-                Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context)
-                Toggle("Consenti la ricerca web su conferma", isOn: $web)
+                Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context).disabled(!aiEnabled)
+                Toggle("Consenti la ricerca web su conferma", isOn: $web).disabled(!aiEnabled)
                 Picker("Conserva chat",selection:$retain) {
                     Text("Solo sessione").tag(0); Text("7 giorni").tag(7); Text("30 giorni").tag(30)
                 }
@@ -262,8 +313,77 @@ struct PrivacySettings: View {
                 recall = false
                 do { try Vault.remove("stefy-ai-profile"); profile = "" } catch { message = error.localizedDescription }
             }
-            let cutoff = Date.now.addingTimeInterval(-Double(days)*86400)
-            lines.filter { days == 0 || $0.date < cutoff }.forEach { db.delete($0) }
+            do { try LocalData.pruneChats(db, days: days) }
+            catch { message = error.localizedDescription }
+        }
+    }
+}
+
+struct PrivacyNotice: View {
+    nonisolated static let version = 1
+    var onContinue: (() -> Void)? = nil
+
+    var body: some View {
+        List {
+            Section {
+                Label("Progetto indipendente per uso personale", systemImage: "hand.raised.fill")
+                    .font(.headline).foregroundStyle(.indigo)
+                Text("FRB non è un servizio ufficiale della scuola. Per iniziare basta un alias. Non serve un account online.")
+                Text("FRB aggiorna le circolari dal sito della scuola anche in background. Il sito riceve l’indirizzo IP e le pagine richieste. Puoi disattivare gli aggiornamenti automatici in Privacy e assistente.")
+                Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
+            }
+            Section("Cosa resta sul dispositivo") {
+                Text("Profilo, foto ritagliata, orario, attività, raccolte, documenti e circolari servono a organizzare la scuola. Restano fino alla cancellazione e possono rientrare nei backup di iOS. Le credenziali sono nel Portachiavi.")
+                Text("Usa sigle o totali nelle raccolte. Evita dati sensibili o di compagni e docenti se non sei autorizzato. Elimina i dati quando non servono più.")
+                Text("Il profilo locale non verifica la tua identità. Per proteggere i dati attiva il blocco con il codice del dispositivo o la biometria di iOS.")
+            }
+            Section("Se colleghi altri servizi") {
+                Text("Google gestisce l’accesso a Gmail. FRB legge i messaggi e controlla i nuovi arrivi anche in background. L’invio è opzionale. Conserva indirizzo, riferimento alla cronologia e token fino allo scollegamento. La posta resta su Google.")
+                Text("Calendario e Promemoria richiedono accesso completo per leggere e modificare gli elementi. Le modifiche possono sincronizzarsi con gli account Apple o altri account collegati.")
+                Text("Se configuri le push, Apple e il tuo server gestiscono gli avvisi. Il server riceve il token del dispositivo e, per Gmail, anche indirizzo e posizione nella cronologia. Il server di questo progetto elimina le iscrizioni alla revoca o dopo 90 giorni senza rinnovo.")
+                Text("Gli script personali su Google sono separati. Bark o ntfy ricevono gli avvisi e un identificativo di consegna. Per fermarli esegui disattivaFRB nello script.")
+                Text("Quando contatti servizi esterni, anche tramite link, questi ricevono dati di connessione. Possono trattarli fuori dallo Spazio economico europeo secondo le proprie condizioni.")
+            }
+            Section("Intelligenza artificiale") {
+                Text("Qwen si scarica da Hugging Face ed elabora sul dispositivo domande e fonti selezionate. Può sbagliare. Controlla sempre gli originali. Solo una ricerca web confermata invia le parole scelte a Microsoft Bing.")
+                Text("Le nuove installazioni tengono le chat in memoria durante la sessione. Puoi scegliere 7 o 30 giorni. Le chat scadute sono rimosse al riavvio o alla riapertura. Le istruzioni personali restano fino alla cancellazione o al ritorno a Solo sessione.")
+            }
+            Section("Come intervenire") {
+                Text("Da Scuola → Impostazioni puoi correggere o eliminare il profilo, esportare o cancellare l’archivio e gestire le preferenze. La cancellazione non rimuove backup, file già condivisi o dati nelle altre app.")
+                Text("Per scollegare Gmail usa il menu della casella. Revoca separatamente i permessi di iOS e le autorizzazioni Google. Per i dati gestiti da terzi rivolgiti al rispettivo gestore.")
+                Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
+                Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
+                Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
+                Text("Versione 1 · 12 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("I tuoi dati in FRB")
+        .safeAreaInset(edge: .bottom) {
+            if let onContinue {
+                Button(action: onContinue) { Text("Continua").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent).controlSize(.large).tint(.indigo)
+                    .padding().background(.bar).accessibilityIdentifier("privacyContinue")
+            }
+        }
+    }
+}
+
+struct AIChoice: View {
+    @AppStorage("aiEnabled") private var enabled = false
+
+    var body: some View {
+        Text("Qwen è un’IA locale. Può dare risposte inesatte. Verifica le fonti e non inserire dati riservati. In questa versione l’IA è disponibile dai 14 anni. Salviamo solo la scelta sul dispositivo.")
+            .font(.subheadline)
+        if enabled {
+            Button("Disattiva IA") {
+                enabled = false
+                ModelDownload.shared.pause()
+                for key in ["stefyLocalContext", "stefyWeb", "stefyRecall"] {
+                    UserDefaults.standard.set(false, forKey: key)
+                }
+            }
+        } else {
+            Button("Ho almeno 14 anni e attivo l’IA") { enabled = true }
         }
     }
 }

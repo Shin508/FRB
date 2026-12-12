@@ -1,5 +1,8 @@
 import json
 import sqlite3
+import time
+
+SUBSCRIPTION_TTL = 90 * 86400
 from contextlib import contextmanager
 
 
@@ -8,6 +11,7 @@ def connect(path):
     db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA secure_delete=ON")
     try:
         with db:
             yield db
@@ -26,6 +30,20 @@ def setup(db):
     CREATE TABLE IF NOT EXISTS state(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS validators(url TEXT PRIMARY KEY, etag TEXT, modified TEXT);
     """)
+
+
+    # Existing subscriptions receive a single grace period at migration.
+    for table in ("devices", "mail_devices"):
+        if "renewed" not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN renewed INTEGER NOT NULL DEFAULT 0")
+            db.execute(f"UPDATE {table} SET renewed=unixepoch()")
+    expire_subscriptions(db)
+
+
+def expire_subscriptions(db):
+    cutoff = int(time.time()) - SUBSCRIPTION_TTL
+    db.execute("DELETE FROM devices WHERE renewed <= ?", (cutoff,))
+    db.execute("DELETE FROM mail_devices WHERE renewed <= ?", (cutoff,))
 
 
 def ingest(db, items):

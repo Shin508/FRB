@@ -15,10 +15,12 @@ from zoneinfo import ZoneInfo
 import httpx
 import jwt
 import mail
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from source import ROOT, FEED, INDEX, article, feed_items, index_links
-from store import connect, ingest, quiet, setup
+from store import connect, expire_subscriptions, ingest, quiet, setup
 from ai_proxy import router as ai_router
 
 DB = os.getenv("STEFY_DB", "stefy.sqlite")
@@ -133,9 +135,13 @@ async def push(client):
     for row in rows:
         if quiet(now.hour, row["quietStart"], row["quietEnd"]):
             continue
+        # A previous delivery may have awaited APNs while this device left.
+        with connect(DB) as db:
+            if not db.execute("SELECT 1 FROM pending WHERE token=? AND url=?", (row["token"],row["url"])).fetchone():
+                continue
         item = json.loads(row["payload"])
         notice = {"aps":{"alert":{"title":item["title"][:160],
-                  "body":item["published"] + " · " + item["description"][:180]}, "sound":"default"}, "url":row["url"]}
+                  "body":item["published"]}, "sound":"default"}, "url":row["url"]}
         result = await deliver(client, row["token"], hashlib.sha256(row["url"].encode()).hexdigest(), notice)
         with connect(DB) as db:
             if result == "sent":
@@ -166,6 +172,8 @@ async def monitor_mail():
     async with httpx.AsyncClient(http2=True, timeout=20) as client:
         while True:
             try:
+                with connect(DB) as db:
+                    expire_subscriptions(db)
                 await mail.poll(client, DB, deliver)
             except Exception as error:
                 log.warning("gmail: %s", type(error).__name__)
@@ -189,6 +197,13 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, dependencies=[Depends(authorize)], docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(ai_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    # Validation details may echo addresses, tokens or submitted text.
+    return JSONResponse({"detail": "Dati della richiesta non validi"}, status_code=422,
+                        headers={"Cache-Control": "no-store"})
 
 
 def interval():
@@ -232,18 +247,16 @@ def device(item: Device):
         raise HTTPException(503, "APNs non configurato")
     with connect(DB) as db:
         if item.enabled:
-            db.execute("""INSERT INTO devices VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET
+            db.execute("""INSERT INTO devices VALUES(?,?,?,unixepoch()) ON CONFLICT(token) DO UPDATE SET renewed=excluded.renewed,
              quietStart=excluded.quietStart,quietEnd=excluded.quietEnd""",(item.token,item.quietStart,item.quietEnd))
         else:
             db.execute("DELETE FROM devices WHERE token=?", (item.token,))
     return Response(status_code=204)
 
 
-# Registration carries only the installation's APNs token. Admin and AI routes
-# continue to require their own private server credentials.
-subscriptions = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
-subscriptions.put("/device")(device)
-app.mount("/subscriptions",subscriptions)
+# Keep the old URL under the same authorization dependency as /v1/device.
+app.put("/subscriptions/device")(device)
+
 
 class MailDevice(BaseModel):
     token: str = Field(pattern=r"^[0-9a-f]{32,200}$")
@@ -268,9 +281,11 @@ async def mail_device(item: MailDevice):
     if account["emailAddress"].casefold() != address:
         raise HTTPException(409, "La casella del servizio è diversa da quella collegata in Francesco Redi")
     with connect(DB) as db:
-        db.execute("""INSERT INTO mail_devices VALUES(?,?,?,?) ON CONFLICT(token) DO UPDATE SET
-                   address=excluded.address,cursor=excluded.cursor,checked=excluded.checked
-                   WHERE mail_devices.address != excluded.address""",
+        db.execute("""INSERT INTO mail_devices VALUES(?,?,?,?,unixepoch()) ON CONFLICT(token) DO UPDATE SET
+                   renewed=excluded.renewed,
+                   cursor=CASE WHEN mail_devices.address=excluded.address THEN mail_devices.cursor ELSE excluded.cursor END,
+                   checked=CASE WHEN mail_devices.address=excluded.address THEN mail_devices.checked ELSE excluded.checked END,
+                   address=excluded.address""",
                    (item.token, address, account["historyId"], int(time.time())))
     return Response(status_code=204)
 

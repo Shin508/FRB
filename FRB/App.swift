@@ -31,10 +31,14 @@ import AppIntents
         }.modelContainer(for:[SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self],inMemory:Self.testing)
     }
 }
+extension Notification.Name {
+    static let lockFRB = Notification.Name("FRBLock")
+}
 struct AppGate: View {
     @EnvironmentObject private var session: AccountSession
     @Environment(\.scenePhase) var phase
     @AppStorage("lock") var lock = false
+    @AppStorage("privacyNotice") private var notice = 0
     @State private var showingBrand = !FRBApp.testing
     @State private var returning = false
     @State private var pendingRoute: URL?
@@ -42,7 +46,21 @@ struct AppGate: View {
     @State var error = ""
     var body: some View {
         ZStack {
-            if !lock || unlocked { accountContent }
+            if !lock || unlocked {
+                if notice == PrivacyNotice.version || FRBApp.testing || session.state == .signingOut {
+                    accountContent
+                } else {
+                    NavigationStack {
+                        PrivacyNotice(onContinue: {
+                            // Older releases implicitly saved chat for seven days.
+                            if case .active = session.state, UserDefaults.standard.object(forKey: "retain") == nil {
+                                UserDefaults.standard.set(7, forKey: "retain")
+                            }
+                            notice = PrivacyNotice.version
+                        })
+                    }
+                }
+            }
             else {
                 VStack(spacing:18) {
                     Image(systemName:"lock.fill").font(.largeTitle)
@@ -55,9 +73,19 @@ struct AppGate: View {
                     if !error.isEmpty { Text(error) }
                 }
             }
-            if phase != .active && lock { Color(uiColor:.systemBackground).ignoresSafeArea() }
+            if phase != .active { Color(uiColor:.systemBackground).ignoresSafeArea() }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .onAppear {
+            if !UserDefaults.standard.bool(forKey: "shareWeek"), WidgetData.defaults?.data(forKey: "week") != nil {
+                WidgetData.defaults?.removeObject(forKey: "week")
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lockFRB)) { _ in
+            unlocked = false
+            lock = true
+        }
         .onOpenURL { url in
             if url.scheme == "stefy" { pendingRoute = url }
         }
@@ -199,7 +227,8 @@ struct RootTabs: View {
             return StudyAlert(id:book.alertID,title:book.title,date:date)
         }
     }
-    var snapshot: [WeekLesson] { privateMode ? [] : lessons.map { WeekLesson(day:$0.day,minutes:$0.start,subject:$0.subject) } }
+    @AppStorage("shareWeek") private var shareWeek = false
+    var snapshot: [WeekLesson] { privateMode || !shareWeek ? [] : lessons.map { WeekLesson(day:$0.day,minutes:$0.start,subject:$0.subject) } }
     var body: some View {
         if let tour {
             tabs
@@ -248,17 +277,19 @@ struct RootTabs: View {
             while !Task.isCancelled {
                 _ = await Gmail.shared.checkMail()
                 do { try await Task.sleep(for:.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 600 : 120)) } catch { return }
-                await sync.refresh(db,background:true)
+                if CircularSync.automatic { await sync.refresh(db,background:true) }
             }
         }.onChange(of:alarms,initial:true) { _,_ in scheduleAlerts() }
         .onChange(of:advance) { _,_ in scheduleAlerts() }
         .onChange(of:phase,initial:true) { _,new in
             if new == .active { Task {
                 guard !FRBApp.testing else { return }
+                do { try LocalData.pruneChats(db) }
+                catch { sync.message = "Impossibile aggiornare la cronologia. Riprova da Privacy e assistente." }
                 await PushDelegate.enableNotifications()
                 await agenda.reload()
                 let last = UserDefaults.standard.double(forKey:"lastAttempt")
-                if Date.now.timeIntervalSince1970-last > 900 {
+                if CircularSync.automatic && Date.now.timeIntervalSince1970-last > 900 {
                     UserDefaults.standard.set(Date.now.timeIntervalSince1970,forKey:"lastAttempt")
                     await sync.refresh(db)
                 }
@@ -336,7 +367,7 @@ struct ReadLessons:AppIntent {
     static var title:LocalizedStringResource = "Leggi le prossime lezioni"
     static var authenticationPolicy:IntentAuthenticationPolicy = .requiresAuthentication
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard !UserDefaults.standard.bool(forKey:"lock"),let (date,lessons) = WidgetData.next(.now) else {
+        guard UserDefaults.standard.bool(forKey:"shareWeek"), !UserDefaults.standard.bool(forKey:"lock"),let (date,lessons) = WidgetData.next(.now) else {
             return .result(dialog:"Apri Francesco Redi per consultare o configurare l’orario.")
         }
         let day = SchoolTime.weekdays[SchoolTime.calendar.component(.weekday,from:date)-1]

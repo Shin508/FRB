@@ -40,6 +40,9 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
 
 @MainActor final class CircularSync: ObservableObject {
     static let shared = CircularSync()
+    static var automatic: Bool { UserDefaults.standard.object(forKey: "autoCirculars") as? Bool ?? true }
+    private(set) var generation = UUID()
+    func invalidate() { generation = UUID(); message = "" }
     private var readingFeedOnly = false
     private var waiting:[CheckedContinuation<Void,Never>] = []
     private(set) var succeeded = false
@@ -47,10 +50,11 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
     @Published var message = ""
     func refresh(_ db: ModelContext, background:Bool = false) async {
         if FRBApp.testing { return }
+        let current = generation
         if busy {
             let needsArchive = readingFeedOnly && !background
             await withCheckedContinuation { waiting.append($0) }
-            if needsArchive && !Task.isCancelled { await refresh(db) }
+            if current == generation && needsArchive && !Task.isCancelled { await refresh(db) }
             return
         }
         succeeded = false
@@ -67,6 +71,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 // A refresh task has a short execution window. Index just the feed;
                 // the full archive and its pagination resume in the foreground.
                 let items = try await SchoolRSS.fetch()
+                guard generation == current else { return }
                 var fresh:[Bulletin] = []
                 for item in items {
                     try Task.checkCancellation()
@@ -91,11 +96,13 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 if let asset = NSDataAsset(name:"Archive") {
                     let bytes = asset.data
                     let seed = try await Task.detached { try JSONDecoder().decode([Bulletin].self,from:bytes) }.value
+                    guard generation == current else { return }
                     message = "Sto preparando l’archivio sul dispositivo…"
                     for (index,item) in seed.enumerated() where known[item.id] == nil {
                         if index.isMultiple(of:200) {
                             try Task.checkCancellation()
                             await Task.yield()
+                            guard generation == current else { return }
                         }
                         let row = try SavedBulletin(item); db.insert(row); known[item.id] = row
                     }
@@ -120,6 +127,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                     guard page == 1 else { throw error }
                     items = try await SchoolRSS.fetch()
                 }
+                guard generation == current else { return }
                 let overlap = items.contains { frontier.contains($0.id) }
                 let unseen = items.filter { seen.insert($0.id).inserted }
                 if unseen.isEmpty { break }
@@ -128,6 +136,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 page += 1
                 try await Task.sleep(nanoseconds:2_000_000_000)
             }
+            guard generation == current else { return }
             let fresh = discovered.filter { known[$0.id] == nil }
             for item in discovered {
                 if let row = known[item.id] {
@@ -139,6 +148,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
             try db.save()
             if !nextFrontier.isEmpty { defaults.set(nextFrontier,forKey:"archiveFrontier") }
             await notify(fresh)
+            guard generation == current else { return }
             defaults.set(true,forKey:"circolariBaseline")
             succeeded = true
             message = "Archivio aggiornato alle " + Date.now.formatted(date:.omitted,time:.shortened)
@@ -203,7 +213,7 @@ struct CircularsView: View {
                 if let target = try? db.fetch(FetchDescriptor<SavedBulletin>()).first(where:{$0.source == deepLink}) {
                     selected = target; deepLink = ""
                 }
-            } else if saved.isEmpty { await sync.refresh(db) }
+            } else if tour == nil && saved.isEmpty && CircularSync.automatic { await sync.refresh(db) }
         }.sheet(item:$selected) { row in NavigationStack { BulletinDetail(row:row) } }
     }
 }
@@ -329,6 +339,7 @@ struct BulletinDetail: View {
                             Button("Interrompi") { analysis?.cancel() }
                         }
                     } else {
+                        Text("Sintesi e messaggi sono generati dall’IA e possono contenere errori.").font(.caption)
                         ViewThatFits(in:.horizontal) {
                             HStack { actions(item) }
                             VStack { actions(item) }
@@ -354,6 +365,7 @@ struct BulletinDetail: View {
         do {
             let full = try await SchoolArticle.fetch(item)
             try Task.checkCancellation()
+            guard row.modelContext != nil else { return }
             try row.update(full)
             try db.save()
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -362,10 +374,12 @@ struct BulletinDetail: View {
     private func load(_ file:Attachment,_ item:Bulletin) {
         loading = true
         error = ""
+        let generation = CircularSync.shared.generation
         Task {
             defer { loading = false }
             do {
                 let data = try await Documents.download(file.url)
+                guard generation == CircularSync.shared.generation else { return }
                 let ext = file.url.query == "pdf=true" ? "pdf":file.url.pathExtension
                 selectedFile = try Documents.save(data,name:file.name,ext:ext,source:item.id,in:db)
             } catch { self.error = error.localizedDescription }

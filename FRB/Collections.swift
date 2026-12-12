@@ -62,7 +62,7 @@ private struct AmountField:View {
     @Binding var cents:Int
     var body:some View {
         LabeledContent(title) {
-            TextField("Euro",value:Binding(get:{Double(cents)/100},set:{ cents = Int((min(max($0,0),100000)*100).rounded()) }),format:.number.precision(.fractionLength(0...2)))
+            TextField("Euro",value:Binding(get:{Double(cents)/100},set:{ guard $0.isFinite else { return }; cents = Int((min(max($0,0),100000)*100).rounded()) }),format:.number.precision(.fractionLength(0...2)))
                 .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
         }
     }
@@ -105,10 +105,12 @@ struct BookDetail: View {
     @Environment(\.modelContext) var db
     @Environment(\.dismiss) var dismiss
     @State var confirm = false
+    @State private var includePeople = false
     var report:String {
         var lines = [book.title]
         if book.tracksPayment { lines.append("Quota individuale \(money(book.cents)) · Raccolto \(money(book.collected)) (senza nome \(money(book.unassignedCents)))") }
         if book.tracksForm { lines.append("Autorizzazioni ricevute \(book.receivedForms) (senza nome \(book.unassignedForms))") }
+        guard includePeople else { return lines.joined(separator:"\n") }
         for person in book.people.sorted(by:{ $0.alias < $1.alias }) {
             lines.append([person.alias,book.tracksPayment ? "Quota: " + person.payment : "",book.tracksForm ? "Modulo: " + person.form : ""].filter { !$0.isEmpty }.joined(separator:" · "))
         }
@@ -163,6 +165,10 @@ struct BookDetail: View {
                 }
                 Button(book.closed ? "Riapri raccolta" : "Chiudi raccolta",systemImage:book.closed ? "arrow.uturn.backward" : "checkmark.circle") {
                     book.closed.toggle()
+                }
+                if !book.people.isEmpty {
+                    Toggle("Includi partecipanti e stati nel resoconto", isOn: $includePeople)
+                    if includePeople { Text("Condividi solo con chi è autorizzato a conoscere quote e consegne.").font(.footnote) }
                 }
                 ShareLink(item:report) { Label("Condividi resoconto",systemImage:"square.and.arrow.up") }
                 Button("Elimina raccolta",role:.destructive) { confirm = true }

@@ -24,7 +24,7 @@ actor StudyAlerts {
             guard current == generation else { return }
             let content = UNMutableNotificationContent()
             content.title = "Francesco Redi · Scadenza"
-            content.body = item.title
+            content.body = "Hai una scadenza in arrivo."
             content.sound = .default
             let fire = item.date.addingTimeInterval(-Double(minutes)*60)
             var parts = SchoolTime.calendar.dateComponents([.year,.month,.day,.hour,.minute,.second],from:fire)

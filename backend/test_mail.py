@@ -16,7 +16,7 @@ class MailDelivery(unittest.TestCase):
         self.path = str(Path(directory.name) / "mail.sqlite")
         with connect(self.path) as db:
             setup(db)
-            db.execute("INSERT INTO mail_devices VALUES('device','a@example.org','10',100)")
+            db.execute("INSERT INTO mail_devices VALUES('device','a@example.org','10',100,unixepoch())")
 
     def cursor(self):
         with connect(self.path) as db:
