@@ -7,6 +7,13 @@ import UniformTypeIdentifiers
 
 enum Documents {
     static let maxBytes = 20 * 1024 * 1024
+    static func pdfText(_ data: Data) async throws -> String {
+        guard let pdf = PDFDocument(data:data), !pdf.isLocked, let text = pdf.string,
+              !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw FRBError("PDF protetto o privo di testo selezionabile.")
+        }
+        return text
+    }
     static func text(_ file: SchoolFile) throws -> String {
         if file.ext.lowercased() == "pdf", let pdf = PDFDocument(data:file.contents) {
             guard !pdf.isLocked, let text = pdf.string, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
@@ -77,7 +84,9 @@ struct FileDetail: View {
     @State var preview: URL?
     @State var problem = ""
     @State var summary = ""
-    @State var busy = false
+    @Environment(\.scenePhase) private var phase
+    @State private var work: Task<Void,Never>?
+    private var busy:Bool { work != nil }
     var body: some View {
         Form {
             TextField("Nome",text:$file.name)
@@ -89,16 +98,19 @@ struct FileDetail: View {
             }
             NavigationLink("Modello IA") { LocalModelSettings() }
             Button("Riassumi con Francesco Redi") {
-                Task {
-                    busy = true; defer { busy = false }
+                problem = ""
+                work = Task {
+                    defer { work = nil }
                     do {
-                        let text = try Documents.text(file)
+                        let text: String
+                        if file.ext.lowercased() == "pdf" { text = try await Documents.pdfText(file.contents) }
+                        else { text = try Documents.text(file) }
                         guard text.count <= 120000 else { throw FRBError("Documento troppo lungo per una sola analisi.") }
                         summary = try await FRBAI.summarize(text, instructions: "Riassumi il documento " + file.name)
-                    } catch { problem = error.localizedDescription }
+                    } catch { if !Task.isCancelled { problem = error.localizedDescription } }
                 }
             }.disabled(busy)
-            if busy { ProgressView() }
+            if busy { Button("Interrompi") { work?.cancel() } }
             if !summary.isEmpty { Section("Sintesi AI") { Text(summary).textSelection(.enabled) } }
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Documento").quickLookPreview($preview).task {
@@ -111,7 +123,8 @@ struct FileDetail: View {
                 try file.contents.write(to:url,options:[.atomic,.completeFileProtection])
                 exported = url
             } catch { problem = error.localizedDescription }
-        }.onDisappear { if let exported { try? FileManager.default.removeItem(at:exported.deletingLastPathComponent()) } }
+        }.onChange(of:phase) { _,value in if value == .background { work?.cancel() } }
+        .onDisappear { work?.cancel(); if let exported { try? FileManager.default.removeItem(at:exported.deletingLastPathComponent()) } }
     }
 }
 

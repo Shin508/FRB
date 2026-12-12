@@ -76,6 +76,7 @@ struct NewBook: View {
     @State var kind = CollectionKind.payment
     @State var cents = 0
     @State var error = ""
+    var onCreated: ((CollectionBook) -> Void)? = nil
     var body: some View {
         Form {
             Section("Raccolta") {
@@ -89,7 +90,7 @@ struct NewBook: View {
                     book.kind = kind
                     book.cents = cents
                     db.insert(book)
-                    do { try db.save(); dismiss() }
+                    do { try db.save(); onCreated?(book); dismiss() }
                     catch { db.delete(book); self.error = error.localizedDescription }
                 }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             } footer: { Text("Puoi registrare un totale senza nomi oppure aggiungere i partecipanti quando serve.") }

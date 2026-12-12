@@ -647,7 +647,7 @@
         "ONLY_ACTIVE_ARCH" = "YES";
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
         "SWIFT_VERSION" = "5.0";
-        "TARGETED_DEVICE_FAMILY" = "1";
+        "TARGETED_DEVICE_FAMILY" = "1,2";
         "CODE_SIGN_STYLE" = "Automatic";
         "CLANG_ENABLE_MODULES" = "YES";
         "SUPPORTS_MACCATALYST" = "NO";
@@ -669,7 +669,7 @@
         "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "x86_64";
         "SWIFT_VERSION" = "5.0";
-        "TARGETED_DEVICE_FAMILY" = "1";
+        "TARGETED_DEVICE_FAMILY" = "1,2";
         "CODE_SIGN_STYLE" = "Automatic";
         "CLANG_ENABLE_MODULES" = "YES";
         "SUPPORTS_MACCATALYST" = "NO";

@@ -12,7 +12,7 @@ public actor Qwen {
         init(_ text: String) { errorDescription = text }
     }
 
-    public func answer(file: URL, system: String, request: String,
+    public func answer(file: URL, system: String, request: String, maxTokens: Int = 320,
                        receive: @MainActor (String) -> Void) async throws -> String {
         guard !running else { throw Failure("L’IA sta già elaborando una richiesta.") }
         guard FileManager.default.fileExists(atPath: file.path) else {
@@ -21,12 +21,39 @@ public actor Qwen {
         try Task.checkCancellation()
         running = true
         defer { running = false }
+        let process = ProcessInfo.processInfo
+        let saving = process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        var layers: Int32 = 0
+        #if !targetEnvironment(simulator)
+        // Keep a margin for the model mapping, Metal buffers and the rest of the app.
+        if !saving && os_proc_available_memory() >= 2_000_000_000 && llama_supports_gpu_offload() {
+            layers = 16
+        }
+        #endif
+        let budget = min(max(maxTokens, 1), saving ? 256 : 640)
+        do {
+            return try await run(file, system, request, layers, saving, budget, receive)
+        } catch Setup.unavailable where layers > 0 {
+            try Task.checkCancellation()
+            return try await run(file, system, request, 0, saving, budget, receive)
+        }
+    }
+
+    private enum Setup: LocalizedError {
+        case unavailable
+        var errorDescription: String? { "Impossibile avviare Qwen. Controlla il modello e la memoria disponibile." }
+    }
+
+    private func run(_ file: URL, _ system: String, _ request: String, _ layers: Int32, _ saving: Bool,
+                     _ budget: Int, _ receive: @MainActor (String) -> Void) async throws -> String {
         var params = llama_model_default_params()
         params.use_mmap = true
-        // Keep weights file-backed. Avoid a second allocation for GPU offload.
-        params.n_gpu_layers = 0
+        params.n_gpu_layers = layers
         func checkMemory(minimum: Int = 192 * 1024 * 1024) throws {
             try Task.checkCancellation()
+            if ProcessInfo.processInfo.thermalState == .critical {
+                throw Failure("Il dispositivo è troppo caldo. Riprova tra poco.")
+            }
             #if !targetEnvironment(simulator)
             let available = Int(os_proc_available_memory())
             if available > 0 && available < minimum {
@@ -36,18 +63,11 @@ public actor Qwen {
         }
         try checkMemory(minimum: 512_000_000)
         guard let model = llama_model_load_from_file(file.path, params) else {
-            throw Failure("Impossibile aprire Qwen. Verifica il modello nelle impostazioni.")
+            throw Setup.unavailable
         }
         defer { llama_model_free(model) }
         try checkMemory()
-        var config = llama_context_default_params()
-        config.n_ctx = 4096
-        config.n_batch = 128
-        config.n_ubatch = 32
-        guard let vocab = llama_model_get_vocab(model), let ctx = llama_init_from_model(model, config) else {
-            throw Failure("Memoria insufficiente per avviare Qwen.")
-        }
-        defer { llama_free(ctx) }
+        guard let vocab = llama_model_get_vocab(model) else { throw Setup.unavailable }
         func escaped(_ value: String) -> String {
             value.replacingOccurrences(of: "<|", with: "‹|")
         }
@@ -55,6 +75,16 @@ public actor Qwen {
         var tokens = [llama_token](repeating: 0, count: 3456)
         let count = llama_tokenize(vocab, prompt, Int32(prompt.utf8.count), &tokens, Int32(3456), false, true)
         guard count > 0 else { throw Failure("Il testo supera il contesto locale. Seleziona un passaggio più breve.") }
+        var config = llama_context_default_params()
+        config.n_ctx = UInt32(max(512, ((Int(count) + budget + 255) / 256) * 256))
+        config.n_batch = 128
+        config.n_ubatch = 32
+        config.n_threads = saving ? 1 : 2
+        config.n_threads_batch = saving ? 1 : 2
+        config.offload_kqv = layers > 0
+        config.op_offload = layers > 0
+        guard let ctx = llama_init_from_model(model, config) else { throw Setup.unavailable }
+        defer { llama_free(ctx) }
         for start in stride(from: 0, to: Int(count), by: Int(config.n_batch)) {
             try checkMemory()
             let status = tokens.withUnsafeMutableBufferPointer {
@@ -69,7 +99,7 @@ public actor Qwen {
         let clock = ContinuousClock()
         var nextUpdate = clock.now
         var piece = [CChar](repeating: 0, count: 256)
-        for _ in 0..<640 {
+        for index in 0..<budget {
             try checkMemory()
             var token = llama_sampler_sample(sampler, ctx, -1)
             if llama_vocab_is_eog(vocab, token) { break }
@@ -84,9 +114,10 @@ public actor Qwen {
             if clock.now >= nextUpdate, let text = String(data: output, encoding: .utf8), text != visible {
                 visible = text
                 await receive(text)
-                nextUpdate = clock.now.advanced(by: .milliseconds(120))
+                nextUpdate = clock.now.advanced(by: .milliseconds(220))
                 try Task.checkCancellation()
             }
+            if index + 1 == budget { break }
             let status = withUnsafeMutablePointer(to: &token) { llama_decode(ctx, llama_batch_get_one($0, 1)) }
             guard status == 0 else { throw Failure("Generazione interrotta per memoria insufficiente.") }
         }

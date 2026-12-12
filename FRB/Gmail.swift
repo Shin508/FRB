@@ -34,17 +34,116 @@ struct GmailMessage: Decodable, Identifiable {
     }
     let id: String
     let snippet: String?
+    let labelIds: [String]?
+    let internalDate: String?
+    var unread: Bool { labelIds?.contains("UNREAD") == true }
+    var received: Date? { internalDate.flatMap(Double.init).map { Date(timeIntervalSince1970: $0 / 1000) } }
+    var sender: String {
+        let name = header("From").prefix { $0 != "<" }.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        return name.isEmpty ? header("From") : name
+    }
     let payload: Part?
     func header(_ name: String) -> String {
         payload?.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
     }
 }
 
-@MainActor final class Gmail: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+struct MailAccount: Codable, Equatable, Identifiable {
+    let id: String
+    let address: String
+    var refreshKey: String { id == "legacy" ? "gmail.refresh" : "gmail.refresh." + id }
+    var historyKey: String { id == "legacy" ? "gmail.history" : "gmail.history." + id }
+    var notificationID: String { id == "legacy" ? "gmail.inbox" : "gmail.inbox." + id }
+
+    static func stored(in defaults: UserDefaults) -> [Self] {
+        if let data = defaults.data(forKey: "gmail.accounts"),
+           let accounts = try? JSONDecoder().decode([Self].self, from: data) { return accounts }
+        guard let old = defaults.string(forKey: "gmail.address"), !old.isEmpty else { return [] }
+        return [Self(id: "legacy", address: old)]
+    }
+}
+
+// One session per mailbox. The personal push service stays bound to the first
+// account, independently of the mailbox currently visible in the app.
+@MainActor final class Gmail: ObservableObject {
     static let shared = Gmail()
-    private static let refreshKey = "gmail.refresh"
     private let defaults = UserDefaults.standard
-    @Published private(set) var address = UserDefaults.standard.string(forKey:"gmail.address") ?? ""
+    @Published private(set) var accounts: [MailAccount]
+    @Published private(set) var selected: String
+    @Published private(set) var changing = false
+    private var sessions: [String: GmailSession] = [:]
+    var primary: String { accounts.first?.address ?? "" }
+    var current: GmailSession? { sessions[selected] }
+
+    private init() {
+        let saved = MailAccount.stored(in: .standard)
+        let active = UserDefaults.standard.string(forKey: "gmail.selected")
+        accounts = saved
+        selected = saved.first { $0.id == active }?.id ?? saved.first?.id ?? ""
+        for account in saved { sessions[account.id] = GmailSession(account: account) }
+    }
+
+    func select(_ id: String) {
+        guard sessions[id] != nil else { return }
+        selected = id
+        defaults.set(id, forKey: "gmail.selected")
+    }
+
+    private func persist(_ list: [MailAccount], active: String) {
+        if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: "gmail.accounts") }
+        defaults.set(list.first?.address, forKey: "gmail.address")
+        accounts = list
+        selected = active
+        defaults.set(active, forKey: "gmail.selected")
+    }
+
+    func connect() async throws {
+        guard !changing else { return }
+        changing = true
+        defer { changing = false }
+        let login = GmailSession(account: MailAccount(id: UUID().uuidString, address: ""))
+        let account = try await login.authorize(existing: accounts)
+        sessions[account.id]?.invalidate()
+        sessions[account.id] = login
+        persist(accounts.contains(account) ? accounts : accounts + [account], active: account.id)
+        PushDelegate.scheduleIfNeeded()
+    }
+
+    func disconnect(_ account: MailAccount) async throws {
+        guard !changing, let session = sessions[account.id] else { return }
+        changing = true
+        defer { changing = false }
+        if accounts.first == account && (defaults.bool(forKey:"gmailRemote") || defaults.string(forKey:"mailEndpoint") != nil) {
+            defaults.set(false,forKey:"gmailRemote")
+            await Server.updateSubscriptions()
+            guard defaults.string(forKey:"mailEndpoint") == nil else {
+                throw FRBError("Impossibile rimuovere l’iscrizione Gmail. Verifica la connessione al servizio e riprova.")
+            }
+        }
+        try Vault.remove(account.refreshKey)
+        session.invalidate()
+        sessions[account.id] = nil
+        defaults.removeObject(forKey: account.historyKey)
+        let remaining = accounts.filter { $0.id != account.id }
+        persist(remaining, active: selected == account.id ? remaining.first?.id ?? "" : selected)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers:[account.notificationID])
+    }
+
+    func checkMail() async -> Bool {
+        var success = true
+        for account in accounts {
+            if Task.isCancelled { return false }
+            if let session = sessions[account.id], !(await session.checkMail()) { success = false }
+        }
+        return success
+    }
+}
+
+@MainActor final class GmailSession: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+    private let defaults = UserDefaults.standard
+    private(set) var account: MailAccount
+    var address: String { account.address }
+    init(account: MailAccount) { self.account = account; super.init() }
     @Published private(set) var inboxRevision = 0
     @Published private(set) var checkError = ""
     private var browser: ASWebAuthenticationSession?
@@ -52,7 +151,7 @@ struct GmailMessage: Decodable, Identifiable {
     private var access = ""
     private var expires = Date.distantPast
     private var checking = false
-    private var generation = UUID()
+    private var valid = true
     private var client: String { Bundle.main.object(forInfoDictionaryKey:"GmailClientID") as? String ?? "" }
     private let scopes = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"]
 
@@ -84,8 +183,7 @@ struct GmailMessage: Decodable, Identifiable {
         expires = Date(timeIntervalSinceNow:TimeInterval(token.expires_in) - 60)
     }
 
-    func connect() async throws {
-        guard browser == nil, address.isEmpty else { return }
+    func authorize(existing: [MailAccount]) async throws -> MailAccount {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where:{ $0.activationState == .foregroundActive })?.keyWindow else { throw FRBError("Riapri Gmail e riprova.") }
         anchor = window
@@ -117,41 +215,29 @@ struct GmailMessage: Decodable, Identifiable {
             throw FRBError("Consenti sia la lettura sia l’invio della posta e riprova.")
         }
         let profile: Profile = try await fetch("profile", bearer:result.access_token)
-        try Vault.put(refresh, Self.refreshKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+        guard !profile.emailAddress.isEmpty else { throw FRBError("Indirizzo Gmail mancante.") }
+        account = existing.first { $0.address.caseInsensitiveCompare(profile.emailAddress) == .orderedSame }
+            ?? MailAccount(id: account.id, address: profile.emailAddress)
+        try Vault.put(refresh, account.refreshKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
         use(result)
-        defaults.set(profile.historyId, forKey:"gmail.history")
-        defaults.set(profile.emailAddress, forKey:"gmail.address")
-        address = profile.emailAddress
-        PushDelegate.scheduleIfNeeded()
+        defaults.set(profile.historyId, forKey: account.historyKey)
+        return account
     }
 
-    func disconnect() async throws {
-        if defaults.bool(forKey:"gmailRemote") || defaults.string(forKey:"mailEndpoint") != nil {
-            defaults.set(false,forKey:"gmailRemote")
-            await Server.updateSubscriptions()
-            guard defaults.string(forKey:"mailEndpoint") == nil else {
-                throw FRBError("Impossibile rimuovere l’iscrizione Gmail. Verifica la connessione al servizio e riprova.")
-            }
-        }
-        try Vault.remove(Self.refreshKey)
-        generation = UUID()
+    func invalidate() {
+        valid = false
         access = ""
         expires = .distantPast
-        defaults.removeObject(forKey:"gmail.history")
-        defaults.removeObject(forKey:"gmail.address")
-        address = ""
-        checkError = ""
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers:["gmail.inbox"])
     }
 
     private func fetch<T: Decodable>(_ path: String, query: [String:String] = [:], body: Data? = nil, bearer: String? = nil) async throws -> T {
-        let session = generation
+        guard valid else { throw CancellationError() }
         var url = URLComponents(string:"https://gmail.googleapis.com/gmail/v1/users/me/" + path)!
         if !query.isEmpty { url.queryItems = query.map { URLQueryItem(name:$0.key,value:$0.value) } }
         if bearer == nil && expires <= .now {
-            guard let refresh = Vault.read(Self.refreshKey) else { throw FRBError("Portachiavi Gmail non disponibile. Sblocca iPhone o ricollega l’account.") }
+            guard let refresh = Vault.read(account.refreshKey) else { throw FRBError("Portachiavi Gmail non disponibile. Sblocca il dispositivo o ricollega l’account.") }
             let renewed = try await token(["grant_type":"refresh_token","refresh_token":refresh])
-            guard generation == session else { throw CancellationError() }
+            guard valid else { throw CancellationError() }
             use(renewed)
         }
         var request = URLRequest(url:url.url!)
@@ -164,12 +250,12 @@ struct GmailMessage: Decodable, Identifiable {
         let data: Data
         do { data = try await HTTP.send(request) }
         catch let status as HTTP.Status where status.code == 401 {
-            if generation == session { expires = .distantPast }
+            if valid { expires = .distantPast }
             throw FRBError("Sessione Google scaduta. Riprova per aggiornarla.")
         } catch let status as HTTP.Status where status.code == 403 {
             throw FRBError("Accesso Gmail negato. Verifica che la Gmail API sia attiva e che l’account abbia concesso i permessi.")
         }
-        guard generation == session else { throw CancellationError() }
+        guard valid else { throw CancellationError() }
         return try JSONDecoder().decode(T.self,from:data)
     }
 
@@ -178,12 +264,13 @@ struct GmailMessage: Decodable, Identifiable {
     func inbox(page: String?) async throws -> ([GmailMessage], String?) {
         var query = ["labelIds":"INBOX","maxResults":"20"]
         query["pageToken"] = page
+        try Task.checkCancellation()
         let listing: Listing = try await fetch("messages",query:query)
         var messages: [GmailMessage] = []
         for ref in listing.messages ?? [] {
             try Task.checkCancellation()
             do {
-                let message: GmailMessage = try await fetch("messages/" + ref.id,query:["format":"metadata"])
+                let message: GmailMessage = try await fetch("messages/" + ref.id,query:["format":"metadata", "fields":"id,snippet,internalDate,labelIds,payload(headers)"])
                 messages.append(message)
             } catch let status as HTTP.Status where status.code == 404 { continue }
         }
@@ -216,12 +303,11 @@ struct GmailMessage: Decodable, Identifiable {
     }
 
     func checkMail() async -> Bool {
-        guard !address.isEmpty, !checking else { return true }
+        guard valid, !address.isEmpty, !checking else { return true }
         checking = true
         defer { checking = false }
-        let session = generation
         do {
-            if let cursor = defaults.string(forKey:"gmail.history") {
+            if let cursor = defaults.string(forKey:account.historyKey) {
                 var query = ["startHistoryId":cursor,"historyTypes":"messageAdded","labelId":"INBOX"]
                 var ids = Set<String>()
                 var latest = cursor
@@ -240,29 +326,29 @@ struct GmailMessage: Decodable, Identifiable {
                     inboxRevision += 1
                     let center = UNUserNotificationCenter.current()
                     let status = await center.notificationSettings().authorizationStatus
-                    guard session == generation else { return false }
-                    if (status == .authorized || status == .provisional) && !Server.mailEnrolled
+                    guard valid else { return false }
+                    if (status == .authorized || status == .provisional) && !(Server.mailEnrolled && defaults.string(forKey: "mailAddress") == address)
                         && !defaults.bool(forKey:"muteLocalSchoolNotifications") {
                         let content = UNMutableNotificationContent()
                         content.title = "Gmail"
                         content.body = ids.count == 1 ? "Hai una nuova email." : "Hai \(ids.count) nuove email."
-                        content.userInfo = ["gmail":true]
+                        content.userInfo = ["gmail":true, "mailbox":account.id]
                         content.sound = .default
-                        try await center.add(UNNotificationRequest(identifier:"gmail.inbox",content:content,trigger:nil))
+                        try await center.add(UNNotificationRequest(identifier:account.notificationID,content:content,trigger:nil))
                     }
                 }
-                guard session == generation else { return false }
-                defaults.set(latest, forKey:"gmail.history")
+                guard valid else { return false }
+                defaults.set(latest, forKey:account.historyKey)
             } else { try await resetHistory() }
             checkError = ""
             return true
         } catch let status as HTTP.Status where status.code == 404 {
             do { try await resetHistory(); inboxRevision += 1; checkError = ""; return true }
-            catch { if session == generation { checkError = error.localizedDescription }; return false }
-        } catch { if session == generation && !Task.isCancelled { checkError = error.localizedDescription }; return false }
+            catch { if valid { checkError = error.localizedDescription }; return false }
+        } catch { if valid && !Task.isCancelled { checkError = error.localizedDescription }; return false }
     }
     private func resetHistory() async throws {
         let profile: Profile = try await fetch("profile")
-        defaults.set(profile.historyId,forKey:"gmail.history")
+        defaults.set(profile.historyId,forKey:account.historyKey)
     }
 }

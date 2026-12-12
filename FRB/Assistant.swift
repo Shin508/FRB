@@ -26,6 +26,62 @@ struct ChatSummary: Identifiable {
     }
 }
 
+enum LocalRequest: Equatable, Identifiable {
+    case reply(String)
+    case collection(String, CollectionKind, Int)
+    case assignment(String)
+    var id: String { String(describing: self) }
+
+    static func parse(_ raw: String) -> Self? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let q = text.lowercased()
+        switch q {
+        case "ciao", "ciao redi", "buongiorno", "buonasera", "hey", "ehi", "salve":
+            return .reply("Ciao! Posso creare una raccolta di classe o aggiungere un’attività. Cosa ti serve?")
+        case "grazie", "grazie mille", "ti ringrazio": return .reply("Di niente!")
+        case "ok", "va bene", "perfetto": return .reply("Va bene!")
+        case "come stai": return .reply("Tutto bene, grazie! Come posso aiutarti?")
+        default: break
+        }
+        let command = #"^(?:(?:ciao|per favore|mi|puoi|potresti|vorrei|voglio)[ ,]+)*(?:crea(?:mi|re|rmi)?|crei|fai|fammi|fare|farmi|aggiungi(?:mi)?|aggiungere|inserisci|apri(?:mi)?|avvia|prepara(?:mi)?|nuova)\s+(?:tu\s+(?:stess[oa]\s+)?)?(?:(?:una|un|la|il|nuova|nuovo)[ ’']+)*(raccolta|colletta|attività|attivita|compito)\b"#
+        guard let range = text.range(of: command, options: [.regularExpression,.caseInsensitive]) else { return nil }
+        let prefix = text[range].lowercased()
+        var name = String(text[range.upperBound...])
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:" :–-«»\"“”"))
+        if !prefix.hasSuffix("raccolta") && !prefix.hasSuffix("colletta") {
+            return .assignment(name.trimmingCharacters(in: edges))
+        }
+        let amount = #"(?:\b(?:da|di)\s+)?(\d{1,6}(?:[,.]\d{1,2})?)\s*(?:€|euro\b)(?:\s+(?:a testa|ciascuno|a persona))?"#
+        var cents = 0
+        if let match = name.range(of: amount,options:[.regularExpression,.caseInsensitive]) {
+            let part = String(name[match])
+            if let digits = part.range(of:#"\d+(?:[,.]\d+)?"#,options:.regularExpression),
+               let price = Double(part[digits].replacingOccurrences(of:",",with:".")), price <= 100000 {
+                cents = Int((price * 100).rounded())
+                name.removeSubrange(match)
+            }
+        }
+        let forms = q.contains("autorizzaz") || q.contains("modul") || q.contains("firme")
+        let payment = cents > 0 || q.contains("quot") || q.contains("soldi") || q.contains("pagament")
+        let kind: CollectionKind = forms ? (payment ? .both : .form) : .payment
+        name = name.replacingOccurrences(of: #"^(?:\s*(?:di classe|per la classe|chiamata|dal nome|intitolata|per la|per il|per|di|delle|quote|e autorizzazioni|autorizzazioni|moduli|firme)\b)+"#,
+                                         with:"",options:[.regularExpression,.caseInsensitive]).trimmingCharacters(in:edges)
+        return .collection(name.isEmpty ? "Raccolta di classe" : name, kind, cents)
+    }
+}
+
+struct SchoolScope {
+    let keys: Set<String>
+    init(_ text: String) { keys = SchoolRetrieval.terms(text) }
+    var circulars: Bool { !keys.isDisjoint(with:["circolare","chiusura","sospensione","avviso","avvisi"]) }
+    var files: Bool { !keys.isDisjoint(with:["pdf","file","documento","documenti","allegato","allegati"]) }
+    var lessons: Bool { !keys.isDisjoint(with:["orario","lezione","materie","aula","professore"]) }
+    var tasks: Bool { !keys.isDisjoint(with:["compiti","compito","attivita","verifica","verifiche","scadenze","interrogazione","consegna"]) }
+    var books: Bool { !keys.isDisjoint(with:["raccolta","raccolte","quote","scadenze"]) }
+    var relevant: Bool { circulars || files || lessons || tasks || books || calendar }
+    var calendar: Bool { !keys.isDisjoint(with:["agenda","calendario","evento","appuntamento","appuntamenti","promemoria","impegni"]) }
+}
+
 struct AssistantView: View {
     let bulletin: Bulletin?
     init(bulletin: Bulletin? = nil) { self.bulletin = bulletin }
@@ -63,6 +119,9 @@ struct AssistantView: View {
     @State private var retryWeb = false
     @State private var propose = false
     @State private var action: ActionDraft?
+    @State private var local: LocalRequest?
+    @State private var localQuestion = ""
+    @Environment(\.scenePhase) private var phase
     @State private var work: Task<Void, Never>?
     @State private var editing: ChatLine?
     @State private var revised = ""
@@ -126,6 +185,20 @@ struct AssistantView: View {
                         .disabled(!webAllowed || webQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }.navigationTitle("Ricerca web")
             }
+        }.sheet(item: $local) { command in
+            NavigationStack {
+                switch command {
+                case let .collection(name, kind, cents):
+                    NewBook(source: activeBulletin?.id ?? "", name:name, kind:kind, cents:cents) { book in
+                        recordLocal("book:" + book.alertID, "Ho creato la raccolta «\(book.title)».")
+                    }
+                case let .assignment(title):
+                    NewTask(source: activeBulletin?.id ?? "", title:title) { task in
+                        recordLocal("task:" + task.alertID, "Ho aggiunto «\(task.title)» alle attività.")
+                    }
+                case .reply: EmptyView()
+                }
+            }
         }.sheet(item: $action) { draft in
             if let date = ISO8601DateFormatter().date(from: draft.when) {
                 NavigationStack { NativeEditor(kind: draft.kind == "evento" ? .event : .reminder, title: draft.title, date: date, notes: draft.notes) }
@@ -154,6 +227,7 @@ struct AssistantView: View {
             switchChat(UUID().uuidString)
         }
         .onChange(of: webAllowed) { _, allowed in if !allowed && searching { work?.cancel() } }
+        .onChange(of: phase) { _, value in if value == .background { work?.cancel() } }
         .onAppear { model.refresh() }
     }
 
@@ -253,6 +327,13 @@ struct AssistantView: View {
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare e entro quando?"] :
                 includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
                 ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"]
+            if bulletin == nil {
+                Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
+                    propose = false
+                    input = "Crea una raccolta di classe"
+                    send()
+                }.buttonStyle(.bordered).tint(.teal)
+            }
             ForEach(prompts, id: \.self) { prompt in
                 Button {
                     input = prompt
@@ -298,6 +379,11 @@ struct AssistantView: View {
             else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(verbatim: line.text).lineSpacing(4).textSelection(.enabled)
+                    if line.role.hasPrefix("book:"), let book = books.first(where:{ "book:" + $0.alertID == line.role }) {
+                        NavigationLink("Apri raccolta") { BookDetail(book:book) }.buttonStyle(.bordered)
+                    } else if line.role.hasPrefix("task:"), let task = tasks.first(where:{ "task:" + $0.alertID == line.role }) {
+                        NavigationLink("Apri attività") { EditTask(item:task) }.buttonStyle(.bordered)
+                    }
                     ForEach(line.sourceLinks ?? [], id: \.self) { raw in
                         if let url = URL(string: raw), url.scheme == "https" {
                             Link("Apri fonte · " + (url.host ?? raw), destination: url).font(.subheadline)
@@ -307,7 +393,7 @@ struct AssistantView: View {
                         Button("Copia", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
                             .frame(width: 44, height: 44)
                         ShareLink(item: line.text).frame(width: 44, height: 44)
-                        if latest {
+                        if latest && line.role == "model" {
                             Button("Rigenera risposta", systemImage: "arrow.clockwise") { send(regenerate: true) }
                                 .disabled(busy || !model.ready).frame(width: 44, height: 44)
                         }
@@ -352,12 +438,12 @@ struct AssistantView: View {
                         Button("Interrompi", systemImage: "stop.circle.fill") { work?.cancel() }
                     } else {
                         Button("Invia", systemImage: "arrow.up.circle.fill") { send() }
-                            .disabled(!model.ready || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }.labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
             }
             .padding(4).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26))
-        }.tint(.indigo).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
+        }.frame(maxWidth:720).tint(.indigo).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
     }
 
     private func switchChat(_ id: String) {
@@ -378,50 +464,82 @@ struct AssistantView: View {
     }
     private func passages(for query: String) async -> [SchoolPassage] {
         var pool = attached
-        let date = ISO8601DateFormatter()
-        date.timeZone = SchoolTime.calendar.timeZone
         let q = query.lowercased()
         let bulletin = activeBulletin
-        let selected = bulletin.map { [$0] } ?? (includeContext ? circulars.compactMap(\.value) : [])
+        let scope = SchoolScope(query)
+        let useSchool = includeContext && bulletin == nil && attached.isEmpty
+        guard bulletin != nil || !attached.isEmpty || (useSchool && scope.relevant) else { return [] }
+        var selected = bulletin.map { [$0] } ?? []
+        if useSchool && scope.circulars {
+            let number = query.split(whereSeparator:{ !$0.isNumber }).first.map(String.init)
+            let rows = number.map { matchingBulletins(circulars, search:$0) } ?? circulars
+            let terms = scope.keys.subtracting(["circolare","ultima","ultime","numero","delle","sulla","nella","quella"])
+            if q.contains("ultim") || (terms.isEmpty && number == nil) {
+                selected = rows.prefix(q.contains("ultime") ? 3 : 1).compactMap(\.value)
+            } else {
+                selected = rows.lazy.filter { number != nil || !terms.isDisjoint(with:SchoolRetrieval.terms($0.indexedTitle)) }
+                    .prefix(4).compactMap(\.value)
+            }
+        }
         for (i, item) in selected.enumerated() {
             let priority = bulletin != nil ? 10 : i == 0 && q.contains("ultim") ? 8 : 0
             let content = item.body.isEmpty ? "Testo integrale non salvato. Descrizione disponibile: " + item.description : item.body
             pool += SchoolRetrieval.sections(title: item.title, text: item.published + "\n" + content, url: item.url, priority: priority)
         }
-        for file in files where includeContext || file.source == bulletin?.id {
+        for file in (scope.files ? files : []) where useSchool || file.source == bulletin?.id {
             let linked = bulletin != nil && file.source == bulletin?.id
             guard !Task.isCancelled else { return [] }
             pool += await SchoolRetrieval.searchDocument(name: file.name, ext: file.ext, data: file.contents, url: file.source.isEmpty ? nil : URL(string: file.source), priority: linked ? 9 : 0, query: query)
         }
-        if includeContext {
-            await agenda.reload()
+        if useSchool {
+            let date = ISO8601DateFormatter()
+            date.timeZone = SchoolTime.calendar.timeZone
+            if scope.calendar { await agenda.reload() }
             let tomorrow = SchoolTime.calendar.date(byAdding: .day, value: 1, to: .now) ?? .now
             let day = SchoolTime.calendar.component(.weekday, from: tomorrow)
-            for lesson in lessons where (1...7).contains(lesson.day) {
-                pool.append(SchoolPassage(title: "Orario · " + SchoolTime.weekdays[lesson.day-1], body: "\(lesson.subject) \(SchoolTime.clock(lesson.start))–\(SchoolTime.clock(lesson.end)) \(lesson.room)", priority: q.contains("domani") && day == lesson.day ? 5 : 0))
+            for lesson in (scope.lessons ? lessons : []) where (1...7).contains(lesson.day) {
+                pool.append(SchoolPassage(title: "Orario lezioni · " + SchoolTime.weekdays[lesson.day-1], body: "\(lesson.subject) \(SchoolTime.clock(lesson.start))–\(SchoolTime.clock(lesson.end)) \(lesson.room)", priority: q.contains("domani") && day == lesson.day ? 5 : 0))
             }
-            for task in tasks where !task.done && task.due >= SchoolTime.calendar.startOfDay(for: .now) {
-                pool.append(SchoolPassage(title: "Scadenze · " + task.title, body: "\(date.string(from: task.due)) \(task.subject) \(task.notes)"))
+            for task in (scope.tasks ? tasks : []) where !task.done && task.due >= SchoolTime.calendar.startOfDay(for: .now) {
+                pool.append(SchoolPassage(title: "Scadenze · Attività · " + task.kind + " · " + task.title, body: "\(date.string(from: task.due)) \(task.subject) \(task.notes)"))
             }
-            for book in books where !book.closed {
-                pool.append(SchoolPassage(title: "Raccolta di classe · " + book.title, body: book.notes + " Scadenza: " + (book.due.map(date.string(from:)) ?? "non indicata")))
+            for book in (scope.books ? books : []) where !book.closed {
+                pool.append(SchoolPassage(title: "Raccolta di classe · " + book.title, body: book.kind.rawValue + " " + book.notes + " Scadenza: " + (book.due.map(date.string(from:)) ?? "non indicata")))
             }
-            for event in agenda.events {
+            for event in (scope.calendar ? agenda.events : []) {
                 pool.append(SchoolPassage(title: "Calendario · " + (event.title ?? ""), body: date.string(from: event.startDate),
                                           priority: q.contains("domani") && SchoolTime.calendar.isDate(event.startDate, inSameDayAs: tomorrow) ? 6 : 0))
             }
-            for reminder in agenda.reminders {
+            for reminder in (scope.calendar ? agenda.reminders : []) {
                 pool.append(SchoolPassage(title: "Promemoria · " + (reminder.title ?? ""), body: reminder.dueDateComponents?.date.map(date.string(from:)) ?? "Senza data"))
             }
         }
         return SchoolRetrieval.select(pool, query: query)
     }
 
+    private func recordLocal(_ role: String, _ response: String) {
+        append("user",localQuestion)
+        append(role,response)
+        input = ""
+        localQuestion = ""
+    }
+
     private func send(regenerate: Bool = false, search: String? = nil) {
-        guard !busy, model.ready else { return }
+        guard !busy else { return }
+        if !regenerate, search == nil, let command = LocalRequest.parse(input) {
+            propose = false; problem = ""; offerWeb = false; composing = false; following = true
+            localQuestion = input
+            if case let .reply(answer) = command { recordLocal("local",answer) }
+            else { local = command }
+            return
+        }
+        guard model.ready else {
+            problem = "Scarica Qwen per le risposte libere. Puoi già creare raccolte e attività."
+            return
+        }
         composing = false; following = true
         let prior = lines
-        let previous = prior.dropLast(regenerate ? 2 : 0).suffix(6).map {
+        let previous = prior.dropLast(regenerate ? 2 : 0).suffix(4).map {
             (role: $0.role, text: String($0.text.prefix(300)))
         }
         let target = regenerate ? prior.last?.date : nil
@@ -434,7 +552,9 @@ struct AssistantView: View {
         work = Task { @MainActor in
             defer { work = nil; partial = ""; pendingQuestion = ""; searching = false }
             do {
-                var sources = await passages(for: question + " " + String(memory.prefix(240)) + " " + String(previous.last(where: { $0.role == "user" })?.text.prefix(160) ?? ""))
+                let asksForSources = question.range(of: #"\b(fonti|fonte|link|riferimenti|citazioni)\b"#, options:[.regularExpression,.caseInsensitive]) != nil
+                let lookup = asksForSources && !SchoolScope(question).relevant ? previous.last(where: { $0.role == "user" })?.text ?? question : question
+                var sources = await passages(for: lookup)
                 if let search, webAllowed {
                     searching = true
                     sources += try await SchoolWebSearch.find(search)
@@ -454,7 +574,13 @@ struct AssistantView: View {
                 let recentMessages = previous.map { "\($0.role): \($0.text)" }.joined(separator: "\n")
                 let clock = ISO8601DateFormatter()
                 clock.timeZone = SchoolTime.calendar.timeZone
-                var prompt = "Ora a Roma: \(clock.string(from: .now)). Preferenze: \(memory.prefix(500))\nRicordi autorizzati:\n\(recalled)\nConversazione:\n\(recentMessages)\nFonti:\n\(context)\nDomanda:\n\(question)"
+                var prompt = ""
+                if propose || !context.isEmpty { prompt += "Ora a Roma: \(clock.string(from: .now))\n" }
+                if !memory.isEmpty { prompt += "Preferenze: \(memory.prefix(500))\n" }
+                if !recalled.isEmpty { prompt += "Ricordi autorizzati:\n\(recalled)\n" }
+                if !recentMessages.isEmpty { prompt += "Conversazione:\n\(recentMessages)\n" }
+                if !context.isEmpty { prompt += "Fonti:\n\(context)\n" }
+                prompt += "Domanda:\n\(question)"
                 if propose { prompt += "\nRestituisci solo JSON con kind (evento o promemoria), title, when (ISO 8601 con offset), notes. Se mancano dati restituisci {\"question\":\"domanda\"}." }
                 var answer = try await FRBAI.generate(prompt) { chunk in
                     if !Task.isCancelled && activeID == conversation { partial = chunk }
@@ -470,10 +596,12 @@ struct AssistantView: View {
                         action = draft; answer = "Proposta: \(draft.title) · \(draft.when)"
                     }
                 }
-                var seen = Set<String>()
-                let citations = sources.map(\.citation).filter { seen.insert($0).inserted }
-                if !citations.isEmpty { answer += "\n\nFonti consultate\n" + citations.joined(separator: "\n") }
-                let links = Array(Set(sources.compactMap { $0.link?.absoluteString })).sorted()
+                let wantsSources = search != nil || asksForSources
+                let links = wantsSources ? Array(Set(sources.compactMap { $0.link?.absoluteString })).sorted() : []
+                if wantsSources && !sources.isEmpty {
+                    var seen = Set<String>()
+                    answer += "\n\nFonti consultate\n" + sources.map(\.title).filter { seen.insert($0).inserted }.joined(separator:"\n")
+                }
                 guard activeID == conversation else { return }
                 if regenerate {
                     guard let last = lines.last, last.role == "model", last.date == target else { return }

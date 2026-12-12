@@ -156,7 +156,7 @@ struct NativeEditor: View {
                 calendarID = existing?.calendar.calendarIdentifier ?? calendars.first(where:{$0.calendarIdentifier == preferred})?.calendarIdentifier ??
                     (kind == .event ? agenda.store.defaultCalendarForNewEvents : agenda.store.defaultCalendarForNewReminders())?.calendarIdentifier ?? calendars.first?.calendarIdentifier ?? ""
             } catch { self.error = error.localizedDescription }
-        }.confirmationDialog("Salvare le modifiche sul tuo iPhone?",isPresented:$confirm) { Button("Salva") { save() } }
+        }.confirmationDialog("Salvare le modifiche sul tuo dispositivo?",isPresented:$confirm) { Button("Salva") { save() } }
         .confirmationDialog("Eliminare questo evento dal Calendario?",isPresented:$delete) {
             Button("Elimina",role:.destructive) {
                 guard let e = existing as? EKEvent else { return }

@@ -4,90 +4,162 @@ import UserNotifications
 
 struct GmailView: View {
     @ObservedObject private var gmail = Gmail.shared
-    @State private var connecting = false
     @State private var error = ""
+    @State private var removing: MailAccount?
+    @State private var composing: MailAccount?
 
     var body: some View {
         Group {
-            if gmail.address.isEmpty {
-                ContentUnavailableView {
-                    Label("Collega il tuo account Google", systemImage:"envelope")
-                } description: {
-                    Text(error.isEmpty ? "Apri la posta in arrivo e scrivi email da Francesco Redi." : error)
-                } actions: {
-                    Button(connecting ? "Collegamento…" : "Accedi con Google") {
-                        connecting = true
-                        error = ""
-                        Task {
-                            defer { connecting = false }
-                            do { try await gmail.connect() }
-                            catch { self.error = error.localizedDescription }
+            if let session = gmail.current {
+                GmailInbox(gmail:session)
+                    .id(ObjectIdentifier(session))
+                    .toolbar {
+                        ToolbarItem(placement:.topBarTrailing) {
+                            Button("Scrivi email",systemImage:"square.and.pencil") { composing = session.account }
                         }
-                    }.buttonStyle(.borderedProminent).disabled(connecting)
-                }
+                    }
+                    .sheet(item:$composing) { account in
+                        if account == session.account { NavigationStack { GmailCompose(gmail:session) } }
+                    }
             } else {
-                GmailInbox(gmail:gmail).id(gmail.address)
+                ContentUnavailableView {
+                    Label("La tua posta", systemImage:"envelope.open.fill")
+                } description: {
+                    Text("Collega le tue caselle Google per leggere e scrivere email.")
+                } actions: {
+                    Button(gmail.changing ? "Collegamento…" : "Accedi con Google", action:connect)
+                        .buttonStyle(.borderedProminent).disabled(gmail.changing)
+                }
             }
-        }.navigationTitle("Gmail")
+        }
+        .navigationTitle("Gmail")
+        .toolbar {
+            if let session = gmail.current {
+                ToolbarItem(placement:.topBarLeading) {
+                    Menu {
+                        Section("Caselle collegate") {
+                            ForEach(gmail.accounts) { account in
+                                Button(account.address, systemImage: account.id == gmail.selected ? "checkmark" : "envelope") {
+                                    gmail.select(account.id)
+                                }
+                            }
+                        }
+                        Button("Aggiungi account", systemImage:"person.badge.plus", action:connect)
+                        Button("Scollega questa casella", systemImage:"person.badge.minus", role:.destructive) {
+                            removing = session.account
+                        }
+                    } label: {
+                        Label("Account Gmail", systemImage:"person.crop.circle.fill")
+                    }.disabled(gmail.changing)
+                }
+            }
+        }
+        .confirmationDialog("Scollegare \(removing?.address ?? "")?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility:.visible, presenting:removing) { account in
+            Button("Scollega",role:.destructive) {
+                Task {
+                    do { try await gmail.disconnect(account) }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        .alert("Gmail", isPresented:Binding(get:{ !error.isEmpty },set:{ if !$0 { error = "" } })) {
+            Button("OK") { error = "" }
+        } message: { Text(error) }
+    }
+
+    private func connect() {
+        Task {
+            do { try await gmail.connect() }
+            catch { self.error = error.localizedDescription }
+        }
     }
 }
 
 private struct GmailInbox: View {
-    @ObservedObject var gmail: Gmail
+    @ObservedObject var gmail: GmailSession
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selection: GmailMessage?
+    @State private var search = ""
+    @State private var unreadOnly = false
     @State private var messages: [GmailMessage] = []
     @State private var nextPage: String?
     @State private var loading = false
-    @State private var composing = false
-    @State private var disconnecting = false
     @State private var error = ""
     @State private var denied = false
     @State private var refreshID = UUID()
+    @State private var needsRefresh = true
 
     var body: some View {
-        List {
-            Section {
-                if denied {
-                    Link("Abilita le notifiche nelle impostazioni", destination:URL(string:UIApplication.openSettingsURLString)!)
-                }
-                if !error.isEmpty { Text(error); Button("Riprova") { refreshID = UUID() } }
-                if !gmail.checkError.isEmpty { Text(gmail.checkError) }
-                if loading { ProgressView("Caricamento posta…") }
-                if !loading && messages.isEmpty && error.isEmpty { Text("Nessuna email in arrivo") }
-                ForEach(messages) { message in
-                    NavigationLink {
-                        GmailDetail(summary:message)
-                    } label: {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(message.header("From")).font(.headline).lineLimit(1)
-                            Text(message.header("Subject").isEmpty ? "Senza oggetto" : message.header("Subject")).lineLimit(2)
-                            if let snippet = message.snippet { Text(snippet).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                        }
+        GeometryReader { area in
+            let wide = area.size.width >= 760 && !typeSize.isAccessibilitySize
+            HStack(spacing:0) {
+                inbox(wide:wide)
+                    .frame(width:wide ? min(430,area.size.width * 0.43) : nil)
+                if wide {
+                    Divider()
+                    if let selection {
+                        GmailDetail(gmail:gmail, summary:selection)
+                            .id(selection.id).frame(maxWidth:.infinity)
+                    } else {
+                        ContentUnavailableView("Seleziona un messaggio", systemImage:"envelope.open")
                     }
                 }
-                if let nextPage {
-                    Button("Carica altre email") { Task { await load(page:nextPage) } }.disabled(loading)
-                }
-            } header: { Text("Posta in arrivo") } footer: { Text(gmail.address) }
-        }.toolbar {
-            ToolbarItem(placement:.topBarLeading) {
-                Menu("Account Gmail", systemImage:"person.crop.circle") {
-                    Button("Scollega account",role:.destructive) { disconnecting = true }
-                }
             }
-            ToolbarItem(placement:.topBarTrailing) {
-                Button("Scrivi email",systemImage:"square.and.pencil") { composing = true }
-            }
-        }.sheet(isPresented:$composing) { NavigationStack { GmailCompose() } }
-        .confirmationDialog("Scollegare Gmail da Francesco Redi?",isPresented:$disconnecting) {
-            Button("Scollega",role:.destructive) {
-                Task { do { try await gmail.disconnect() } catch { self.error = error.localizedDescription } }
-            }
-        }.task(id:refreshID) {
+        }
+        .searchable(text:$search, prompt:"Cerca tra le email caricate")
+        .task(id:refreshID) {
             denied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
-            await load(page:nil)
-        }.onChange(of:gmail.inboxRevision) { _,_ in refreshID = UUID() }
+            if messages.isEmpty || needsRefresh { await load(page:nil) }
+        }.onChange(of:gmail.inboxRevision) { _,_ in needsRefresh = true; refreshID = UUID() }
+    }
+
+    private var filtered: [GmailMessage] {
+        messages.filter { item in
+            (!unreadOnly || item.unread) && (search.isEmpty || [item.header("From"),item.header("Subject"),item.snippet ?? ""]
+                .contains { $0.localizedStandardContains(search) })
+        }
+    }
+
+    private func inbox(wide: Bool) -> some View {
+        List {
+            VStack(alignment:.leading,spacing:12) {
+                Label(gmail.address,systemImage:"tray.fill").font(.subheadline.bold()).foregroundStyle(.indigo)
+                Picker("Posta in arrivo",selection:$unreadOnly) {
+                    Text("Tutte").tag(false)
+                    Text("Da leggere").tag(true)
+                }.pickerStyle(.segmented)
+            }.padding(.vertical,6).listRowSeparator(.hidden)
+            if denied {
+                Link("Abilita le notifiche nelle impostazioni", destination:URL(string:UIApplication.openSettingsURLString)!)
+            }
+            if !error.isEmpty { Text(error); Button("Riprova") { needsRefresh = true; refreshID = UUID() } }
+            if !gmail.checkError.isEmpty { Text(gmail.checkError) }
+            let visible = filtered
+            if !loading && visible.isEmpty && error.isEmpty {
+                Text(messages.isEmpty ? "Nessuna email in arrivo" : "Nessun risultato tra le email caricate").foregroundStyle(.secondary)
+            }
+            ForEach(visible) { message in
+                if wide {
+                    Button { selection = message } label: { MailRow(item:message) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(selection?.id == message.id ? Color.indigo.opacity(0.10) : Color.clear)
+                } else {
+                    NavigationLink {
+                        GmailDetail(gmail:gmail,summary:message).navigationTitle("Messaggio").navigationBarTitleDisplayMode(.inline)
+                    } label: { MailRow(item:message) }
+                }
+            }
+            if loading { ProgressView("Caricamento posta…") }
+            if let nextPage {
+                Button("Carica altre email") { Task { await load(page:nextPage) } }.disabled(loading)
+            }
+        }
+        .listStyle(.plain)
         .refreshable { await load(page:nil) }
     }
+
     @State private var requestID = UUID()
     private func load(page:String?) async {
         let request = UUID()
@@ -103,12 +175,41 @@ private struct GmailInbox: View {
                 messages += items.filter { !existing.contains($0.id) }
             }
             nextPage = next
+            needsRefresh = false
             error = ""
         } catch { if requestID == request && !Task.isCancelled { self.error = error.localizedDescription } }
     }
 }
 
+private struct MailRow: View {
+    let item: GmailMessage
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body: some View {
+        HStack(alignment:.top,spacing:12) {
+            if !typeSize.isAccessibilitySize {
+                Text(item.sender.prefix(1).uppercased()).font(.headline)
+                    .foregroundStyle(.indigo).frame(width:38,height:38)
+                    .background(.indigo.opacity(0.1),in:Circle()).accessibilityHidden(true)
+            }
+            VStack(alignment:.leading,spacing:4) {
+                HStack {
+                    if item.unread { Circle().fill(.indigo).frame(width:8,height:8).accessibilityLabel("Da leggere") }
+                    Text(item.sender).font(.headline).lineLimit(1)
+                    Spacer(minLength:4)
+                    if let date = item.received {
+                        Text(date,format:.dateTime.day().month(.abbreviated)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text(item.header("Subject").isEmpty ? "Senza oggetto" : item.header("Subject"))
+                    .fontWeight(item.unread ? .semibold : .regular).lineLimit(2)
+                if let snippet = item.snippet { Text(snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            }
+        }.padding(.vertical,7).contentShape(Rectangle())
+    }
+}
+
 private struct GmailDetail: View {
+    let gmail: GmailSession
     let summary: GmailMessage
     @State private var message: GmailMessage?
     @State private var error = ""
@@ -129,10 +230,10 @@ private struct GmailDetail: View {
             } else if error.isEmpty { ProgressView() }
             else { Text(error); Button("Riprova") { attempt += 1 } }
             Spacer(minLength:0)
-        }.padding().navigationTitle("Messaggio").navigationBarTitleDisplayMode(.inline)
+        }.padding()
         .task(id:attempt) {
             error = ""
-            do { message = try await Gmail.shared.message(summary.id) }
+            do { message = try await gmail.message(summary.id) }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -162,6 +263,7 @@ private struct GmailHTML: UIViewRepresentable {
 }
 
 private struct GmailCompose: View {
+    let gmail: GmailSession
     @Environment(\.dismiss) private var dismiss
     @State private var recipient = ""
     @State private var subject = ""
@@ -170,6 +272,7 @@ private struct GmailCompose: View {
     @State private var error = ""
     var body: some View {
         Form {
+            LabeledContent("Da", value:gmail.address)
             TextField("Destinatario",text:$recipient).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
             TextField("Oggetto",text:$subject)
             Section("Messaggio") { TextEditor(text:$text).frame(minHeight:180) }
@@ -183,7 +286,7 @@ private struct GmailCompose: View {
                     sending = true
                     Task {
                         defer { sending = false }
-                        do { try await Gmail.shared.send(to:recipient,subject:subject,text:text); dismiss() }
+                        do { try await gmail.send(to:recipient,subject:subject,text:text); dismiss() }
                         catch { self.error = error.localizedDescription }
                     }
                 }.disabled(sending || recipient.isEmpty || (subject.isEmpty && text.isEmpty))

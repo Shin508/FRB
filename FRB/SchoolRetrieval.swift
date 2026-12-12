@@ -58,7 +58,7 @@ enum SchoolRetrieval {
         let stop: Set<String> = ["che","per","come","cosa","del","dei","con","gli","sono","una","della","alla","nel","mia","devo","dice","quali"]
         let words = text.folding(options: [.diacriticInsensitive,.caseInsensitive], locale: Locale(identifier: "it_IT"))
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        let equivalents = ["scadenza": "scadenze", "consegnare": "consegna", "autorizzazioni": "autorizzazione",
+        let equivalents = ["compiti":"compito", "raccolte":"raccolta", "verifiche":"verifica", "scadenza": "scadenze", "consegnare": "consegna", "autorizzazioni": "autorizzazione",
                            "circolari": "circolare", "lezioni": "lezione", "eventi": "evento", "orari": "orario",
                            "chiusa": "chiusura", "chiusure": "chiusura", "sospese": "sospensione"]
         var result = Set(words.filter { $0.count > 1 }.map { equivalents[$0] ?? $0 }).subtracting(stop)

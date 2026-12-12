@@ -5,6 +5,63 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    func testLocalCommandsNeedNoLanguageModel() {
+        XCTAssertEqual(LocalRequest.parse("Mi crei una raccolta di classe?"),.collection("Raccolta di classe",.payment,0))
+        XCTAssertEqual(LocalRequest.parse("Puoi crearmi tu stesso una raccolta per la gita da 12,50 € a testa?"),
+                       .collection("gita",.payment,1250))
+        XCTAssertEqual(LocalRequest.parse("Crea una raccolta di autorizzazioni per il teatro"),.collection("teatro",.form,0))
+        XCTAssertEqual(LocalRequest.parse("Crea raccolta quote e autorizzazioni per Roma da 10 euro"),.collection("Roma",.both,1000))
+        XCTAssertEqual(LocalRequest.parse("Aggiungi un compito: Ripasso"),.assignment("Ripasso"))
+        XCTAssertNotNil(LocalRequest.parse("Ciao!"))
+        XCTAssertNil(LocalRequest.parse("Come posso creare una raccolta?"))
+        XCTAssertNil(LocalRequest.parse("Non creare una raccolta di classe"))
+    }
+
+    func testSchoolScopeDoesNotSearchUnrelatedSources() {
+        let collection = SchoolScope("Quali raccolte di classe ho aperte?")
+        XCTAssertTrue(collection.books)
+        XCTAssertFalse(collection.circulars || collection.files || collection.calendar)
+        XCTAssertFalse(SchoolScope("Spiegami la fotosintesi").relevant)
+        XCTAssertTrue(SchoolScope("Cosa dice l’ultima circolare?").circulars)
+        XCTAssertTrue(SchoolScope("Leggi il PDF").files)
+        XCTAssertTrue(SchoolScope("Quali sono le prossime scadenze?").tasks)
+    }
+
+    func testClassMessageDoesNotIncludeSignatureOrSources() throws {
+        let text = "Portare il modulo venerdì.\nLa Dirigente Scolastica\nNome Cognome"
+        XCTAssertEqual(ClassMessage.source(text).trimmingCharacters(in:.whitespacesAndNewlines),"Portare il modulo venerdì.")
+        XCTAssertEqual(try ClassMessage.clean("Bro, vedete che venerdì serve il modulo.\nFonte: scuola",tone:"Informale"),
+                       "Raga, vedete che venerdì serve il modulo.")
+        XCTAssertEqual(try ClassMessage.clean("Portate il modulo.",tone:"Neutro"),"Portate il modulo.")
+        XCTAssertThrowsError(try ClassMessage.clean("La preside Nome Cognome",tone:"Informale"))
+    }
+
+    func testMailAccountsKeepLegacyLoginAndIsolateKeys() throws {
+        let name = "test." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { prefs.removePersistentDomain(forName:name) }
+        prefs.set("first@example.org",forKey:"gmail.address")
+        let first = try XCTUnwrap(MailAccount.stored(in:prefs).first)
+        XCTAssertEqual(first.refreshKey,"gmail.refresh")
+        XCTAssertEqual(first.historyKey,"gmail.history")
+        let second = MailAccount(id:UUID().uuidString,address:"second@example.org")
+        XCTAssertNotEqual(first.refreshKey,second.refreshKey)
+        XCTAssertNotEqual(first.historyKey,second.historyKey)
+        XCTAssertNotEqual(first.notificationID,second.notificationID)
+        prefs.set(try JSONEncoder().encode([first,second]),forKey:"gmail.accounts")
+        XCTAssertEqual(MailAccount.stored(in:prefs),[first,second])
+        prefs.set(try JSONEncoder().encode([second]),forKey:"gmail.accounts")
+        XCTAssertEqual(MailAccount.stored(in:prefs),[second])
+    }
+
+    func testInboxMetadata() throws {
+        let json = #"{"id":"a","labelIds":["INBOX","UNREAD"],"internalDate":"1000","payload":{"headers":[{"name":"From","value":"Classe <a@example.org>"}]}}"#
+        let message = try JSONDecoder().decode(GmailMessage.self,from:Data(json.utf8))
+        XCTAssertTrue(message.unread)
+        XCTAssertEqual(message.sender,"Classe")
+        XCTAssertEqual(message.received,Date(timeIntervalSince1970:1))
+    }
+
     @MainActor func testRecentChatsGroupFollowUpsAndSearchReplies() {
         func line(_ chat: String?, _ role: String, _ text: String, _ time: TimeInterval) -> ChatLine {
             let item = ChatLine(role, text)

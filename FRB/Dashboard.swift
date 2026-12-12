@@ -33,7 +33,7 @@ struct Dashboard: View {
     @Query(sort:[SortDescriptor(\SavedBulletin.indexedDate,order:.reverse),SortDescriptor(\SavedBulletin.indexedTitle,order:.reverse)]) var circulars:[SavedBulletin]
     @Query var books:[CollectionBook]
     @EnvironmentObject var agenda:Agenda
-    @Environment(\.accessibilityReduceTransparency) var reduce
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dynamicTypeSize) var typeSize
 
     private var nextCollection:(CollectionBook,Date)? {
@@ -67,21 +67,40 @@ struct Dashboard: View {
                             }
                             Spacer()
                             Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }.padding(16).modifier(HomeSurface(reduce:reduce))
+                        }.padding(16).modifier(HomeSurface())
                     }
                 }
-                ForEach(HomeCards.decode(order),id:\.self) { card in
-                    VStack(alignment:.leading,spacing:12) {
-                        Text(HomeCards.title(card)).font(.headline)
-                        content(card)
-                    }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:20))
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 720 : 340,maximum:720),spacing:16,alignment:.top)],spacing:16) {
+                    ForEach(HomeCards.decode(order),id:\.self) { card in
+                        panel(card)
+                    }
                 }
-            }.padding(.horizontal,18).padding(.bottom,24)
+            }.padding(.horizontal,18).padding(.bottom,24).frame(maxWidth:1120)
+                .frame(maxWidth:.infinity)
         }
         .background(Color(uiColor:.systemGroupedBackground))
-        .buttonStyle(.plain)
+        .buttonStyle(SchoolPressStyle())
         .navigationTitle("Oggi")
+        .toolbar {
+            ToolbarItem(placement:.topBarTrailing) {
+                NavigationLink { DashboardSettings() } label: { Image(systemName:"slider.horizontal.3") }
+                    .accessibilityLabel("Personalizza Oggi")
+            }
+        }
+    }
+
+    private func panel(_ card: String) -> some View {
+        let icons = ["clock.fill","checklist","doc.text.fill","calendar","bell.fill"]
+        let colors: [Color] = [.indigo,.orange,.teal,.pink,.blue]
+        let index = HomeCards.all.firstIndex(of:card) ?? 0
+        return VStack(alignment:.leading,spacing:12) {
+            HStack(spacing:10) {
+                Image(systemName:icons[index]).foregroundStyle(colors[index])
+                    .frame(width:32,height:32).background(colors[index].opacity(0.12),in:Circle())
+                Text(HomeCards.title(card)).font(.system(.headline,design:.rounded))
+            }
+            content(card)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).modifier(HomeSurface())
     }
 
     private func focus(at date:Date) -> some View {
@@ -101,23 +120,39 @@ struct Dashboard: View {
                 }
                 VStack(alignment:.leading,spacing:4) {
                     Text(next.map { $0.start <= now ? "Lezione in corso" : "Prossima lezione" } ?? (lesson == nil ? "Il tuo orario" : "Prossima giornata")).font(.subheadline)
-                    Text(lesson?.subject ?? "Aggiungi la prima lezione").font(.title.bold())
+                    Text(lesson?.subject ?? "Aggiungi la prima lezione").font(.system(.title,design:.rounded,weight:.bold))
                     if let lesson {
                         let hours = SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end)
                         Text([next == nil ? SchoolTime.weekdays[lesson.day-1] : "",hours,lesson.room].filter { !$0.isEmpty }.joined(separator:" · "))
                     }
                 }
-            }.padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
-                .background(LinearGradient(colors:[Color(red:0.16,green:0.16,blue:0.38),Color(red:0.26,green:0.29,blue:0.54)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:26))
+                if let next, next.start <= now, next.end > next.start {
+                    ProgressView(value:Double(now-next.start),total:Double(next.end-next.start))
+                        .tint(.white).accessibilityLabel("Avanzamento lezione")
+                    Text("\(next.end-now) min alla fine").monospacedDigit().font(.caption.weight(.medium))
+                }
+            }.padding(22).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
+                .background {
+                    ZStack(alignment:.trailing) {
+                        LinearGradient(colors:[Color(red:0.10,green:0.14,blue:0.34),Color(red:0.26,green:0.28,blue:0.60),Color(red:0.07,green:0.36,blue:0.48)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                        Circle().stroke(.white.opacity(0.09),lineWidth:26).offset(x:62,y:20)
+                        Circle().stroke(.white.opacity(0.08),lineWidth:1).offset(x:32,y:20)
+                    }.clipShape(RoundedRectangle(cornerRadius:26))
+                }
         }
     }
 
     private func shortcut(_ title:String,detail:String,icon:String,color:Color) -> some View {
         VStack(alignment:.leading,spacing:6) {
-            Image(systemName:icon).font(.title3).foregroundStyle(color)
+            HStack {
+                Image(systemName:icon).font(.title3).foregroundStyle(color)
+                    .frame(width:38,height:38).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+                Spacer()
+                Image(systemName:"arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
             Text(title).font(.headline)
-            Text(detail).font(.caption).foregroundStyle(.secondary)
-        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).modifier(HomeSurface(reduce:reduce))
+            Text(detail).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
+        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).modifier(HomeSurface())
     }
 
     @ViewBuilder func content(_ card:String) -> some View {
@@ -131,7 +166,7 @@ struct Dashboard: View {
             if pending.isEmpty { Text("Hai completato tutte le attività.").foregroundStyle(.secondary) }
             ForEach(pending.prefix(3)) { task in
                 HStack(spacing:12) {
-                    Button { task.done = true } label: { Image(systemName:"circle").frame(width:44,height:44) }
+                    Button { withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) { task.done = true } } label: { Image(systemName:"circle").frame(width:44,height:44) }
                         .accessibilityLabel("Completa " + task.title)
                     NavigationLink { EditTask(item:task) } label: {
                         VStack(alignment:.leading) {
@@ -159,18 +194,19 @@ struct Dashboard: View {
     }
 }
 
-struct HomeSurface:ViewModifier {
-    let reduce:Bool
-    @ViewBuilder func body(content:Content) -> some View {
-        if reduce { content.background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20)) }
-        else {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0,*) { content.glassEffect(.regular,in:.rect(cornerRadius:20)) }
-            else { content.background(.regularMaterial,in:RoundedRectangle(cornerRadius:20)) }
-            #else
-            content.background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
-            #endif
-        }
+struct SchoolPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:configuration.isPressed)
     }
 }
 
+struct HomeSurface: ViewModifier {
+    func body(content:Content) -> some View {
+        content.background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:20))
+            .overlay { RoundedRectangle(cornerRadius:20).stroke(.primary.opacity(0.055),lineWidth:1).allowsHitTesting(false) }
+    }
+}

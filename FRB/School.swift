@@ -2,21 +2,34 @@ import SwiftUI
 import SwiftData
 
 struct SchoolView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        List {
-            Section("Organizzazione") {
-                NavigationLink { AgendaView() } label: { SettingsLabel("Agenda", "calendar", .red) }
-                NavigationLink { StudyPlan() } label: { SettingsLabel("Attività", "checklist", .orange) }
-                NavigationLink { Timetable() } label: { SettingsLabel("Orario", "clock.fill", .indigo) }
+        ScrollView {
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 600 : 305),spacing:16)],spacing:14) {
+                tile("Agenda","calendar",.red,"Eventi e promemoria") { AgendaView() }
+                tile("Attività","checklist",.orange,"Compiti e verifiche") { StudyPlan() }
+                tile("Orario","clock.fill",.indigo,"Lezioni della settimana") { Timetable() }
+                tile("Raccolte di classe","person.2.fill",.teal,"Quote e autorizzazioni") { BooksView() }
+                tile("Documenti","folder.fill",.blue,"File e allegati salvati") { FilesView() }
+                tile("Impostazioni","gearshape.fill",.gray,"Aspetto, privacy e avvisi") { SettingsView() }
             }
-            Section("Classe") {
-                NavigationLink { BooksView() } label: { SettingsLabel("Raccolte di classe", "person.2.fill", .teal) }
-                NavigationLink { FilesView() } label: { SettingsLabel("Documenti", "folder.fill", .blue) }
-            }
-            Section {
-                NavigationLink { SettingsView() } label: { SettingsLabel("Impostazioni", "gearshape.fill", .gray) }
-            }
-        }.navigationTitle("Scuola")
+            .padding(18).frame(maxWidth:1040).frame(maxWidth:.infinity)
+        }.background(Color(.systemGroupedBackground)).navigationTitle("Scuola")
+    }
+
+    private func tile<Destination:View>(_ title:String, _ symbol:String, _ color:Color, _ subtitle:String,
+                                        @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink(destination:destination()) {
+            HStack(spacing:14) {
+                Image(systemName:symbol).font(.title3.weight(.medium)).foregroundStyle(color)
+                    .frame(width:44,height:44).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+                VStack(alignment:.leading,spacing:4) {
+                    Text(title).font(.system(.headline,design:.rounded))
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }.padding(16).modifier(HomeSurface())
+        }.buttonStyle(SchoolPressStyle()).accessibilityLabel(title)
     }
 }
 
@@ -143,6 +156,7 @@ struct NewTask: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.modelContext) var db
     @State var problem = ""
+    var onCreated: ((Assignment) -> Void)? = nil
     var body: some View {
         Form {
             TextField("Titolo",text:$title)
@@ -151,7 +165,7 @@ struct NewTask: View {
                 let task = Assignment(title,due:due)
                 task.source = source
                 db.insert(task)
-                do { try db.save(); dismiss() } catch { problem = error.localizedDescription }
+                do { try db.save(); onCreated?(task); dismiss() } catch { problem = error.localizedDescription }
             }.disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Nuova attività")

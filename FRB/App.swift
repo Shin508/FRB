@@ -34,6 +34,7 @@ struct AppGate: View {
     @Environment(\.scenePhase) var phase
     @AppStorage("lock") var lock = false
     @State private var showingBrand = !FRBApp.testing
+    @State private var returning = false
     @State private var pendingRoute: URL?
     @State var unlocked = false
     @State var error = ""
@@ -61,7 +62,7 @@ struct AppGate: View {
         .allowsHitTesting(!showingBrand)
         .overlay {
             if showingBrand {
-                WelcomeAnimation {
+                WelcomeAnimation(returning: returning) {
                     showingBrand = false
                 }
                 .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
@@ -71,6 +72,10 @@ struct AppGate: View {
         .onChange(of:phase) { _,new in
             if new == .background {
                 unlocked = false
+                if !showingBrand && !FRBApp.testing {
+                    returning = true
+                    showingBrand = true
+                }
                 PushDelegate.scheduleIfNeeded()
             }
         }
@@ -80,51 +85,53 @@ struct AppGate: View {
     }
 }
 private struct WelcomeAnimation: View {
-    private enum Beat { case still, lift, greeting }
-
+    @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var beat = Beat.still
+    @State private var lifted = false
+    @State private var revealed = false
+    let returning: Bool
     let finish: () -> Void
 
     var body: some View {
         ZStack {
-            Color.white
-            Image("Brand")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 112, height: 112)
-                .scaleEffect(beat == .lift ? 1.12 : 1)
-                .rotationEffect(.degrees(beat == .lift ? -6 : 0))
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: "sparkles")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.indigo)
-                        .scaleEffect(beat == .still ? 0.9 : 1)
-                        .offset(x: beat == .still ? 6 : 18, y: beat == .greeting ? -18 : -8)
-                        .opacity(beat == .lift ? 1 : 0)
+            Color(.systemBackground)
+            LinearGradient(colors:[.indigo.opacity(0.13),.clear,.teal.opacity(0.10)],
+                           startPoint:.topLeading,endPoint:.bottomTrailing)
+                .opacity(lifted ? 1 : 0)
+            ZStack {
+                ForEach(0..<2, id:\.self) { i in
+                    Circle().stroke(i == 0 ? Color.indigo : Color.teal,lineWidth:1.5)
+                        .frame(width:148,height:148)
+                        .scaleEffect(lifted ? (i == 0 ? 1.14 : 1.38) : 0.75)
+                        .opacity(lifted && !revealed ? 0.24 : 0)
                 }
-                .overlay(alignment: .bottom) {
-                    Text("Ciao!")
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(Color.indigo)
-                        .alignmentGuide(.bottom) { $0[.top] - 10 }
-                        .offset(y: beat == .greeting ? 0 : 8)
-                        .opacity(beat == .greeting ? 1 : 0)
-                }
-                .offset(y: beat == .still ? 0 : -18)
-        }
-        .task(id: reduceMotion) {
-            if reduceMotion {
-                withAnimation(.easeOut(duration: 0.18)) { finish() }
-                return
+                Image("Brand").resizable().scaledToFit().frame(width:112,height:112)
+                    .background(.white,in:Circle()).clipShape(Circle())
+                    .scaleEffect(lifted && !revealed ? 1.12 : 1)
             }
+            .overlay(alignment:.bottom) {
+                Text("Francesco Redi")
+                    .font(.system(.title2,design:.rounded,weight:.bold)).fixedSize()
+                    .foregroundStyle(.primary)
+                    .alignmentGuide(.bottom) { $0[.top] - 18 }
+                    .offset(y:revealed ? 0 : 9).opacity(revealed ? 1 : 0)
+            }
+            .offset(y:lifted ? -24 : 0)
+        }
+        // A prewarmed process, system dialog or background refresh can mount
+        // this view while it isn't visible. Only count time spent active.
+        .task(id:phase) {
+            guard phase == .active else { lifted = false; revealed = false; return }
             do {
-                try await Task.sleep(for: .milliseconds(100))
-                withAnimation(.spring(duration: 0.5, bounce: 0.2)) { beat = .lift }
-                try await Task.sleep(for: .milliseconds(520))
-                withAnimation(.spring(duration: 0.5, bounce: 0.15)) { beat = .greeting }
-                try await Task.sleep(for: .milliseconds(1580))
-                withAnimation(.easeOut(duration: 0.3)) { finish() }
+                if !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    try await Task.sleep(for:.milliseconds(80))
+                    withAnimation(.spring(duration:returning ? 0.24 : 0.60,bounce:0.16)) { lifted = true }
+                    try await Task.sleep(for:.milliseconds(returning ? 180 : 560))
+                    withAnimation(.easeOut(duration:returning ? 0.16 : 0.34)) { revealed = true }
+                    try await Task.sleep(for:.milliseconds(returning ? 240 : 1380))
+                }
+                try Task.checkCancellation()
+                withAnimation(.easeOut(duration:returning || reduceMotion ? 0.16 : 0.28)) { finish() }
             } catch { return }
         }
     }
@@ -171,7 +178,13 @@ struct RootTabs: View {
         }.tint(.indigo)
         .onChange(of:open,initial:true) { _,value in if !value.isEmpty { tab = 1 } }
         .onChange(of:assistant,initial:true) { _,value in if value { tab = 4; assistant = false } }
-        .onChange(of:openGmail,initial:true) { _,value in if value { tab = 2; openGmail = false } }
+        .onChange(of:openGmail,initial:true) { _,value in if value {
+            let gmail = Gmail.shared
+            let id = UserDefaults.standard.string(forKey:"openMailbox") ?? "primary"
+            gmail.select(id == "primary" ? gmail.accounts.first?.id ?? "" : id)
+            tab = 2
+            openGmail = false
+        } }
         .onChange(of:pendingRoute,initial:true) { _,url in
             guard let url else { return }
             if url.host == "agenda" { schoolPath = ["agenda"]; tab = 3 }
@@ -185,13 +198,14 @@ struct RootTabs: View {
             guard phase == .active,!FRBApp.testing else { return }
             while !Task.isCancelled {
                 _ = await Gmail.shared.checkMail()
-                do { try await Task.sleep(nanoseconds:120_000_000_000) } catch { return }
-                await sync.refresh(db)
+                do { try await Task.sleep(for:.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 600 : 120)) } catch { return }
+                await sync.refresh(db,background:true)
             }
         }.onChange(of:alarms,initial:true) { _,_ in scheduleAlerts() }
         .onChange(of:advance) { _,_ in scheduleAlerts() }
         .onChange(of:phase,initial:true) { _,new in
             if new == .active { Task {
+                guard !FRBApp.testing else { return }
                 await PushDelegate.enableNotifications()
                 await agenda.reload()
                 let last = UserDefaults.standard.double(forKey:"lastAttempt")

@@ -286,6 +286,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         if response.notification.request.content.userInfo["gmail"] as? Bool == true {
+            let mailbox = response.notification.request.content.userInfo["mailbox"] as? String
+            UserDefaults.standard.set(mailbox ?? "primary", forKey: "openMailbox")
             UserDefaults.standard.set(true,forKey:"openGmail")
         } else if let source = response.notification.request.content.userInfo["url"] as? String {
             UserDefaults.standard.set(source,forKey:"openCircular")

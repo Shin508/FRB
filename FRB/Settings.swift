@@ -66,7 +66,7 @@ private struct NotificationSettings:View {
             Section("Avvisi ad app chiusa") {
                 NavigationLink("Configura gli avvisi gratuiti") { SideloadNotificationSetup() }
             }
-            Section("Su questo iPhone") {
+            Section("Su questo dispositivo") {
                 LabeledContent("Permesso notifiche",value:allowed ? "Consentito" : "Da abilitare")
                 LabeledContent("Aggiornamento in background",value:background ? "Disponibile" : "Disattivato")
                 if lastCheck > 0 { LabeledContent("Ultimo controllo in background") { Text(Date(timeIntervalSince1970:lastCheck),format:.dateTime.day().month().hour().minute()) } }
@@ -78,13 +78,13 @@ private struct NotificationSettings:View {
                 else if circulars { Text("Controllo locale negli intervalli concessi da iOS.").font(.footnote) }
             }
             Section("Gmail") {
-                if gmail.address.isEmpty { Text("Collega il tuo account dalla scheda Gmail.").foregroundStyle(.secondary) }
+                if gmail.primary.isEmpty { Text("Collega il tuo account dalla scheda Gmail.").foregroundStyle(.secondary) }
                 else {
-                    LabeledContent("Casella",value:gmail.address)
+                    LabeledContent("Casella per le push",value:gmail.primary)
                     Toggle("Push dal servizio personale",isOn:$remote)
                 }
                 if !mailStatus.isEmpty { Text(mailStatus).font(.footnote) }
-                if !remote { Text("Con Gmail collegato, Francesco Redi controlla la posta anche negli intervalli concessi da iOS.").font(.footnote) }
+                if !gmail.accounts.isEmpty { Text("iOS controlla tutte le caselle negli intervalli consentiti. Il servizio personale segue solo la prima casella collegata.").font(.footnote) }
             }
             Section {
                 TextField("Indirizzo HTTPS",text:$server).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -156,7 +156,7 @@ private struct SideloadNotificationSetup: View {
 
     var body: some View {
         Form {
-            Section("Su iPhone") {
+            Section("Sul dispositivo") {
                 Picker("Guida per", selection: $showBark) {
                     Text("Bark").tag(true)
                     Text("ntfy").tag(false)
@@ -184,7 +184,7 @@ private struct SideloadNotificationSetup: View {
                 if !showBark {
                     Text("Copia il topic stefy- dal log di esecuzione. In ntfy tocca +, lascia ntfy.sh come server e incolla il topic. Tienilo privato.")
                 }
-                Text("Chiudi Francesco Redi, blocca l’iPhone ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
+                Text("Chiudi Francesco Redi, blocca il dispositivo ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
                 Toggle("Silenzia gli avvisi locali di Gmail e circolari", isOn: $muteLocal)
             } header: { Text("Collega e prova") } footer: {
                 Text("Dopo la prova puoi silenziare i duplicati all’apertura di Francesco Redi. Per fermare i controlli su Google esegui disattivaFRB nello script.")
