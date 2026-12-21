@@ -2,12 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 device="${SIMULATOR_ID:-$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime,rows in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in rows if d["name"].startswith("iPhone") and d.get("isAvailable")))')}"
+# Wait for system services before XCTest starts its launch timeout on a fresh runner.
+if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
+  xcrun simctl bootstatus "$device" -b
+fi
 xcodebuild test -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=arm64" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
 # Exercise the same offline action in a wide window without repeating the model download.
 if [[ -z "${SIMULATOR_ID:-}" ]]; then
   tablet="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next((d["udid"] for runtime,rows in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in rows if d["name"].startswith("iPad") and d.get("isAvailable")), ""))')"
   if [[ -n "$tablet" ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      # Release the iPhone's memory before booting the second simulator.
+      xcrun simctl shutdown "$device" || echo "Simulatore iPhone già spento o non disponibile."
+      xcrun simctl bootstatus "$tablet" -b
+    fi
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
       -destination "platform=iOS Simulator,id=$tablet,arch=arm64" \
       -only-testing:FRBUITests/FRBNavigationTests/testChatReminderOffline \
