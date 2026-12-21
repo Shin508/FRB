@@ -54,6 +54,12 @@ final class FRBNavigationTests:XCTestCase {
             XCTAssertTrue(app.frame.intersects(halo.frame), title)
         }
         checkStep(0, "La tua giornata")
+        let practice = app.buttons["tourPractice"]
+        XCTAssertTrue(practice.waitForExistence(timeout: 5))
+        app.buttons["spotlight.0"].tap()
+        XCTAssertTrue(practice.label.contains("Riprova"))
+        practice.tap()
+        XCTAssertTrue(practice.label.contains("Apri l’orario"))
         app.buttons["Avanti"].tap()
         checkStep(1, "Circolari")
         app.terminate()
@@ -89,6 +95,28 @@ final class FRBNavigationTests:XCTestCase {
         enter("schoolClass", "\n")
         app.buttons["saveAccount"].tap()
         checkStep(0, "La tua giornata")
+    }
+
+    func testReplayJumpAndSkipTutorial() {
+        let app = launch()
+        let profile = app.buttons["openProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        let replay = app.buttons["Rivedi il tutorial"]
+        if !replay.isHittable { app.swipeUp() }
+        replay.tap()
+        let index = app.buttons["Indice della guida"]
+        XCTAssertTrue(index.waitForExistence(timeout: 5))
+        index.tap()
+        app.buttons["Attività"].firstMatch.tap()
+        let spotlight = app.buttons["spotlight.5"]
+        XCTAssertTrue(spotlight.waitForExistence(timeout: 5))
+        spotlight.tap()
+        XCTAssertTrue(app.buttons["tourPractice"].label.contains("Riprova"))
+        app.buttons["Salta"].tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["tourTitle"].exists)
+        XCTAssertFalse(app.staticTexts["Portare il modulo"].exists)
     }
 
     func launch() -> XCUIApplication {

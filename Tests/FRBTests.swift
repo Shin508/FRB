@@ -214,6 +214,23 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(Set(TourStep.allCases.map(\.tab)), Set(0...4))
         XCTAssertEqual(TourStep.allCases.map(\.rawValue), Array(0..<TourStep.allCases.count))
         XCTAssertEqual(TourStep.allCases.last, .profile)
+        XCTAssertEqual(Set(TourStep.allCases.map { $0.example.action }).count, 12)
+        let draft = AgendaDraft.parse(TourStep.assistant.example.prompt, now: .now)
+        XCTAssertEqual(draft?.title, "portare il modulo")
+    }
+
+    func testTourLayoutWithSplitViewAndClippedTargets() {
+        let bounds = CGRect(x: 360, y: 40, width: 340, height: 680)
+        let top = TourLayout(bounds: bounds, target: CGRect(x: 370, y: 60, width: 300, height: 160))
+        XCTAssertFalse(top.above)
+        XCTAssertEqual(top.hole, CGRect(x: 6, y: 16, width: 308, height: 168))
+        XCTAssertLessThan(top.height, bounds.height - top.hole.maxY)
+        let bottom = TourLayout(bounds: bounds, target: CGRect(x: 410, y: 670, width: 70, height: 64))
+        XCTAssertTrue(bottom.above)
+        XCTAssertEqual(bottom.hole.maxY, 684)
+        XCTAssertLessThan(bottom.height, bottom.hole.minY)
+        XCTAssertTrue(TourLayout(bounds: bounds, target: nil).hole.isEmpty)
+        XCTAssertTrue(TourLayout(bounds: bounds, target: CGRect(x: 20, y: 60, width: 70, height: 64)).hole.isEmpty)
     }
 
     func testAgendaRequestsBypassQwen() throws {

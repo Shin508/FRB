@@ -40,7 +40,7 @@ struct GmailView: View {
                 }
             }
         }
-        .navigationTitle("Gmail")
+        .frbNavigation("Gmail", target: .mail)
         .toolbar {
             if let session = gmail.current {
                 ToolbarItem(placement:.topBarLeading) {
@@ -108,6 +108,7 @@ private struct GmailInbox: View {
     @State private var denied = false
     @State private var refreshID = UUID()
     @State private var needsRefresh = true
+    @Environment(\.tourStep) private var tour
 
     var body: some View {
         GeometryReader { area in
@@ -128,6 +129,7 @@ private struct GmailInbox: View {
         }
         .searchable(text:$search, prompt:"Cerca tra le email caricate")
         .task(id:refreshID) {
+            guard tour == nil else { return }
             denied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
             if messages.isEmpty || needsRefresh { await load(page:nil) }
         }.onChange(of:gmail.inboxRevision) { _,_ in needsRefresh = true; refreshID = UUID() }

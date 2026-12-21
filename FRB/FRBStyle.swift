@@ -22,10 +22,43 @@ enum FRBStyle {
 }
 
 extension View {
-    func frbNavigation() -> some View {
-        toolbarBackground(FRBStyle.navy, for:.navigationBar)
+    func frbNavigation(_ title: String, target: TourStep? = nil) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.regularMaterial, for:.navigationBar)
             .toolbarBackground(.visible, for:.navigationBar)
-            .toolbarColorScheme(.dark, for:.navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    if let target {
+                        SchoolTitle(title: title).tourTarget(target)
+                    } else {
+                        SchoolTitle(title: title)
+                    }
+                }
+            }
+    }
+}
+
+private struct SchoolTitle: View {
+    let title: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Image("Brand").resizable().scaledToFit().padding(2)
+                    .frame(width: 32, height: 32)
+                    .background(.white, in: Circle())
+                    .clipShape(Circle())
+                    .overlay { Circle().strokeBorder(FRBStyle.line, lineWidth: 0.75) }
+                    .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
+                    .accessibilityHidden(true)
+                Text(title)
+            }.fixedSize()
+            Text(title).minimumScaleFactor(0.8)
+        }
+        .font(.headline).lineLimit(1)
+        .foregroundStyle(FRBStyle.heading)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -201,7 +201,7 @@ struct CircularsView: View {
 
     var body: some View {
         CircularArchive(search:term)
-            .navigationTitle("Circolari")
+            .frbNavigation("Circolari", target: .circulars)
             .searchable(text:$search,prompt:"Cerca per titolo o numero")
             .task(id:search) {
                 let query = search.trimmingCharacters(in:.whitespacesAndNewlines)

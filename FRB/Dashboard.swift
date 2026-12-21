@@ -94,12 +94,12 @@ struct Dashboard: View {
                         panel(card)
                     }
                 }
-            }.padding(.horizontal,18).padding(.bottom,24).frame(maxWidth:1120)
+            }.padding(.horizontal,18).padding(.top,16).padding(.bottom,24).frame(maxWidth:1120)
                 .frame(maxWidth:.infinity)
         }
         .background(FRBStyle.canvas)
         .buttonStyle(SchoolPressStyle())
-        .navigationTitle("Oggi")
+        .frbNavigation("Oggi")
         .sheet(isPresented:$addingTask) { NavigationStack { NewTask(source:"") } }
         .toolbar {
             ToolbarItem(placement:.topBarLeading) { ProfileLink().tourTarget(.profile) }
@@ -135,11 +135,10 @@ struct Dashboard: View {
         let lesson = next ?? schedule.nextDayLesson
         return SchoolLink { Timetable() } label: {
             VStack(alignment:.leading,spacing:14) {
-                HStack {
-                    Text(date,format:.dateTime.weekday(.wide).day().month(.wide)).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Image("Brand").resizable().frame(width:38,height:38).clipShape(Circle()).accessibilityHidden(true)
-                }
+                Label {
+                    Text(date,format:.dateTime.weekday(.wide).day().month(.wide))
+                } icon: { Image(systemName:"calendar") }
+                .font(.subheadline.weight(.semibold))
                 VStack(alignment:.leading,spacing:4) {
                     if let next {
                         Label(next.start <= now ? "In corso" : "Tra \(next.start - now) min",systemImage:"clock.fill")

@@ -244,11 +244,11 @@ struct RootTabs: View {
 
     private var tabs: some View {
         TabView(selection: Binding(get: { tab }, set: { if tour == nil { selectedTab = $0 } })) {
-            NavigationStack { Dashboard().frbNavigation() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house.fill") }.tag(0)
-            NavigationStack { CircularsView().frbNavigation().modifier(TourSectionTitle(step: .circulars)) }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text.fill") }.tag(1)
-            NavigationStack { GmailView().frbNavigation().modifier(TourSectionTitle(step: .mail)) }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope.fill") }.tag(2)
-            NavigationStack(path:$schoolPath) { SchoolView().frbNavigation().modifier(TourSectionTitle(step: .school)).navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
-            NavigationStack { AssistantView().frbNavigation() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right.fill") }.tag(4)
+            NavigationStack { Dashboard() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house.fill") }.tag(0)
+            NavigationStack { CircularsView() }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text.fill") }.tag(1)
+            NavigationStack { GmailView() }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope.fill") }.tag(2)
+            NavigationStack(path:$schoolPath) { SchoolView().navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
+            NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right.fill") }.tag(4)
         }.tint(FRBStyle.blue)
     }
 

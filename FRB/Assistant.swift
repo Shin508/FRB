@@ -132,6 +132,7 @@ private struct ChatBulletinTitle: View {
 }
 
 struct AssistantView: View {
+    @Environment(\.tourStep) private var tour
     let bulletin: Bulletin?
     init(bulletin: Bulletin? = nil) { self.bulletin = bulletin }
     private var activeBulletin: Bulletin? {
@@ -189,8 +190,7 @@ struct AssistantView: View {
     var body: some View {
         transcript
             .safeAreaInset(edge: .bottom, spacing: 0) { composer.tourTarget(.assistant) }
-            .navigationTitle("Francesco Redi")
-            .navigationBarTitleDisplayMode(.inline)
+            .frbNavigation("Francesco Redi")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cronologia", systemImage: "clock.arrow.circlepath") { showingHistory = true }
@@ -266,6 +266,7 @@ struct AssistantView: View {
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
         }.task(id: retention) {
+            guard tour == nil else { return }
             do { try LocalData.pruneChats(db, days: retention) }
             catch { problem = error.localizedDescription }
         }.onReceive(NotificationCenter.default.publisher(for: .stefyMemoryErased)) { _ in

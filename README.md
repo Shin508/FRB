@@ -2,7 +2,11 @@
 
 FRB include l’indice delle circolari pubblicate nell’archivio della scuola e lo aggiorna tramite HTTPS. La ricerca per numero e titolo copre tutte le pagine. Ogni pagina mostra fino a 20 risultati. Aprendo una voce, l’app recupera testo e allegati dal sito ufficiale.
 
-Progetto SwiftUI per iOS 17 e successivi. FRB 2.0 usa il logo fornito per l’icona, la schermata di avvio e Oggi.
+Progetto SwiftUI per iOS 17 e successivi. Le cinque schede principali usano una barra compatta traslucida con il logo della scuola. Se lo spazio è ridotto, la barra dà priorità al titolo e ai comandi.
+
+## Mappa del progetto in Obsidian
+
+Nel vault locale **FRB** apri [Indice](obsidian://open?vault=FRB&file=Mappa%20FRB%2FIndice) o [Francesco Redi.canvas](obsidian://open?vault=FRB&file=Mappa%20FRB%2FFrancesco%20Redi.canvas). Le note collegano schermate, dati, servizi, sorgenti e test. Ogni modifica o rimozione richiede il corrispondente aggiornamento in Obsidian. [AGENTS.md](AGENTS.md) descrive il percorso e i controlli da eseguire. Il vault resta sul computer.
 
 ## Privacy e uso personale
 
@@ -31,14 +35,14 @@ Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e X
 
 1. Estrai lo ZIP e apri FRB.xcodeproj su un Mac con Xcode 16 o successivo e un runtime simulatore iOS 17 o successivo. Xcode 26 con SDK iOS 26 abilita anche il codice per le superfici Liquid Glass.
 2. Seleziona lo schema condiviso FRB e un simulatore iPhone. Usa Product → Test per le suite e Product → Run per aprire l’app.
-3. Al primo avvio crea il profilo e completa la guida. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
+3. Al primo avvio crea il profilo e segui la guida o scegli **Salta**. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
 4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
 
 ## Profilo locale
 
 Scegli un nome o un alias. Email, cognome, classe e foto sono facoltativi. La scheda in alto mostra l’anteprima del profilo mentre scrivi. Puoi usare le iniziali o scegliere una foto dalla libreria. Sposta l’immagine dentro il cerchio, regola lo zoom con due dita o con il cursore e conferma con **Usa foto**. Il dispositivo conserva soltanto il ritaglio. Puoi ritagliarlo ancora dal profilo o scegliere di nuovo la foto originale.
 
-Con **INVIO** salvi il profilo sul dispositivo e inizi la guida direttamente nell’app. Un alone evidenzia ogni funzione mentre la guida passa tra le cinque schede e i sei strumenti di Scuola. Usa **Avanti** e **Indietro** per spostarti. Se chiudi l’app, riparti dal passaggio raggiunto. Dopo **Inizia** accedi direttamente all’app agli avvii successivi.
+Con **Crea profilo** inizi la guida in 12 tappe. Tocca il riquadro illuminato o l’esempio per provare una funzione senza salvare dati. **Riprova** ripristina l’esempio. Usa **Avanti**, **Indietro** o l’indice delle tappe per spostarti. Se chiudi l’app riparti dalla tappa raggiunta. Le prove restano in memoria solo durante la guida. **Salta** e **Inizia** chiudono il tour. Puoi riaprirlo dal profilo.
 
 Il cerchio in alto a sinistra su **Oggi** apre il profilo. Puoi anche raggiungerlo da **Scuola → Impostazioni**. Puoi cambiare i dati, inclusa l’email, modificare la foto e rivedere la guida. L’app controlla il formato dell’email senza verificare la proprietà della casella. Il profilo non richiede un server ed è indipendente dall’accesso Google.
 

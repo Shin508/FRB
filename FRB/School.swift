@@ -23,7 +23,7 @@ struct SchoolView: View {
             .onChange(of: tour, initial: true) { _, step in
                 if let step, step.tab == 3 && step != .school { reader.scrollTo(step, anchor: .top) }
             }
-        }.background(FRBStyle.canvas).navigationTitle("Scuola")
+        }.background(FRBStyle.canvas).frbNavigation("Scuola", target: .school)
     }
 
     private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ subtitle:String,

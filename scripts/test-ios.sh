@@ -20,6 +20,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
       -destination "platform=iOS Simulator,id=$tablet,arch=arm64" \
       -only-testing:FRBUITests/FRBNavigationTests/testChatReminderOffline \
+      -only-testing:FRBUITests/FRBNavigationTests/testReplayJumpAndSkipTutorial \
       -only-testing:FRBUITests/FRBNavigationTests/testCreateCollectionFromChatOffline \
       -parallel-testing-enabled NO -derivedDataPath build/DerivedData
   else
