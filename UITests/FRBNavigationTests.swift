@@ -127,6 +127,26 @@ final class FRBNavigationTests:XCTestCase {
         app.buttons["Agenda"].tap()
         XCTAssertTrue(app.navigationBars["Agenda"].waitForExistence(timeout:3))
     }
+
+    func testQuickTaskFromToday() {
+        let app = launch()
+        let add = app.buttons["Nuova attività"]
+        XCTAssertTrue(add.waitForExistence(timeout:8))
+        if !add.isHittable { app.swipeUp() }
+        add.tap()
+        let title = app.textFields["Titolo"]
+        XCTAssertTrue(title.waitForExistence(timeout:4))
+        title.tap()
+        title.typeText("Ripasso di storia")
+        app.buttons["Crea attività"].tap()
+        let complete = app.buttons["Completa Ripasso di storia"]
+        XCTAssertTrue(complete.waitForExistence(timeout:5))
+        if !complete.isHittable { app.swipeUp() }
+        complete.tap()
+        XCTAssertTrue(complete.waitForNonExistence(timeout:4))
+        XCTAssertTrue(app.navigationBars["Oggi"].exists)
+    }
+
     func testCreateAssignmentAndSeeItOnDashboard() {
         let app = launch()
         app.tabBars.buttons["Scuola"].tap()

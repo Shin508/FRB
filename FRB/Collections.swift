@@ -22,7 +22,7 @@ extension CollectionBook {
         return (!tracksPayment || finished.contains(person.payment)) && (!tracksForm || finished.contains(person.form))
     }
     var finishedCount:Int { people.filter { complete($0) }.count }
-    var isFinished:Bool { closed || (!people.isEmpty && finishedCount == people.count) }
+    var isFinished:Bool { closed || (!people.isEmpty && people.allSatisfy(complete)) }
     var collected:Int { unassignedCents + people.filter { $0.payment == "Completato" }.count * cents }
     var receivedForms:Int { unassignedForms + people.filter { $0.form == "Completato" }.count }
 }

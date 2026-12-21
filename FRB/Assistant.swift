@@ -115,18 +115,33 @@ struct SchoolScope {
     var calendar: Bool { !keys.isDisjoint(with:["agenda","calendario","evento","appuntamento","appuntamenti","promemoria","impegni"]) }
 }
 
+private struct ChatBulletinTitle: View {
+    @Query private var rows: [SavedBulletin]
+    let fallback: String?
+
+    init(source: String, fallback: String?) {
+        _rows = Query(SavedBulletin.matchingSource(source))
+        self.fallback = fallback
+    }
+
+    var body: some View {
+        if let title = rows.first?.indexedTitle ?? fallback {
+            Label(title, systemImage:"doc.text").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct AssistantView: View {
     let bulletin: Bulletin?
     init(bulletin: Bulletin? = nil) { self.bulletin = bulletin }
     private var activeBulletin: Bulletin? {
         guard let first = lines.first else { return bulletin }
         guard let source = first.bulletinSource else { return nil }
-        return circulars.first { $0.source == source }?.value ?? (bulletin?.id == source ? bulletin : nil)
+        return (try? SavedBulletin.lookup(source,in:db))?.value ?? (bulletin?.id == source ? bulletin : nil)
     }
     @Environment(\.modelContext) private var db
     @EnvironmentObject private var agenda: Agenda
     @Query(sort: \ChatLine.date) private var history: [ChatLine]
-    @Query(sort: [SortDescriptor(\SavedBulletin.indexedDate, order: .reverse), SortDescriptor(\SavedBulletin.indexedTitle, order: .reverse)]) private var circulars: [SavedBulletin]
     @Query(sort: \Assignment.due) private var tasks: [Assignment]
     @Query(sort: \Lesson.start) private var lessons: [Lesson]
     @Query private var books: [CollectionBook]
@@ -280,8 +295,10 @@ struct AssistantView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if current.isEmpty && pendingQuestion.isEmpty { welcome }
-                    if let item = activeBulletin {
-                        Label(item.title, systemImage: "doc.text").font(.subheadline).foregroundStyle(.secondary)
+                    if let source = current.first?.bulletinSource {
+                        ChatBulletinTitle(source:source, fallback:bulletin?.id == source ? bulletin?.title : nil)
+                    } else if current.isEmpty, let bulletin {
+                        Label(bulletin.title, systemImage: "doc.text").font(.subheadline).foregroundStyle(.secondary)
                     }
                     ForEach(current) { line in message(line, latest: line === current.last) }
                     if busy {
@@ -369,9 +386,10 @@ struct AssistantView: View {
             if bulletin == nil {
                 Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(.indigo)
             }
-            let prompts = bulletin != nil ? [suggestion, "Cosa devo fare e entro quando?"] :
+            let prompts = bulletin != nil ? [suggestion, "Cosa devo fare ed entro quando?"] :
                 includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
-                ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"]
+                model.ready && aiEnabled ? ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"] :
+                ["Ricordami domani alle 8 di portare il modulo", "Aggiungi un compito di matematica"]
             if bulletin == nil {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
                     input = "Crea una raccolta di classe"
@@ -517,9 +535,12 @@ struct AssistantView: View {
         var selected = bulletin.map { [$0] } ?? []
         if useSchool && scope.circulars {
             let number = query.split(whereSeparator:{ !$0.isNumber }).first.map(String.init)
-            let rows = number.map { matchingBulletins(circulars, search:$0) } ?? circulars
             let terms = scope.keys.subtracting(["circolare","ultima","ultime","numero","delle","sulla","nella","quella"])
-            if q.contains("ultim") || (terms.isEmpty && number == nil) {
+            let recent = q.contains("ultim") || (terms.isEmpty && number == nil)
+            let limit: Int? = recent && number == nil ? (q.contains("ultime") ? 3 : 1) : nil
+            let circulars = (try? db.fetch(SavedBulletin.archive(limit:limit))) ?? []
+            let rows = number.map { matchingBulletins(circulars, search:$0) } ?? circulars
+            if recent {
                 selected = rows.prefix(q.contains("ultime") ? 3 : 1).compactMap(\.value)
             } else {
                 selected = rows.lazy.filter { number != nil || !terms.isDisjoint(with:SchoolRetrieval.terms($0.indexedTitle)) }
@@ -556,7 +577,7 @@ struct AssistantView: View {
                                           priority: q.contains("domani") && SchoolTime.calendar.isDate(event.startDate, inSameDayAs: tomorrow) ? 6 : 0))
             }
             for reminder in (scope.calendar ? agenda.reminders : []) {
-                pool.append(SchoolPassage(title: "Promemoria · " + (reminder.title ?? ""), body: reminder.dueDateComponents?.date.map(date.string(from:)) ?? "Senza data"))
+                pool.append(SchoolPassage(title: "Promemoria · " + (reminder.title ?? ""), body: SchoolTime.reminderDate(reminder.dueDateComponents).map(date.string(from:)) ?? "Senza data"))
             }
         }
         return SchoolRetrieval.select(pool, query: query)

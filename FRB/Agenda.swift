@@ -3,6 +3,16 @@ import SwiftUI
 
 enum NativeKind: String, CaseIterable { case event = "Evento", reminder = "Promemoria" }
 
+extension SchoolTime {
+    static func reminderDate(_ components: DateComponents?) -> Date? {
+        guard var parts = components, parts.year != nil, parts.month != nil, parts.day != nil else { return nil }
+        // Floating reminders (including all-day reminders) may have no calendar or zone.
+        if parts.calendar == nil { parts.calendar = calendar }
+        if parts.timeZone == nil { parts.timeZone = calendar.timeZone }
+        return parts.date
+    }
+}
+
 @MainActor final class Agenda: ObservableObject {
     let store = EKEventStore()
     @Published var events: [EKEvent] = []
@@ -72,6 +82,17 @@ enum NativeKind: String, CaseIterable { case event = "Evento", reminder = "Prome
     }
 }
 
+private struct OccurrenceID: Hashable {
+    let calendarItem: String
+    let date: Date
+}
+
+private extension EKEvent {
+    var agendaID: OccurrenceID {
+        OccurrenceID(calendarItem:calendarItemIdentifier, date:occurrenceDate ?? startDate)
+    }
+}
+
 struct AgendaView: View {
     @EnvironmentObject var agenda: Agenda
     @State var kind: NativeKind = .event
@@ -85,9 +106,11 @@ struct AgendaView: View {
                     Task { do { try await agenda.access(kind); await agenda.reload() } catch { agenda.status = error.localizedDescription } }
                 }
             } else if kind == .event {
-                if agenda.personalCalendars.count > 1 {
+                let calendars = agenda.personalCalendars
+                let owned = agenda.owned
+                if calendars.count > 1 || calendars.contains(where: { agenda.hiddenCalendars.contains($0.calendarIdentifier) }) {
                     DisclosureGroup("Calendari visibili") {
-                        ForEach(agenda.personalCalendars,id:\.calendarIdentifier) { calendar in
+                        ForEach(calendars,id:\.calendarIdentifier) { calendar in
                             Toggle(calendar.title,isOn:Binding(
                                 get:{ !agenda.hiddenCalendars.contains(calendar.calendarIdentifier) },
                                 set:{ value in Task { await agenda.setVisible(calendar,visible:value) } }))
@@ -95,8 +118,8 @@ struct AgendaView: View {
                     }
                 }
                 Section("Prossimi 30 giorni") {
-                    ForEach(agenda.events,id:\.calendarItemIdentifier) { event in
-                        if agenda.owned.contains(event.calendarItemIdentifier) {
+                    ForEach(agenda.events,id:\.agendaID) { event in
+                        if owned.contains(event.calendarItemIdentifier) {
                             NavigationLink { NativeEditor(kind:.event,title:event.title,date:event.startDate,notes:event.notes ?? "",existing:event) } label: { eventRow(event) }
                         } else { eventRow(event) }
                     }
@@ -105,7 +128,7 @@ struct AgendaView: View {
             } else {
                 ForEach(agenda.reminders,id:\.calendarItemIdentifier) { item in
                     NavigationLink(item.title ?? "Promemoria") {
-                        NativeEditor(kind:.reminder,title:item.title,date:item.dueDateComponents?.date ?? Date(),notes:item.notes ?? "",existing:item)
+                        NativeEditor(kind:.reminder,title:item.title,date:SchoolTime.reminderDate(item.dueDateComponents) ?? Date(),notes:item.notes ?? "",existing:item)
                     }
                 }
                 if agenda.reminders.isEmpty { Text("Nessun promemoria in sospeso") }

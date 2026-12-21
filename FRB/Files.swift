@@ -56,12 +56,30 @@ struct FilesView: View {
     @State var importing = false
     @State var search = ""
     @State var problem = ""
-    var filtered: [SchoolFile] { files.filter { search.isEmpty || ($0.name + " " + $0.category).localizedCaseInsensitiveContains(search) } }
     var body: some View {
+        let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
+        let visible = query.isEmpty ? files : files.filter { ($0.name + " " + $0.category).localizedCaseInsensitiveContains(query) }
         List {
-            if filtered.isEmpty { ContentUnavailableView("Nessun documento",systemImage:"folder") }
-            ForEach(filtered) { file in NavigationLink(file.name) { FileDetail(file:file) } }
-                .onDelete { for i in $0 { db.delete(filtered[i]) } }
+            if files.isEmpty {
+                ContentUnavailableView("Nessun documento",systemImage:"folder",description:Text("Tocca Importa o salva un allegato da una circolare."))
+            } else if visible.isEmpty {
+                ContentUnavailableView("Nessun documento trovato",systemImage:"magnifyingglass",description:Text("Prova con un altro nome o una categoria."))
+            }
+            ForEach(visible) { file in
+                NavigationLink { FileDetail(file:file) } label: {
+                    HStack(spacing:12) {
+                        Image(systemName:file.ext.lowercased() == "pdf" ? "doc.richtext.fill" : "doc.fill")
+                            .font(.title3).foregroundStyle(.indigo).frame(width:38,height:44)
+                            .background(.indigo.opacity(0.10),in:RoundedRectangle(cornerRadius:10))
+                            .accessibilityHidden(true)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(file.name).font(.headline)
+                            Text([file.category,file.ext.uppercased()].filter { !$0.isEmpty }.joined(separator:" · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical,4)
+                }
+            }.onDelete { for i in $0 { db.delete(visible[i]) } }
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Documenti").searchable(text:$search,prompt:"Nome o categoria")
         .toolbar { Button("Importa",systemImage:"square.and.arrow.down") { importing = true } }

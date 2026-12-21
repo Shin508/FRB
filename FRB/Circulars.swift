@@ -11,6 +11,13 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
     private let formatter:DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier:"en_US_POSIX"); f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"; return f
     }()
+    private let day:DateFormatter = {
+        let value = DateFormatter()
+        value.locale = Locale(identifier:"en_US_POSIX")
+        value.timeZone = SchoolTime.calendar.timeZone
+        value.dateFormat = "yyyy-MM-dd"
+        return value
+    }()
     func parser(_ parser:XMLParser,didStartElement elementName:String,namespaceURI:String?,qualifiedName:String?,attributes:[String:String] = [:]) {
         if elementName == "item" { fields = [:] }
         element = elementName
@@ -24,7 +31,6 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
         guard let u = URL(string:(f["link"] ?? "").trimmingCharacters(in:.whitespacesAndNewlines)),
               u.scheme == "https",u.host == "www.isfrancescoredi.edu.it",let title = f["title"],
               let date = formatter.date(from:(f["pubDate"] ?? "").trimmingCharacters(in:.whitespacesAndNewlines)) else { return }
-        let day = DateFormatter(); day.locale = Locale(identifier:"en_US_POSIX"); day.timeZone = SchoolTime.calendar.timeZone; day.dateFormat = "yyyy-MM-dd"
         let desc = (f["description"] ?? "").replacingOccurrences(of:"<[^>]+>",with:"",options:.regularExpression)
         items.append(Bulletin(url:u,title:title,published:day.string(from:date),description:desc,body:"",revision:"",attachments:[]))
     }
@@ -169,50 +175,116 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
     }
 }
 
+extension SavedBulletin {
+    static func archive(limit: Int? = nil) -> FetchDescriptor<SavedBulletin> {
+        var request = FetchDescriptor<SavedBulletin>(sortBy:[
+            SortDescriptor(\.indexedDate,order:.reverse), SortDescriptor(\.indexedTitle,order:.reverse)
+        ])
+        request.fetchLimit = limit
+        return request
+    }
+
+    static func matchingSource(_ source: String) -> FetchDescriptor<SavedBulletin> {
+        var request = FetchDescriptor<SavedBulletin>(predicate:#Predicate { $0.source == source })
+        request.fetchLimit = 1
+        return request
+    }
+
+    static func lookup(_ source: String, in db: ModelContext) throws -> SavedBulletin? {
+        try db.fetch(matchingSource(source)).first
+    }
+}
+
 struct CircularsView: View {
+    @State private var search = ""
+    @State private var term = ""
+
+    var body: some View {
+        CircularArchive(search:term)
+            .navigationTitle("Circolari")
+            .searchable(text:$search,prompt:"Cerca per titolo o numero")
+            .task(id:search) {
+                let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard query != term else { return }
+                if !query.isEmpty {
+                    do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
+                }
+                if !Task.isCancelled { term = query }
+            }
+    }
+}
+
+private struct CircularArchive: View {
     @Environment(\.tourStep) private var tour
-    @Query(sort:[SortDescriptor(\SavedBulletin.indexedDate,order:.reverse),SortDescriptor(\SavedBulletin.indexedTitle,order:.reverse)]) var saved:[SavedBulletin]
+    @Query(SavedBulletin.archive()) var saved:[SavedBulletin]
     @Environment(\.modelContext) var db
     @EnvironmentObject var sync:CircularSync
     @AppStorage("openCircular") var deepLink = ""
     @State var selected:SavedBulletin?
-    @State var search = ""
+    let search: String
     @State var page = 1
+    @State private var linkError = ""
     var body: some View {
-        List {
-            if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
-            let matches = matchingBulletins(saved,search:search)
-            let pages = max(1,(matches.count + 19)/20)
-            let current = min(page,pages)
-            ForEach(matches.dropFirst((current-1)*20).prefix(20)) { row in
-                NavigationLink { BulletinDetail(row:row) } label: { BulletinRow(row:row) }
-            }
-            if matches.isEmpty && !saved.isEmpty { Text("Nessuna circolare trovata") }
-            if pages > 1 {
-                HStack {
-                    Button("Indietro") { page = current-1 }.disabled(current == 1)
-                    Spacer()
-                    Picker("Pagina",selection:$page) {
-                        ForEach(1...pages,id:\.self) { Text("Pagina \($0)").tag($0) }
+        let matches = matchingBulletins(saved,search:search)
+        let pages = max(1,(matches.count + 19)/20)
+        let current = min(page,pages)
+        ScrollViewReader { reader in
+            List {
+                VStack(alignment:.leading,spacing:6) {
+                    if !saved.isEmpty {
+                        Text(search.isEmpty ? "\(saved.count) circolari in archivio" : (matches.count == 1 ? "1 risultato" : "\(matches.count) risultati"))
+                            .font(.subheadline.bold()).monospacedDigit()
                     }
-                    Spacer()
-                    Button("Avanti") { page = current+1 }.disabled(current == pages)
-                }.buttonStyle(.borderless)
+                    if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
+                    if !linkError.isEmpty { Text(linkError).font(.footnote).foregroundStyle(.secondary) }
+                }.id("archiveTop").listRowBackground(Color.clear)
+                ForEach(matches.dropFirst((current-1)*20).prefix(20)) { row in
+                    SchoolLink { BulletinDetail(row:row) } label: { BulletinRow(row:row) }
+                }
+                if matches.isEmpty && !saved.isEmpty {
+                    ContentUnavailableView("Nessuna circolare trovata",systemImage:"doc.text.magnifyingglass",
+                                           description:Text("Prova il numero esatto o una parola del titolo."))
+                }
+                if pages > 1 {
+                    HStack {
+                        Button("Indietro",systemImage:"chevron.left") { page = current-1 }
+                            .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44).disabled(current == 1)
+                        Spacer()
+                        Picker("Pagina",selection:Binding(get:{ current },set:{ page = $0 })) {
+                            ForEach(1...pages,id:\.self) { Text("Pagina \($0)").tag($0) }
+                        }.labelsHidden().pickerStyle(.menu)
+                        Spacer()
+                        Button("Avanti",systemImage:"chevron.right") { page = current+1 }
+                            .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44).disabled(current == pages)
+                    }.buttonStyle(.borderless)
+                }
+                if saved.isEmpty {
+                    if sync.busy { ProgressView("Caricamento delle circolari") }
+                    else { ContentUnavailableView("Archivio vuoto",systemImage:"tray",description:Text("Tocca Aggiorna per leggere le circolari della scuola.")) }
+                }
             }
-            if saved.isEmpty {
-                if sync.busy { ProgressView("Caricamento delle circolari") }
-                else { ContentUnavailableView("Archivio vuoto",systemImage:"tray",description:Text("Aggiorna per leggere le circolari della scuola.")) }
-            }
-        }.navigationTitle("Circolari").searchable(text:$search,prompt:"Cerca per titolo o numero")
-        .onChange(of:search) { _,_ in page = 1 }
+            .onChange(of:search) { _,_ in page = 1; reader.scrollTo("archiveTop",anchor:.top) }
+            .onChange(of:current) { _,_ in reader.scrollTo("archiveTop",anchor:.top) }
+        }
         .refreshable { await sync.refresh(db) }
         .toolbar { Button("Aggiorna",systemImage:"arrow.clockwise") { Task { await sync.refresh(db) } }.disabled(sync.busy) }
         .task(id:deepLink) {
             if tour == nil && !deepLink.isEmpty {
-                if !saved.contains(where:{$0.source == deepLink}) { await sync.refresh(db) }
-                if let target = try? db.fetch(FetchDescriptor<SavedBulletin>()).first(where:{$0.source == deepLink}) {
-                    selected = target; deepLink = ""
+                let source = deepLink
+                linkError = ""
+                do {
+                    var target = try SavedBulletin.lookup(source,in:db)
+                    if target == nil {
+                        await sync.refresh(db)
+                        guard !Task.isCancelled, source == deepLink else { return }
+                        target = try SavedBulletin.lookup(source,in:db)
+                    }
+                    if let target { selected = target }
+                    else { linkError = "Circolare non disponibile. Aggiorna l’archivio e cerca il numero." }
+                } catch {
+                    linkError = "Non riesco ad aprire la circolare. Riprova dall’archivio."
                 }
+                deepLink = ""
             } else if tour == nil && saved.isEmpty && CircularSync.automatic { await sync.refresh(db) }
         }.sheet(item:$selected) { row in NavigationStack { BulletinDetail(row:row) } }
     }
@@ -230,9 +302,20 @@ func matchingBulletins(_ rows:[SavedBulletin],search:String) -> [SavedBulletin] 
 }
 struct BulletinRow: View {
     let row: SavedBulletin
+    static func publication(_ raw: String) -> String {
+        let parts = raw.split(separator:"-",omittingEmptySubsequences:false)
+        guard parts.count == 3, parts[0].count == 4, let month = Int(parts[1]), (1...12).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else { return raw }
+        return "\(day) \(italianMonths[month-1]) \(parts[0])"
+    }
+    private static let italianMonths: [String] = {
+        var calendar = SchoolTime.calendar
+        calendar.locale = Locale(identifier:"it_IT")
+        return calendar.monthSymbols
+    }()
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
-            Label(row.indexedDate,systemImage:"calendar")
+            Label(Self.publication(row.indexedDate),systemImage:"calendar")
                 .font(.caption.weight(.medium)).foregroundStyle(.indigo)
             Text(row.indexedTitle).font(.headline).lineLimit(3)
             if !row.summary.isEmpty {
@@ -306,7 +389,7 @@ struct BulletinDetail: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
-                    Label(item.published,systemImage:"calendar").font(.subheadline).foregroundStyle(.indigo)
+                    Label(BulletinRow.publication(item.published),systemImage:"calendar").font(.subheadline).foregroundStyle(.indigo)
                     Text(item.title).font(.system(.title2,design:.rounded,weight:.bold))
                     if !row.summary.isEmpty {
                         DisclosureGroup("Sintesi",isExpanded:$expanded) {

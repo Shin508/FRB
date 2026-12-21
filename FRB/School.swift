@@ -7,10 +7,10 @@ struct SchoolView: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 600 : 305),spacing:16)],spacing:14) {
-                    tile(.agenda,"calendar",.red,"Eventi e promemoria") { AgendaView() }
-                    tile(.tasks,"checklist",.orange,"Compiti e verifiche") { StudyPlan() }
-                    tile(.timetable,"clock.fill",.indigo,"Lezioni della settimana") { Timetable() }
+                LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum:305),spacing:16)],spacing:14) {
+                    tile(.agenda,"calendar",.red,"Appuntamenti e promemoria") { AgendaView() }
+                    tile(.tasks,"checklist",.orange,"Compiti, verifiche e scadenze") { StudyPlan() }
+                    tile(.timetable,"clock.fill",.indigo,"Materie, aule e docenti") { Timetable() }
                     tile(.collections,"person.2.fill",.teal,"Quote e autorizzazioni") { BooksView() }
                     tile(.documents,"folder.fill",.blue,"File e allegati salvati") { FilesView() }
                     tile(.settings,"gearshape.fill",.gray,"Aspetto, privacy e avvisi") { SettingsView() }
@@ -24,19 +24,24 @@ struct SchoolView: View {
     }
 
     private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ color:Color, _ subtitle:String,
-                                        @ViewBuilder destination: () -> Destination) -> some View {
+                                        @ViewBuilder destination: @escaping () -> Destination) -> some View {
         let title = step.content.title
-        return NavigationLink(destination:destination()) {
-            HStack(spacing:14) {
-                Image(systemName:symbol).font(.title3.weight(.medium)).foregroundStyle(color)
-                    .frame(width:44,height:44).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:14))
+        return SchoolLink(destination:destination) {
+            layout {
+                Image(systemName:symbol).font(.title3.weight(.semibold)).foregroundStyle(color.gradient)
+                    .frame(width:46,height:46).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:15))
                 VStack(alignment:.leading,spacing:4) {
-                    Text(title).font(.system(.headline,design:.rounded))
+                    HStack {
+                        Text(title).font(.system(.headline,design:.rounded))
+                        Spacer(minLength:4)
+                        Image(systemName:"arrow.up.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
                     Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading)
-                Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-            }.padding(16).modifier(HomeSurface())
+            }.multilineTextAlignment(.leading).padding(16).modifier(HomeSurface())
         }.buttonStyle(SchoolPressStyle()).accessibilityLabel(title)
+            .accessibilityHint(subtitle)
             .tourTarget(step).id(step)
     }
 }
@@ -48,43 +53,107 @@ struct StudyPlan: View {
     @State var all = true
     @State var addTask = false
     var body: some View {
+        let calendar = SchoolTime.calendar
+        let visible = all ? assignments : assignments.filter { calendar.isDate($0.due,inSameDayAs:date) }
+        let completed = visible.lazy.filter(\.done).count
         List {
             Section("Piano di studio") {
                 Toggle("Mostra tutte le attività",isOn:$all)
                 if !all { DatePicker("Giorno",selection:$date,displayedComponents:.date) }
-                ForEach(assignments.filter { all || SchoolTime.calendar.isDate($0.due,inSameDayAs:date) }) { item in
+                if !visible.isEmpty {
+                    VStack(alignment:.leading,spacing:8) {
+                        Text("\(completed) di \(visible.count) completate").font(.subheadline.bold()).monospacedDigit()
+                        ProgressView(value:Double(completed),total:Double(visible.count)).tint(.indigo)
+                    }.padding(.vertical,6).accessibilityElement(children:.combine)
+                }
+                Button("Nuova attività",systemImage:"plus.circle.fill") { addTask = true }
+            }
+            Section("Scadenze") {
+                if visible.isEmpty {
+                    Text(all ? "Aggiungi il primo compito per iniziare il tuo piano di studio." : "Nessuna attività per questo giorno.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(visible) { item in
                     NavigationLink { EditTask(item:item) } label: {
-                        VStack(alignment:.leading) {
-                            Label(item.title,systemImage:item.done ? "checkmark.circle.fill":"circle")
-                            Text("\(item.kind) · \(item.subject) · \(item.due.formatted(date:.abbreviated,time:.shortened))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                        HStack(alignment:.top,spacing:12) {
+                            Image(systemName:item.done ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(item.done ? Color.green : Color.secondary)
+                                .accessibilityLabel(item.done ? "Completata" : "Da fare")
+                            VStack(alignment:.leading,spacing:5) {
+                                Text(item.title).font(.headline).strikethrough(item.done)
+                                Text([item.kind,item.subject].filter { !$0.isEmpty }.joined(separator:" · "))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                AssignmentDeadline(item:item)
+                            }
+                        }.padding(.vertical,5)
                     }
                 }.onDelete { indices in
-                    let visible = assignments.filter { all || SchoolTime.calendar.isDate($0.due,inSameDayAs:date) }
                     for index in indices { db.delete(visible[index]) }
                 }
-                Button("Nuova attività",systemImage:"plus") { addTask = true }
             }
         }.navigationTitle("Attività")
-        .sheet(isPresented:$addTask) { NavigationStack { NewTask(source:"") } }
+        .sheet(isPresented:$addTask) {
+            NavigationStack { NewTask(source:"",due:all ? NewTask.defaultDue : NewTask.suggestedDue(on:date)) }
+        }
+    }
+}
+
+struct AssignmentDeadline: View {
+    let item: Assignment
+    var body: some View {
+        let calendar = SchoolTime.calendar
+        let late = !item.done && item.due < .now
+        let prefix = late ? "Scaduta · " : ""
+        Group {
+            if calendar.isDateInToday(item.due) {
+                Text("\(prefix)Oggi · \(item.due,format:.dateTime.hour().minute())")
+            } else if calendar.isDateInTomorrow(item.due) {
+                Text("Domani · \(item.due,format:.dateTime.hour().minute())")
+            } else {
+                Text("\(prefix)\(item.due,format:.dateTime.day().month().year().hour().minute())")
+            }
+        }.font(.caption.weight(.medium)).monospacedDigit()
+        .foregroundStyle(late ? Color.red : Color.secondary)
     }
 }
 
 struct Timetable: View {
     @Environment(\.modelContext) var db
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Query(sort:\Lesson.start) var lessons: [Lesson]
     @State var addLesson = false
+    @State private var expanded = Set<Int>()
+    private let days = [2,3,4,5,6,7,1]
+
     var body: some View {
+        let week = Dictionary(grouping:lessons,by:\.day)
         List {
+            if !week.isEmpty && typeSize <= .large {
+                HStack(alignment:.bottom,spacing:4) {
+                    let maximum = week.values.map(\.count).max() ?? 1
+                    ForEach(days,id:\.self) { day in
+                        dayBar(day,count:week[day]?.count ?? 0,maximum:maximum)
+                    }
+                }.padding(.vertical,6)
+            }
             Section("Orario settimanale") {
-                ForEach([2,3,4,5,6,7,1],id:\.self) { day in
-                    let rows = lessons.filter { $0.day == day }
-                    if !rows.isEmpty {
-                        DisclosureGroup(SchoolTime.weekdays[day-1]) {
+                if week.isEmpty {
+                    Text("Inserisci materia, giorno e orari. Puoi aggiungere anche aula, docente e materiali da portare.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(days,id:\.self) { day in
+                    if let rows = week[day] {
+                        DisclosureGroup(isExpanded:daySelection(day)) {
                             ForEach(rows) { lesson in
                                 NavigationLink { LessonEditor(existing:lesson) } label: { LessonRow(lesson:lesson) }
                             }.onDelete { for i in $0 { db.delete(rows[i]) } }
+                        } label: {
+                            HStack {
+                                Text(SchoolTime.weekdays[day-1])
+                                Spacer()
+                                Text(rows.count == 1 ? "1 lezione" : "\(rows.count) lezioni")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -93,16 +162,52 @@ struct Timetable: View {
         }.navigationTitle("Orario")
         .sheet(isPresented:$addLesson) { NavigationStack { LessonEditor(existing:nil) } }
     }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private func daySelection(_ day:Int) -> Binding<Bool> {
+        Binding(get:{ expanded.contains(day) },set:{ value in
+            if value { expanded.insert(day) } else { expanded.remove(day) }
+        })
+    }
+
+    private func dayBar(_ day:Int, count:Int, maximum:Int) -> some View {
+        let name = SchoolTime.weekdays[day-1]
+        let open = expanded.contains(day)
+        let height = 4 + 38 * CGFloat(count) / CGFloat(maximum)
+        return Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration:0.22)) {
+                daySelection(day).wrappedValue = !open
+            }
+        } label: {
+            VStack(spacing:6) {
+                Text("\(count)").font(.caption.bold()).monospacedDigit()
+                Capsule().fill(open ? Color.indigo : Color.indigo.opacity(count == 0 ? 0.1 : 0.4))
+                    .frame(width:12,height:height)
+                    .frame(height:42,alignment:.bottom)
+                Text(name.prefix(3)).font(.caption2.weight(.semibold))
+            }.frame(maxWidth:.infinity).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(count == 0)
+            .accessibilityLabel(name)
+            .accessibilityValue(count == 1 ? "1 lezione" : "\(count) lezioni")
+            .accessibilityHint(open ? "Chiudi il giorno" : "Mostra le lezioni")
+    }
 }
 
 struct LessonRow: View {
     let lesson: Lesson
+    var current = false
     var body: some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text(lesson.subject).font(.headline)
-            Text([SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end),lesson.teacher,lesson.room,lesson.notes]
-                    .filter { !$0.isEmpty }.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
-        }
+        let details = [lesson.teacher,lesson.room,lesson.notes].filter { !$0.isEmpty }.joined(separator:" · ")
+        HStack(spacing:12) {
+            Capsule().fill(current ? Color.indigo : Color.secondary.opacity(0.25)).frame(width:4)
+            VStack(alignment:.leading,spacing:4) {
+                let hours = SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end)
+                Text(current ? "In corso · " + hours : hours)
+                    .font(.caption.bold()).monospacedDigit().foregroundStyle(current ? Color.indigo : Color.secondary)
+                Text(lesson.subject).font(.headline)
+                if !details.isEmpty { Text(details).font(.subheadline).foregroundStyle(.secondary) }
+            }
+        }.fixedSize(horizontal:false,vertical:true).accessibilityElement(children:.combine)
     }
 }
 
@@ -158,9 +263,20 @@ struct LessonEditor: View {
 }
 
 struct NewTask: View {
+    static var defaultDue: Date { Date.now.addingTimeInterval(3600) }
+    static func suggestedDue(on day: Date) -> Date {
+        let calendar = SchoolTime.calendar
+        let proposed = defaultDue
+        if calendar.isDate(day,inSameDayAs:proposed) { return proposed }
+        return calendar.date(bySettingHour:calendar.isDateInToday(day) ? 23 : 17,
+                             minute:calendar.isDateInToday(day) ? 59 : 0,second:0,of:day) ?? day
+    }
+    static let kinds = ["Compito","Verifica","Interrogazione","Progetto","Ricerca","Esercizio","Ripasso","Sessione di studio"]
     let source: String
     @State var title = ""
-    @State var due = Date()
+    @State var due = NewTask.defaultDue
+    @State var subject = ""
+    @State var kind = "Compito"
     @Environment(\.dismiss) var dismiss
     @Environment(\.modelContext) var db
     @State var problem = ""
@@ -168,9 +284,13 @@ struct NewTask: View {
     var body: some View {
         Form {
             TextField("Titolo",text:$title)
+            TextField("Materia",text:$subject)
+            Picker("Tipo",selection:$kind) { ForEach(Self.kinds,id:\.self) { Text($0) } }
             DatePicker("Scadenza",selection:$due)
             Button("Crea attività") {
                 let task = Assignment(title,due:due)
+                task.subject = subject.trimmingCharacters(in:.whitespacesAndNewlines)
+                task.kind = kind
                 task.source = source
                 db.insert(task)
                 do { try db.save(); onCreated?(task); dismiss() } catch { problem = error.localizedDescription }
@@ -188,7 +308,7 @@ struct EditTask: View {
             TextField("Titolo",text:$item.title)
             TextField("Materia",text:$item.subject)
             Picker("Tipo",selection:$item.kind) {
-                ForEach(["Compito","Verifica","Interrogazione","Progetto","Ricerca","Esercizio","Ripasso","Sessione di studio"],id:\.self) { Text($0) }
+                ForEach(NewTask.kinds,id:\.self) { Text($0) }
             }
             DatePicker("Scadenza",selection:$item.due)
             Picker("Priorità",selection:$item.priority) { ForEach(["Bassa","Normale","Alta"],id:\.self) { Text($0) } }

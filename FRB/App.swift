@@ -180,14 +180,13 @@ private struct WelcomeAnimation: View {
             guard phase == .active else { lifted = false; revealed = false; return }
             do {
                 if !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    try await Task.sleep(for:.milliseconds(80))
-                    withAnimation(.spring(duration:returning ? 0.24 : 0.60,bounce:0.16)) { lifted = true }
-                    try await Task.sleep(for:.milliseconds(returning ? 180 : 560))
-                    withAnimation(.easeOut(duration:returning ? 0.16 : 0.34)) { revealed = true }
-                    try await Task.sleep(for:.milliseconds(returning ? 240 : 1380))
+                    withAnimation(.spring(duration:returning ? 0.18 : 0.42,bounce:0.12)) { lifted = true }
+                    try await Task.sleep(for:.milliseconds(returning ? 90 : 280))
+                    withAnimation(.easeOut(duration:returning ? 0.12 : 0.22)) { revealed = true }
+                    try await Task.sleep(for:.milliseconds(returning ? 130 : 390))
                 }
                 try Task.checkCancellation()
-                withAnimation(.easeOut(duration:returning || reduceMotion ? 0.16 : 0.28)) { finish() }
+                withAnimation(.easeOut(duration:returning || reduceMotion ? 0.12 : 0.20)) { finish() }
             } catch { return }
         }
     }
@@ -308,10 +307,38 @@ struct RootTabs: View {
 private struct TabArrival:ViewModifier {
     let active:Bool
     @Environment(\.accessibilityReduceMotion) var reduce
+    @Environment(\.tourStep) private var tour
     func body(content:Content) -> some View {
-        content.opacity(active || reduce ? 1 : 0.6)
-            .offset(y:active || reduce ? 0 : 7)
-            .animation(reduce ? nil : .easeOut(duration:0.19),value:active)
+        let animate = !reduce && tour == nil && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        content.opacity(active || !animate ? 1 : 0.55)
+            .offset(y:active || !animate ? 0 : 10)
+            .animation(animate && active ? .smooth(duration:0.23) : nil, value:active)
+    }
+}
+
+// Each card owns its transition, even when two cards open the same screen.
+struct SchoolLink<Destination: View, Card: View>: View {
+    @Namespace private var transition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tourStep) private var tour
+    @ViewBuilder var destination: () -> Destination
+    @ViewBuilder var label: () -> Card
+
+    var body: some View {
+        let zoom = !reduceMotion && tour == nil && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        NavigationLink {
+            if #available(iOS 18.0, *), zoom {
+                destination().navigationTransition(.zoom(sourceID: "card", in: transition))
+            } else {
+                destination()
+            }
+        } label: {
+            if #available(iOS 18.0, *), zoom {
+                label().matchedTransitionSource(id: "card", in: transition)
+            } else {
+                label()
+            }
+        }
     }
 }
 

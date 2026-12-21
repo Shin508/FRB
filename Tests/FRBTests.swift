@@ -321,6 +321,53 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(SchoolTime.clock(485),"08:05")
         XCTAssertNil(SchoolTime.nextDay([],from:date))
     }
+    @MainActor func testScheduleChangesAtLessonBoundariesAndAfterWeekend() throws {
+        let calendar = SchoolTime.calendar
+        let friday = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:4,hour:8)))
+        let lessons = [
+            Lesson("Italiano",day:6,start:480,end:540),
+            Lesson("Storia",day:2,start:480,end:540),
+            Lesson("Matematica",day:6,start:540,end:600)
+        ]
+        let start = LessonSchedule(lessons,at:friday)
+        XCTAssertEqual(start.minute,480)
+        XCTAssertEqual(start.remaining.map(\.subject),["Italiano","Matematica"])
+        XCTAssertNil(start.nextDayLesson)
+        let change = LessonSchedule(lessons,at:friday.addingTimeInterval(3600))
+        XCTAssertEqual(change.remaining.map(\.subject),["Matematica"])
+        let after = LessonSchedule(lessons,at:friday.addingTimeInterval(7200))
+        XCTAssertTrue(after.remaining.isEmpty)
+        XCTAssertEqual(after.nextDayLesson?.subject,"Storia")
+        XCTAssertNil(LessonSchedule([],at:friday).nextDayLesson)
+    }
+
+    func testFloatingReminderUsesRomeAndPreservesExplicitZone() throws {
+        var due = DateComponents(year:2026,month:12,day:4,hour:8)
+        let floating = try XCTUnwrap(SchoolTime.reminderDate(due))
+        XCTAssertEqual(SchoolTime.calendar.component(.hour,from:floating),8)
+        due.timeZone = TimeZone(secondsFromGMT:0)
+        let zoned = try XCTUnwrap(SchoolTime.reminderDate(due))
+        XCTAssertEqual(zoned.timeIntervalSince(floating),3600)
+        XCTAssertNil(SchoolTime.reminderDate(nil))
+        XCTAssertNil(SchoolTime.reminderDate(DateComponents(hour:8)))
+    }
+
+    @MainActor func testLimitedArchiveAndDirectLookup() throws {
+        let container = try ModelContainer(for:SavedBulletin.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
+        let db = container.mainContext
+        for day in [1,3,2,4] {
+            let url = try XCTUnwrap(URL(string:"https://www.isfrancescoredi.edu.it/circolare/\(day)/"))
+            let item = Bulletin(url:url,title:"N. \(day)",published:"2026-12-0\(day)",description:"",body:"",revision:"",attachments:[])
+            db.insert(try SavedBulletin(item))
+        }
+        try db.save()
+        XCTAssertEqual(try db.fetch(SavedBulletin.archive(limit:2)).map(\.indexedTitle),["N. 4","N. 3"])
+        XCTAssertEqual(try db.fetch(SavedBulletin.archive()).count,4)
+        let oldest = try SavedBulletin.lookup("https://www.isfrancescoredi.edu.it/circolare/1/",in:db)
+        XCTAssertEqual(oldest?.indexedTitle,"N. 1")
+        XCTAssertNil(try SavedBulletin.lookup("missing",in:db))
+    }
+
     @MainActor func testArchiveSearchIncludesOlderPagesAndExactNumbers() throws {
         let rows = try (1...45).map { number in
             let title = number == 41 ? "N. 41 Assemblea d’istituto" : "Circolare " + String(number)
@@ -361,6 +408,7 @@ final class FRBTests: XCTestCase {
 
     func testDashboardOrder() {
         XCTAssertEqual(HomeCards.decode("Attività aperte|ignora|Appuntamenti"),["Attività aperte","Appuntamenti"])
+        XCTAssertEqual(HomeCards.decode("Appuntamenti|Attività aperte|Appuntamenti"),["Appuntamenti","Attività aperte"])
     }
     @MainActor func testFileDedupAndPDFText() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly:true)

@@ -28,7 +28,7 @@ struct GmailView: View {
                 ContentUnavailableView {
                     Label("La tua posta", systemImage:"envelope.open.fill")
                 } description: {
-                    Text("Collega le tue caselle Google per leggere e scrivere email.")
+                    Text("Puoi collegare più caselle Google e scegliere per ciascuna se leggere soltanto o anche inviare email.")
                 } actions: {
                     Button(gmail.changing ? "Collegamento…" : "Accedi con Google", action:{ choosingAccess = true })
                         .buttonStyle(.borderedProminent).disabled(gmail.changing)
@@ -129,9 +129,11 @@ private struct GmailInbox: View {
     }
 
     private var filtered: [GmailMessage] {
-        messages.filter { item in
-            (!unreadOnly || item.unread) && (search.isEmpty || [item.header("From"),item.header("Subject"),item.snippet ?? ""]
-                .contains { $0.localizedStandardContains(search) })
+        let term = search.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard unreadOnly || !term.isEmpty else { return messages }
+        return messages.filter { item in
+            (!unreadOnly || item.unread) && (term.isEmpty || item.header("From").localizedStandardContains(term)
+                || item.header("Subject").localizedStandardContains(term) || item.snippet?.localizedStandardContains(term) == true)
         }
     }
 
@@ -152,7 +154,12 @@ private struct GmailInbox: View {
             if !gmail.checkError.isEmpty { Text(gmail.checkError) }
             let visible = filtered
             if !loading && visible.isEmpty && error.isEmpty {
-                Text(messages.isEmpty ? "Nessuna email in arrivo" : "Nessun risultato tra le email caricate").foregroundStyle(.secondary)
+                if messages.isEmpty {
+                    Text("Nessuna email in arrivo").foregroundStyle(.secondary)
+                } else {
+                    Text(unreadOnly && search.isEmpty ? "Hai letto tutte le email caricate." : "Nessun risultato tra le email caricate.")
+                        .foregroundStyle(.secondary)
+                }
             }
             ForEach(visible) { message in
                 if wide {
@@ -185,8 +192,8 @@ private struct GmailInbox: View {
             guard requestID == request, !Task.isCancelled else { return }
             if page == nil { messages = items }
             else {
-                let existing = Set(messages.map(\.id))
-                messages += items.filter { !existing.contains($0.id) }
+                var existing = Set(messages.map(\.id))
+                messages += items.filter { existing.insert($0.id).inserted }
             }
             nextPage = next
             needsRefresh = false
