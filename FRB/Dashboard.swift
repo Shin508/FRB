@@ -69,16 +69,16 @@ struct Dashboard: View {
                     .tourTarget(.today)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:typeSize.isAccessibilitySize ? 1 : 2),spacing:12) {
                     SchoolLink { StudyPlan() } label: {
-                        shortcut("Attività", detail:pending.count == 1 ? "1 aperta" : "\(pending.count) aperte", icon:"checklist", color:.indigo)
+                        shortcut("Attività", detail:pending.count == 1 ? "1 aperta" : "\(pending.count) aperte", icon:"checklist")
                     }
                     SchoolLink { BooksView() } label: {
-                        shortcut("Raccolte", detail:"\(active.count) in corso", icon:"person.2.fill", color:.teal)
+                        shortcut("Raccolte", detail:"\(active.count) in corso", icon:"person.2")
                     }
                 }
                 if let deadline {
                     SchoolLink { BookDetail(book:deadline.0) } label: {
                         HStack(spacing:12) {
-                            Image(systemName:"tray.full.fill").foregroundStyle(.teal)
+                            Image(systemName:"tray.full.fill").foregroundStyle(FRBStyle.blue)
                             VStack(alignment:.leading,spacing:4) {
                                 Text(deadline.1 < .now ? "Raccolta scaduta" : "Raccolta in scadenza").font(.caption).foregroundStyle(.secondary)
                                 Text(deadline.0.title).font(.headline)
@@ -97,7 +97,7 @@ struct Dashboard: View {
             }.padding(.horizontal,18).padding(.bottom,24).frame(maxWidth:1120)
                 .frame(maxWidth:.infinity)
         }
-        .background(Color(uiColor:.systemGroupedBackground))
+        .background(FRBStyle.canvas)
         .buttonStyle(SchoolPressStyle())
         .navigationTitle("Oggi")
         .sheet(isPresented:$addingTask) { NavigationStack { NewTask(source:"") } }
@@ -111,18 +111,16 @@ struct Dashboard: View {
     }
 
     private func panel(_ card: String) -> some View {
-        let icons = ["clock.fill","checklist","doc.text.fill","calendar","bell.fill"]
-        let colors: [Color] = [.indigo,.orange,.teal,.pink,.blue]
+        let icons = ["clock","checklist","doc.text","calendar","bell"]
         let index = HomeCards.all.firstIndex(of:card) ?? 0
         return VStack(alignment:.leading,spacing:12) {
             HStack(spacing:10) {
-                Image(systemName:icons[index]).foregroundStyle(colors[index])
-                    .frame(width:32,height:32).background(colors[index].opacity(0.12),in:Circle())
-                Text(HomeCards.title(card)).font(.system(.headline,design:.rounded))
+                ServiceIcon(name:icons[index],size:34)
+                Text(HomeCards.title(card)).font(.headline).foregroundStyle(FRBStyle.heading)
                 if card == "Attività aperte" {
                     Spacer(minLength:0)
                     Button { addingTask = true } label: {
-                        Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(.indigo).frame(width:44,height:44)
+                        Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(FRBStyle.blue).frame(width:44,height:44)
                     }.accessibilityLabel("Nuova attività")
                 }
             }
@@ -150,7 +148,7 @@ struct Dashboard: View {
                     } else if lesson != nil {
                         Text("Prossima lezione").font(.subheadline.weight(.medium))
                     }
-                    Text(lesson?.subject ?? "Crea il tuo orario").font(.system(.title,design:.rounded,weight:.bold))
+                    Text(lesson?.subject ?? "Crea il tuo orario").font(.system(.title,weight:.bold))
                     if let lesson {
                         let hours = SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end)
                         Text([next == nil ? SchoolTime.weekdays[lesson.day-1] : "",hours,lesson.room].filter { !$0.isEmpty }.joined(separator:" · "))
@@ -166,25 +164,18 @@ struct Dashboard: View {
                     Label("Apri orario",systemImage:"arrow.up.right").font(.subheadline.bold())
                 }
             }.multilineTextAlignment(.leading).padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
-                .background {
-                    ZStack(alignment:.trailing) {
-                        LinearGradient(colors:[Color(red:0.10,green:0.14,blue:0.34),Color(red:0.26,green:0.28,blue:0.60),Color(red:0.07,green:0.36,blue:0.48)],startPoint:.topLeading,endPoint:.bottomTrailing)
-                        Circle().stroke(.white.opacity(0.09),lineWidth:26).offset(x:62,y:20)
-                        Circle().stroke(.white.opacity(0.08),lineWidth:1).offset(x:32,y:20)
-                    }.clipShape(RoundedRectangle(cornerRadius:26))
-                }
+                .background { BannerBackground() }
         }
     }
 
-    private func shortcut(_ title:String,detail:String,icon:String,color:Color) -> some View {
+    private func shortcut(_ title:String,detail:String,icon:String) -> some View {
         VStack(alignment:.leading,spacing:6) {
             HStack {
-                Image(systemName:icon).font(.title3).foregroundStyle(color)
-                    .frame(width:38,height:38).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+                ServiceIcon(name:icon,size:38)
                 Spacer()
-                Image(systemName:"arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName:"arrow.right").font(.footnote.weight(.semibold)).foregroundStyle(FRBStyle.blue)
             }
-            Text(title).font(.headline)
+            Text(title).font(.headline).foregroundStyle(FRBStyle.heading)
             Text(detail).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading).modifier(HomeSurface())
     }
@@ -207,7 +198,7 @@ struct Dashboard: View {
                     }
                 }
             }
-            NavigationLink { Timetable() } label: { Label("Orario settimanale",systemImage:"calendar").foregroundStyle(.indigo) }
+            NavigationLink { Timetable() } label: { Label("Orario settimanale",systemImage:"calendar").foregroundStyle(FRBStyle.blue) }
         case HomeCards.all[1]:
             if pending.isEmpty { Text("Nessuna attività aperta. Tocca + per aggiungere un compito o una verifica.").foregroundStyle(.secondary) }
             ForEach(pending.prefix(3)) { task in
@@ -236,7 +227,7 @@ struct Dashboard: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            NavigationLink { AgendaView() } label: { Label("Apri agenda",systemImage:"calendar").foregroundStyle(.indigo) }
+            NavigationLink { AgendaView() } label: { Label("Apri agenda",systemImage:"calendar").foregroundStyle(FRBStyle.blue) }
         default:
             let calendar = SchoolTime.calendar
             let today = agenda.reminders.filter { SchoolTime.reminderDate($0.dueDateComponents).map { calendar.isDateInToday($0) } ?? false }
@@ -245,7 +236,7 @@ struct Dashboard: View {
                 Text(agenda.connected(.reminder) ? "Nessun promemoria per oggi." : "Collega Promemoria nell’agenda per vedere le scadenze di oggi.")
                     .foregroundStyle(.secondary)
             }
-            NavigationLink { AgendaView(kind:.reminder) } label: { Label("Apri promemoria",systemImage:"list.bullet").foregroundStyle(.indigo) }
+            NavigationLink { AgendaView(kind:.reminder) } label: { Label("Apri promemoria",systemImage:"list.bullet").foregroundStyle(FRBStyle.blue) }
         }
     }
 }
@@ -279,7 +270,7 @@ struct SchoolPressStyle: ButtonStyle {
 
 struct HomeSurface: ViewModifier {
     func body(content:Content) -> some View {
-        content.background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:20))
-            .overlay { RoundedRectangle(cornerRadius:20).stroke(.primary.opacity(0.055),lineWidth:1).allowsHitTesting(false) }
+        content.background(FRBStyle.surface,in:RoundedRectangle(cornerRadius:12))
+            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(FRBStyle.line,lineWidth:1).allowsHitTesting(false) }
     }
 }

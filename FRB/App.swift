@@ -24,6 +24,7 @@ import AppIntents
         WindowGroup {
             AppGate()
                 .background(KeyboardDismissal())
+                .tint(FRBStyle.blue)
                 .scrollDismissesKeyboard(.interactively)
                 .environmentObject(agenda).environmentObject(sync).environmentObject(account)
                 .environment(\.locale,Locale(identifier:"it_IT")).environment(\.timeZone,SchoolTime.calendar.timeZone)
@@ -131,7 +132,7 @@ struct AppGate: View {
                 .id(account.tutorialStep != nil)
         case .signingOut:
             ProgressView("Disconnessione in corso…")
-                .tint(.indigo)
+                .tint(FRBStyle.blue)
                 .task {
                     pendingRoute = nil
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -151,12 +152,12 @@ private struct WelcomeAnimation: View {
     var body: some View {
         ZStack {
             Color(.systemBackground)
-            LinearGradient(colors:[.indigo.opacity(0.13),.clear,.teal.opacity(0.10)],
+            LinearGradient(colors:[FRBStyle.blue.opacity(0.13),.clear,FRBStyle.blue.opacity(0.10)],
                            startPoint:.topLeading,endPoint:.bottomTrailing)
                 .opacity(lifted ? 1 : 0)
             ZStack {
                 ForEach(0..<2, id:\.self) { i in
-                    Circle().stroke(i == 0 ? Color.indigo : Color.teal,lineWidth:1.5)
+                    Circle().stroke(i == 0 ? FRBStyle.blue : Color.cyan,lineWidth:1.5)
                         .frame(width:148,height:148)
                         .scaleEffect(lifted ? (i == 0 ? 1.14 : 1.38) : 0.75)
                         .opacity(lifted && !revealed ? 0.24 : 0)
@@ -167,7 +168,7 @@ private struct WelcomeAnimation: View {
             }
             .overlay(alignment:.bottom) {
                 Text("Francesco Redi")
-                    .font(.system(.title2,design:.rounded,weight:.bold)).fixedSize()
+                    .font(.system(.title2,weight:.bold)).fixedSize()
                     .foregroundStyle(.primary)
                     .alignmentGuide(.bottom) { $0[.top] - 18 }
                     .offset(y:revealed ? 0 : 9).opacity(revealed ? 1 : 0)
@@ -243,12 +244,12 @@ struct RootTabs: View {
 
     private var tabs: some View {
         TabView(selection: Binding(get: { tab }, set: { if tour == nil { selectedTab = $0 } })) {
-            NavigationStack { Dashboard() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house") }.tag(0)
-            NavigationStack { CircularsView().modifier(TourSectionTitle(step: .circulars)) }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text") }.tag(1)
-            NavigationStack { GmailView().modifier(TourSectionTitle(step: .mail)) }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope") }.tag(2)
-            NavigationStack(path:$schoolPath) { SchoolView().modifier(TourSectionTitle(step: .school)).navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical") }.tag(3)
-            NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right") }.tag(4)
-        }.tint(.indigo)
+            NavigationStack { Dashboard().frbNavigation() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house.fill") }.tag(0)
+            NavigationStack { CircularsView().frbNavigation().modifier(TourSectionTitle(step: .circulars)) }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text.fill") }.tag(1)
+            NavigationStack { GmailView().frbNavigation().modifier(TourSectionTitle(step: .mail)) }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope.fill") }.tag(2)
+            NavigationStack(path:$schoolPath) { SchoolView().frbNavigation().modifier(TourSectionTitle(step: .school)).navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
+            NavigationStack { AssistantView().frbNavigation() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right.fill") }.tag(4)
+        }.tint(FRBStyle.blue)
     }
 
     private var interactiveTabs: some View {

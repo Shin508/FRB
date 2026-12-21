@@ -4,14 +4,13 @@ import LocalAuthentication
 import UserNotifications
 
 struct SettingsLabel:View {
-    let title:String, symbol:String, color:Color
-    init(_ title:String,_ symbol:String,_ color:Color) { self.title = title; self.symbol = symbol; self.color = color }
+    let title:String, symbol:String
+    init(_ title:String,_ symbol:String) { self.title = title; self.symbol = symbol }
     var body:some View {
         Label {
             Text(title)
         } icon: {
-            Image(systemName:symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(.white)
-                .frame(width:30,height:30).background(color.gradient,in:RoundedRectangle(cornerRadius:8))
+            ServiceIcon(name:symbol,size:32)
         }
     }
 }
@@ -23,7 +22,7 @@ struct SettingsView:View {
             HStack(spacing:16) {
                 Image("Brand").resizable().frame(width:62,height:62).clipShape(RoundedRectangle(cornerRadius:16))
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Francesco Redi").font(.title2.bold())
+                    Text("Francesco Redi").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
                     Text("Versione " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.0"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -32,16 +31,16 @@ struct SettingsView:View {
                 ProfileLink(showName: true)
                 Picker(selection:$theme) {
                     ForEach(["Automatico","Chiaro","Scuro"],id:\.self) { Text($0) }
-                } label: { SettingsLabel("Aspetto","circle.lefthalf.filled",.indigo) }
-                NavigationLink { DashboardSettings() } label: { SettingsLabel("Personalizza Oggi","house.fill",.teal) }
-                NavigationLink { NotificationSettings() } label: { SettingsLabel("Notifiche","bell.fill",.red) }
+                } label: { SettingsLabel("Aspetto","circle.lefthalf.filled") }
+                NavigationLink { DashboardSettings() } label: { SettingsLabel("Personalizza Oggi","house.fill") }
+                NavigationLink { NotificationSettings() } label: { SettingsLabel("Notifiche","bell.fill") }
             }
             Section("Dati e servizi") {
-                NavigationLink { PrivacyNotice() } label: { SettingsLabel("Come usiamo i dati","info.circle.fill",.teal) }
-                NavigationLink { PrivacySettings() } label: { SettingsLabel("Privacy e assistente","hand.raised.fill",.blue) }
-                NavigationLink { DataTools() } label: { SettingsLabel("Archivio ed esportazione","externaldrive.fill",.gray) }
+                NavigationLink { PrivacyNotice() } label: { SettingsLabel("Come usiamo i dati","info.circle.fill") }
+                NavigationLink { PrivacySettings() } label: { SettingsLabel("Privacy e assistente","hand.raised.fill") }
+                NavigationLink { DataTools() } label: { SettingsLabel("Archivio ed esportazione","externaldrive.fill") }
             }
-        }.navigationTitle("Impostazioni")
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Impostazioni")
     }
 }
 
@@ -327,7 +326,7 @@ struct PrivacyNotice: View {
         List {
             Section {
                 Label("Progetto indipendente per uso personale", systemImage: "hand.raised.fill")
-                    .font(.headline).foregroundStyle(.indigo)
+                    .font(.headline).foregroundStyle(FRBStyle.blue)
                 Text("FRB non è un servizio ufficiale della scuola. Per iniziare basta un alias. Non serve un account online.")
                 Text("FRB aggiorna le circolari dal sito della scuola anche in background. Il sito riceve l’indirizzo IP e le pagine richieste. Puoi disattivare gli aggiornamenti automatici in Privacy e assistente.")
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
@@ -361,7 +360,7 @@ struct PrivacyNotice: View {
         .safeAreaInset(edge: .bottom) {
             if let onContinue {
                 Button(action: onContinue) { Text("Continua").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).tint(.indigo)
+                    .buttonStyle(.borderedProminent).controlSize(.large).tint(FRBStyle.blue)
                     .padding().background(.bar).accessibilityIdentifier("privacyContinue")
             }
         }

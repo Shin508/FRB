@@ -366,9 +366,8 @@ struct AssistantView: View {
 
     private var welcome: some View {
         VStack(spacing: 14) {
-            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.indigo.gradient)
-                .padding(16).background(.indigo.opacity(0.1), in: Circle()).accessibilityHidden(true)
-            Text("Come posso aiutarti?").font(.title2.bold())
+            ServiceIcon(name:"bubble.left.and.text.bubble.right",size:58)
+            Text("Come posso aiutarti?").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
             if !aiEnabled { AIChoice() }
             else { Text("Assistente IA locale. Verifica le risposte prima di usarle.").font(.caption) }
             NavigationLink { LocalModelSettings() } label: {
@@ -381,10 +380,10 @@ struct AssistantView: View {
                 } else {
                     Label(model.hasPartial ? "Riprendi download · \(modelPercent)%" : "Scarica Qwen 2.5 · 1,12 GB", systemImage: "arrow.down.circle")
                 }
-            }.font(.subheadline).tint(.indigo)
+            }.font(.subheadline).tint(FRBStyle.blue)
             if !model.ready && !model.error.isEmpty { Text(model.error).font(.footnote).foregroundStyle(.red) }
             if bulletin == nil {
-                Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(.indigo)
+                Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(FRBStyle.blue)
             }
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare ed entro quando?"] :
                 includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
@@ -394,7 +393,7 @@ struct AssistantView: View {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
                     input = "Crea una raccolta di classe"
                     send()
-                }.buttonStyle(.bordered).tint(.teal)
+                }.buttonStyle(.bordered).tint(FRBStyle.blue)
             }
             ForEach(prompts, id: \.self) { prompt in
                 Button {
@@ -404,8 +403,8 @@ struct AssistantView: View {
                     HStack {
                         Text(prompt).multilineTextAlignment(.leading)
                         Spacer()
-                        Image(systemName: "arrow.up.left").foregroundStyle(.indigo)
-                    }.font(.subheadline).padding(14).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                        Image(systemName: "arrow.up.left").foregroundStyle(FRBStyle.blue)
+                    }.font(.subheadline.weight(.medium)).padding(14).modifier(HomeSurface())
                 }.buttonStyle(.plain)
             }
             let chats = ChatSummary.recent(allLines)
@@ -431,7 +430,7 @@ struct AssistantView: View {
 
     private func bubble(_ text: String) -> some View {
         Text(verbatim: text).padding(.horizontal, 15).padding(.vertical, 11)
-            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+            .background(FRBStyle.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
             .padding(.leading, 40).frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -506,7 +505,7 @@ struct AssistantView: View {
                 }.labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
             }
             .padding(4).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26))
-        }.frame(maxWidth:720).tint(.indigo).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
+        }.frame(maxWidth:720).tint(FRBStyle.blue).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
     }
 
     private func switchChat(_ id: String) {

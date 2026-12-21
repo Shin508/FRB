@@ -1,0 +1,91 @@
+import SwiftUI
+
+enum FRBStyle {
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let blue = adaptive(0x005CB8, 0x80C3FF)
+    static let heading = adaptive(0x003764, 0xE2F1FF)
+    static let canvas = adaptive(0xF0F5FA, 0x0C1521)
+    static let surface = adaptive(0xFFFFFF, 0x162334)
+    static let line = adaptive(0xCFDEEB, 0x314860)
+    static let success = adaptive(0x006442, 0x71E5BA)
+    static let missing = adaptive(0xA81324, 0xFF969C)
+    static let navy = Color(red:0.01, green:0.19, blue:0.38)
+    static let action = Color(red:0, green:0.34, blue:0.69)
+    static let banner = LinearGradient(colors:[navy, action], startPoint:.leading, endPoint:.trailing)
+}
+
+extension View {
+    func frbNavigation() -> some View {
+        toolbarBackground(FRBStyle.navy, for:.navigationBar)
+            .toolbarBackground(.visible, for:.navigationBar)
+            .toolbarColorScheme(.dark, for:.navigationBar)
+    }
+}
+
+/// A single weight and optical size keep unlike symbols aligned in service lists.
+struct ServiceIcon: View {
+    let name: String
+    var size: CGFloat = 44
+    var body: some View {
+        Image(systemName:name)
+            .font(.system(size:size * 0.50,weight:.medium))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(FRBStyle.blue)
+            .frame(width:size,height:size)
+            .background(FRBStyle.blue.opacity(0.09),in:RoundedRectangle(cornerRadius:size * 0.22))
+            .accessibilityHidden(true)
+    }
+}
+
+struct ServiceBanner: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing:16) {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName:symbol).font(.system(size:28,weight:.medium))
+                    .frame(width:48,height:48).accessibilityHidden(true)
+            }
+            VStack(alignment:.leading,spacing:4) {
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(detail).font(.subheadline).fixedSize(horizontal:false,vertical:true)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .foregroundStyle(.white).padding(18)
+        .background { BannerBackground() }
+    }
+}
+
+struct BannerBackground: View {
+    var body: some View {
+        FRBStyle.banner.overlay(alignment:.trailing) {
+            // Fixed vector motif. No raster assets or continuous redraws.
+            Canvas { context, size in
+                for index in 0..<12 {
+                    let inset = CGFloat(index) * 7
+                    let bounds = CGRect(x:size.width - 128 + inset, y:size.height * 0.42 - inset,
+                                        width:220, height:220)
+                    context.stroke(Path(ellipseIn:bounds),with:.color(.white.opacity(0.12)),lineWidth:1)
+                }
+            }.frame(width:148).accessibilityHidden(true)
+        }.clipShape(RoundedRectangle(cornerRadius:12))
+    }
+}
+
+struct PrimaryAction: ViewModifier {
+    func body(content: Content) -> some View {
+        content.font(.headline).frame(maxWidth:.infinity,minHeight:48)
+            .foregroundStyle(.white).background(FRBStyle.action,in:RoundedRectangle(cornerRadius:9))
+            .contentShape(Rectangle())
+    }
+}

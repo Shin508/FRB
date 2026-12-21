@@ -143,6 +143,50 @@ extension AccountSession {
     enum RemovalError: Error { case remotePending }
 }
 
+private struct ModelStorageSection: View {
+    @ObservedObject private var model = ModelDownload.shared
+
+    private var description: String {
+        if model.verifying { return "Verifica del modello in corso" }
+        if model.downloading { return "Download in corso · \(model.received.formatted(.byteCount(style:.file)))" }
+        if model.ready { return "Installato · \(ModelFiles.bytes.formatted(.byteCount(style:.file)))" }
+        if model.previousVersion { return "Versione precedente installata" }
+        if model.hasPartial { return "Download sospeso · \(model.received.formatted(.byteCount(style:.file)))" }
+        return "Non installato"
+    }
+
+    var body: some View {
+        Section {
+            NavigationLink {
+                LocalModelSettings()
+            } label: {
+                HStack(spacing:12) {
+                    ServiceIcon(name:"cpu")
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("Qwen 2.5").font(.headline).foregroundStyle(FRBStyle.heading)
+                        Label(description,systemImage:model.ready ? "checkmark.circle.fill" : "arrow.down.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(model.ready ? FRBStyle.success : FRBStyle.blue)
+                            .accessibilityIdentifier("modelStorageStatus")
+                    }
+                }.padding(.vertical,4)
+            }.accessibilityIdentifier("openModelStorage")
+            if model.ready || model.previousVersion || model.hasPartial {
+                RemoveModelButton(model:model)
+            }
+            if model.activeRequests > 0 {
+                Text("Attendi la fine della risposta prima di rimuovere Qwen.").font(.footnote)
+            } else if !model.error.isEmpty {
+                Label(model.error,systemImage:"exclamationmark.triangle").foregroundStyle(FRBStyle.missing)
+            }
+        } header: {
+            Text("Modello IA sul dispositivo")
+        } footer: {
+            Text("Puoi rimuovere il modello separatamente dall’archivio. I dati scolastici e le chat restano disponibili.")
+        }.onAppear { model.refresh() }
+    }
+}
+
 struct DataTools: View {
     @EnvironmentObject private var session: AccountSession
     @State private var includeDocuments = false
@@ -154,10 +198,11 @@ struct DataTools: View {
     @State var message = ""
     var body: some View {
         Form {
+            ModelStorageSection()
             Section("Archivio personale") {
                 Text("Il JSON include profilo e foto, indirizzi collegati, dati scolastici, partecipanti, istruzioni IA e chat salvate. Non include credenziali o messaggi Gmail.")
                 Toggle("Includi documenti", isOn: $includeDocuments)
-                Button("Esporta in File") { confirmExport = true }
+                Button("Esporta in File",systemImage:"square.and.arrow.up") { confirmExport = true }
                     .confirmationDialog("Salvare una copia non cifrata?", isPresented: $confirmExport, titleVisibility: .visible) {
                         Button("Scegli destinazione") {
                             guard case .active(let account) = session.state else { return }
@@ -170,10 +215,11 @@ struct DataTools: View {
             }
             Section("Cancella dal telefono") {
                 Text("Elimina circolari salvate, lezioni, attività, raccolte, conversazione e documenti archiviati in Francesco Redi. Restano profilo e servizi collegati. Le circolari pubbliche possono essere scaricate di nuovo. Per rimuovere anche il profilo apri Il mio profilo.")
-                Button("Cancella archivio locale",role:.destructive) { confirm = true }
+                Button("Cancella archivio locale",systemImage:"trash",role:.destructive) { confirm = true }
             }
             if !message.isEmpty { Text(message) }
-        }.navigationTitle("I tuoi dati")
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas)
+        .navigationTitle("Archivio ed esportazione").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Eliminare definitivamente l’archivio locale?",isPresented:$confirm) {
             Button("Elimina dati locali",role:.destructive) {
                 do { try LocalData.erase(db); message = "Archivio locale cancellato." }

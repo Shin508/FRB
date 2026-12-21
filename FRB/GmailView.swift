@@ -26,12 +26,17 @@ struct GmailView: View {
                     }
             } else {
                 ContentUnavailableView {
-                    Label("La tua posta", systemImage:"envelope.open.fill")
+                    VStack(spacing:16) {
+                        ServiceIcon(name:"envelope.open",size:68)
+                        Text("La tua posta").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
+                    }
                 } description: {
                     Text("Puoi collegare più caselle Google e scegliere per ciascuna se leggere soltanto o anche inviare email.")
                 } actions: {
-                    Button(gmail.changing ? "Collegamento…" : "Accedi con Google", action:{ choosingAccess = true })
-                        .buttonStyle(.borderedProminent).disabled(gmail.changing)
+                    Button { choosingAccess = true } label: {
+                        Label(gmail.changing ? "Collegamento…" : "Accedi con Google",systemImage:"arrow.right.circle")
+                            .modifier(PrimaryAction()).frame(maxWidth:320)
+                    }.buttonStyle(SchoolPressStyle()).disabled(gmail.changing)
                 }
             }
         }
@@ -141,7 +146,7 @@ private struct GmailInbox: View {
         List {
             VStack(alignment:.leading,spacing:12) {
                 if !gmail.account.canSend { Text("Sola lettura").font(.caption) }
-                Label(gmail.address,systemImage:"tray.fill").font(.subheadline.bold()).foregroundStyle(.indigo)
+                Label(gmail.address,systemImage:"tray.fill").font(.subheadline.bold()).foregroundStyle(FRBStyle.blue)
                 Picker("Posta in arrivo",selection:$unreadOnly) {
                     Text("Tutte").tag(false)
                     Text("Da leggere").tag(true)
@@ -165,7 +170,7 @@ private struct GmailInbox: View {
                 if wide {
                     Button { selection = message } label: { MailRow(item:message) }
                         .buttonStyle(.plain)
-                        .listRowBackground(selection?.id == message.id ? Color.indigo.opacity(0.10) : Color.clear)
+                        .listRowBackground(selection?.id == message.id ? FRBStyle.blue.opacity(0.10) : Color.clear)
                 } else {
                     NavigationLink {
                         GmailDetail(gmail:gmail,summary:message).navigationTitle("Messaggio").navigationBarTitleDisplayMode(.inline)
@@ -209,12 +214,12 @@ private struct MailRow: View {
         HStack(alignment:.top,spacing:12) {
             if !typeSize.isAccessibilitySize {
                 Text(item.sender.prefix(1).uppercased()).font(.headline)
-                    .foregroundStyle(.indigo).frame(width:38,height:38)
-                    .background(.indigo.opacity(0.1),in:Circle()).accessibilityHidden(true)
+                    .foregroundStyle(FRBStyle.blue).frame(width:38,height:38)
+                    .background(FRBStyle.blue.opacity(0.1),in:Circle()).accessibilityHidden(true)
             }
             VStack(alignment:.leading,spacing:4) {
                 HStack {
-                    if item.unread { Circle().fill(.indigo).frame(width:8,height:8).accessibilityLabel("Da leggere") }
+                    if item.unread { Circle().fill(FRBStyle.blue).frame(width:8,height:8).accessibilityLabel("Da leggere") }
                     Text(item.sender).font(.headline).lineLimit(1)
                     Spacer(minLength:4)
                     if let date = item.received {

@@ -69,8 +69,8 @@ struct FilesView: View {
                 NavigationLink { FileDetail(file:file) } label: {
                     HStack(spacing:12) {
                         Image(systemName:file.ext.lowercased() == "pdf" ? "doc.richtext.fill" : "doc.fill")
-                            .font(.title3).foregroundStyle(.indigo).frame(width:38,height:44)
-                            .background(.indigo.opacity(0.10),in:RoundedRectangle(cornerRadius:10))
+                            .font(.title3).foregroundStyle(FRBStyle.blue).frame(width:38,height:44)
+                            .background(FRBStyle.blue.opacity(0.10),in:RoundedRectangle(cornerRadius:10))
                             .accessibilityHidden(true)
                         VStack(alignment:.leading,spacing:4) {
                             Text(file.name).font(.headline)

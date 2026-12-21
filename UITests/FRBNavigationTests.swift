@@ -169,6 +169,30 @@ final class FRBNavigationTests:XCTestCase {
         app.buttons["Gita"].tap()
         XCTAssertTrue(app.staticTexts["Totale raccolto"].waitForExistence(timeout:3))
         XCTAssertFalse(app.staticTexts["Autorizzazioni ricevute"].exists)
+        app.buttons["exportCollection"].tap()
+        XCTAssertTrue(app.navigationBars["Esporta resoconto"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Copia messaggio"].exists)
+        XCTAssertFalse(app.switches["reportPeople"].exists)
+        app.buttons["PDF"].tap()
+        XCTAssertTrue(app.buttons["Salva PDF in File"].waitForExistence(timeout:5))
+        app.buttons["Apri anteprima PDF"].tap()
+        XCTAssertTrue(app.navigationBars["Anteprima PDF"].waitForExistence(timeout:5))
+    }
+
+    func testModelVisibleInArchive() {
+        let app = launch()
+        app.tabBars.buttons["Scuola"].tap()
+        let settings = app.buttons["Impostazioni"]
+        if !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        let archive = app.buttons["Archivio ed esportazione"]
+        XCTAssertTrue(archive.waitForExistence(timeout:5))
+        archive.tap()
+        XCTAssertTrue(app.navigationBars["Archivio ed esportazione"].waitForExistence(timeout:5))
+        let model = app.buttons["openModelStorage"]
+        XCTAssertTrue(model.waitForExistence(timeout:5))
+        model.tap()
+        XCTAssertTrue(app.navigationBars["Modello locale"].waitForExistence(timeout:5))
     }
 
     func testChatReminderOffline() {

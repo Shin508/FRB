@@ -37,13 +37,12 @@ private struct Avatar: View {
             if let data = details.photo, let image = UIImage(data: data) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                LinearGradient(colors: [.indigo, Color(red: 0.06, green: 0.39, blue: 0.48)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                FRBStyle.banner
                 if details.initials.isEmpty {
                     Image(systemName: "person.fill").font(.system(size: size * 0.43))
                 } else {
                     Text(details.initials)
-                        .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+                        .font(.system(size: size * 0.38, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.5)
                 }
             }
@@ -99,15 +98,13 @@ struct AccountForm: View {
                 fields
                 Button(action: submit) {
                     HStack(spacing: 10) {
-                        Text(account == nil ? "INVIO" : "Salva modifiche").font(.headline)
+                        Text(account == nil ? "Crea profilo" : "Salva modifiche").font(.headline)
                         Image(systemName: account == nil ? "arrow.right" : "checkmark")
                             .font(.subheadline.bold()).accessibilityHidden(true)
                     }
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .foregroundStyle(.white)
-                    .background(LinearGradient(colors: [.indigo, Color(red: 0.19, green: 0.29, blue: 0.73)],
-                                               startPoint: .leading, endPoint: .trailing),
-                                in: RoundedRectangle(cornerRadius: 18))
+                    .background(FRBStyle.action, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(SchoolPressStyle())
                 .disabled(selection != nil || recovering)
@@ -154,7 +151,7 @@ struct AccountForm: View {
         }
         .background {
             Color(.systemGroupedBackground).ignoresSafeArea()
-            LinearGradient(colors: [.indigo.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
+            LinearGradient(colors: [FRBStyle.blue.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
         }
         .navigationBarBackButtonHidden(deleting)
@@ -169,7 +166,7 @@ struct AccountForm: View {
         .sheet(item: $cropPhoto) { photo in
             PhotoCropEditor(photo: photo) { details.photo = $0 }
         }
-        .tint(.indigo)
+        .tint(FRBStyle.blue)
         .navigationTitle("Il mio profilo").navigationBarTitleDisplayMode(.inline)
         .alert("Account", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
             Button("OK") { error = "" }
@@ -181,10 +178,10 @@ struct AccountForm: View {
             HStack(spacing: 10) {
                 Image("Brand").resizable().frame(width: 34, height: 34)
                     .background(.white, in: Circle()).clipShape(Circle()).accessibilityHidden(true)
-                Text("Francesco Redi").font(.system(.headline, design: .rounded)).foregroundStyle(.indigo)
+                Text("Francesco Redi").font(.system(.headline)).foregroundStyle(FRBStyle.blue)
             }
             Text("Crea il tuo account")
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .font(.system(.largeTitle, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -199,12 +196,12 @@ struct AccountForm: View {
                         .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 2))
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "camera.fill").font(.footnote)
-                                .foregroundStyle(.indigo).frame(width: 28, height: 28)
+                                .foregroundStyle(FRBStyle.blue).frame(width: 28, height: 28)
                                 .background(.white, in: Circle())
                         }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(name.isEmpty ? "Il tuo profilo" : name)
-                            .font(.system(.title3, design: .rounded, weight: .bold))
+                            .font(.system(.title3, weight: .bold))
                             .lineLimit(2).minimumScaleFactor(0.8)
                         if !details.trimmed.schoolClass.isEmpty {
                             Text("Classe \(details.trimmed.schoolClass)").font(.subheadline)
@@ -216,14 +213,7 @@ struct AccountForm: View {
                 .multilineTextAlignment(.leading)
                 .padding(20).foregroundStyle(.white)
                 .background {
-                    ZStack(alignment: .trailing) {
-                        LinearGradient(colors: [Color(red: 0.11, green: 0.16, blue: 0.39),
-                                                Color(red: 0.24, green: 0.26, blue: 0.61),
-                                                Color(red: 0.05, green: 0.36, blue: 0.46)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Circle().stroke(.white.opacity(0.08), lineWidth: 24).offset(x: 44, y: 30)
-                        Circle().stroke(.white.opacity(0.18), lineWidth: 1).offset(x: 22, y: 10)
-                    }.clipShape(RoundedRectangle(cornerRadius: 24))
+                    BannerBackground()
                 }
             }
             .buttonStyle(SchoolPressStyle())
@@ -276,7 +266,7 @@ struct AccountForm: View {
     private func field(_ title: String, symbol: String, prompt: String, value: Binding<String>, id: Field, next: Field?) -> some View {
         let missing = id == .firstName && attempted && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let invalid = id == .email && invalidEmail && (attempted || (!email.isEmpty && focus != .email))
-        let accent: Color = missing || invalid ? .red : .indigo
+        let accent: Color = missing || invalid ? .red : FRBStyle.blue
         return HStack(spacing: 14) {
             Image(systemName: symbol).frame(width: 26).foregroundStyle(accent).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {

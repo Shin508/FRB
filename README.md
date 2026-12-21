@@ -141,7 +141,15 @@ L’indice del sito dichiara un feed RSS dedicato. Il servizio usa il feed per l
 
 Fonti della scuola. [Archivio](https://www.isfrancescoredi.edu.it/circolare/) · [Feed RSS](https://www.isfrancescoredi.edu.it/circolare/feed/) · [Regole di accesso](https://www.isfrancescoredi.edu.it/robots.txt)
 
+## Raccolte di classe
+
+In **Scuola → Raccolte di classe** puoi selezionare quote, autorizzazioni o entrambe. Tocca il nome per modificare gli stati. **Solo mancanti** mostra chi ha almeno una voce ancora da ricevere o da confermare. «Non partecipa» esclude la singola voce. I totali senza nome non saldano le posizioni individuali.
+
+Da **Esporta** scegli **Messaggio** per leggere, copiare o condividere il testo oppure **PDF** per aprire l’anteprima, salvare in File o condividere. Il resoconto riguarda tutta la raccolta, anche quando il filtro è attivo. I nominativi sono esclusi a ogni apertura e puoi includerli con il relativo interruttore. Le note restano escluse. Verifica i destinatari prima di condividere. Il pulsante di copia conserva il testo negli appunti locali per cinque minuti.
+
 ## IA di Francesco Redi
+
+In **Scuola → Impostazioni → Archivio ed esportazione** puoi controllare se Qwen è installato. **Elimina modello e download** richiede conferma ed è disponibile a elaborazione, download e verifica terminati. Rimuove i file del modello e i download sospesi senza modificare chat, profilo, documenti o raccolte.
 
 Per una raccolta scrivi «Crea una raccolta per la gita da 12,50 € a testa». Per un’attività prova «Aggiungi un compito di matematica». La chat prepara una scheda locale anche senza modello. Verifica i dati e tocca **Crea raccolta** o **Crea attività** per salvare. Nelle circolari usa **Sintesi** per analizzare anche i PDF salvati oppure **Messaggio** per una bozza rapida dal solo testo della circolare. Le altre azioni sono nel menu in alto.
 

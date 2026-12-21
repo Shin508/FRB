@@ -232,12 +232,16 @@ private struct CircularArchive: View {
             List {
                 VStack(alignment:.leading,spacing:6) {
                     if !saved.isEmpty {
-                        Text(search.isEmpty ? "\(saved.count) circolari in archivio" : (matches.count == 1 ? "1 risultato" : "\(matches.count) risultati"))
-                            .font(.subheadline.bold()).monospacedDigit()
+                        Label(search.isEmpty ? "\(saved.count) circolari in archivio" : (matches.count == 1 ? "1 risultato" : "\(matches.count) risultati"),
+                              systemImage:search.isEmpty ? "archivebox" : "magnifyingglass")
+                            .font(.headline).foregroundStyle(FRBStyle.heading).monospacedDigit()
+                        if pages > 1 {
+                            Text("Pagina \(current) di \(pages)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
                     if !linkError.isEmpty { Text(linkError).font(.footnote).foregroundStyle(.secondary) }
-                }.id("archiveTop").listRowBackground(Color.clear)
+                }.id("archiveTop").listRowBackground(FRBStyle.blue.opacity(0.08))
                 ForEach(matches.dropFirst((current-1)*20).prefix(20)) { row in
                     SchoolLink { BulletinDetail(row:row) } label: { BulletinRow(row:row) }
                 }
@@ -263,6 +267,7 @@ private struct CircularArchive: View {
                     else { ContentUnavailableView("Archivio vuoto",systemImage:"tray",description:Text("Tocca Aggiorna per leggere le circolari della scuola.")) }
                 }
             }
+            .scrollContentBackground(.hidden).background(FRBStyle.canvas)
             .onChange(of:search) { _,_ in page = 1; reader.scrollTo("archiveTop",anchor:.top) }
             .onChange(of:current) { _,_ in reader.scrollTo("archiveTop",anchor:.top) }
         }
@@ -316,12 +321,13 @@ struct BulletinRow: View {
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             Label(Self.publication(row.indexedDate),systemImage:"calendar")
-                .font(.caption.weight(.medium)).foregroundStyle(.indigo)
-            Text(row.indexedTitle).font(.headline).lineLimit(3)
+                .font(.caption.weight(.medium)).foregroundStyle(FRBStyle.blue)
+            Text(row.indexedTitle).font(.headline).foregroundStyle(FRBStyle.heading).lineLimit(3)
             if !row.summary.isEmpty {
-                Label("Sintesi disponibile",systemImage:"sparkles").font(.caption).foregroundStyle(.secondary)
+                Label("Sintesi disponibile",systemImage:"text.alignleft").font(.caption.bold()).foregroundStyle(FRBStyle.blue)
+                    .padding(.horizontal,8).padding(.vertical,4).background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
             }
-        }.padding(.vertical,6)
+        }.multilineTextAlignment(.leading).padding(.vertical,9)
     }
 }
 
@@ -389,12 +395,12 @@ struct BulletinDetail: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
-                    Label(BulletinRow.publication(item.published),systemImage:"calendar").font(.subheadline).foregroundStyle(.indigo)
-                    Text(item.title).font(.system(.title2,design:.rounded,weight:.bold))
+                    Label(BulletinRow.publication(item.published),systemImage:"calendar").font(.subheadline).foregroundStyle(FRBStyle.blue)
+                    Text(item.title).font(.system(.title2,weight:.bold))
                     if !row.summary.isEmpty {
                         DisclosureGroup("Sintesi",isExpanded:$expanded) {
                             Text(row.summary).textSelection(.enabled).padding(.top,10)
-                        }.padding().background(.indigo.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
+                        }.padding().background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
                     }
                     Divider()
                     Text(item.body.isEmpty ? item.description : item.body).lineSpacing(5).textSelection(.enabled)

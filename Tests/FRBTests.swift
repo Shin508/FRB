@@ -48,10 +48,91 @@ final class FRBTests: XCTestCase {
         }
     }
 
-    @MainActor func testReportDefaultsToTotals() {
+    @MainActor func testReportDefaultsToTotals() throws {
         let book = CollectionBook("Viaggio", source: "")
         book.people = [Participant("PrivateAlias")]
-        XCTAssertFalse(BookDetail(book: book).report.contains("PrivateAlias"))
+        book.people.first?.notes = "PrivateNotes"
+        let report = CollectionReport(book:book)
+        XCTAssertTrue(report.entries.isEmpty)
+        XCTAssertFalse(report.message.contains("PrivateAlias"))
+        let pdf = try XCTUnwrap(PDFDocument(data:report.pdf()))
+        let text = try XCTUnwrap(pdf.string)
+        XCTAssertTrue(text.contains("Viaggio"))
+        XCTAssertFalse(text.contains("PrivateAlias"))
+        XCTAssertFalse(text.contains("PrivateNotes"))
+    }
+
+    @MainActor func testOutstandingByRequirementAndExport() {
+        let book = CollectionBook("Uscita",source:"")
+        let a = Participant("Anna")
+        book.people = [a]
+        book.cents = 1200
+        book.unassignedCents = 300
+        book.unassignedForms = 1
+        a.notes = "MaiCondividere"
+        for kind in CollectionKind.allCases {
+            book.kind = kind
+            for payment in DeliveryStatus.allCases {
+                for form in DeliveryStatus.allCases {
+                    a.payment = payment.rawValue
+                    a.form = form.rawValue
+                    let needsPayment = kind != .form && payment != .received && payment != .exempt
+                    let needsForm = kind != .payment && form != .received && form != .exempt
+                    XCTAssertEqual(book.complete(a),!(needsPayment || needsForm))
+                    let report = CollectionReport(book:book,includePeople:true)
+                    XCTAssertEqual(report.entries.first?.outstanding,needsPayment || needsForm)
+                    XCTAssertEqual(report.columns,kind.requirements)
+                    XCTAssertTrue(report.message.contains("Anna"))
+                    XCTAssertFalse(report.message.contains("MaiCondividere"))
+                    if kind == .payment { XCTAssertFalse(report.message.contains("Autorizzazione")) }
+                    if kind == .form { XCTAssertFalse(report.message.contains("Quota")) }
+                }
+            }
+        }
+        book.kind = .both
+        a.payment = "Completato"
+        a.form = "Mancante"
+        XCTAssertEqual(book.collected,1500)
+        XCTAssertEqual(book.receivedForms,1)
+        let report = CollectionReport(book:book,includePeople:true)
+        XCTAssertTrue(report.message.contains("Quota versata"))
+        XCTAssertTrue(report.message.contains("Autorizzazione non consegnata"))
+        XCTAssertTrue(report.message.contains("Autorizzazioni in sospeso · 1"))
+    }
+
+    @MainActor func testLongReportHasRepeatedHeadersAndAllParticipants() throws {
+        let book = CollectionBook("Visita didattica",source:"")
+        book.people = (1...72).map { Participant(String(format:"Socio%03d",$0)) }
+        book.people.append(Participant(String(repeating:"Nome molto lungo ",count:160) + "FineNome"))
+        book.people.first?.notes = "PrivateNotes"
+        let report = CollectionReport(book:book,includePeople:true)
+        let pdf = try XCTUnwrap(PDFDocument(data:report.pdf()))
+        XCTAssertGreaterThan(pdf.pageCount,2)
+        let text = try XCTUnwrap(pdf.string)
+        XCTAssertFalse(text.contains("PrivateNotes"))
+        XCTAssertTrue(text.contains("FineNome"))
+        for i in 1...72 { XCTAssertTrue(text.contains(String(format:"Socio%03d",i))) }
+        for i in 0..<pdf.pageCount {
+            let page = try XCTUnwrap(pdf.page(at:i)?.string)
+            XCTAssertTrue(page.contains("Partecipante"))
+            XCTAssertTrue(page.contains("Autorizzazione"))
+        }
+    }
+
+    func testRemoveModelKeepsOtherFiles() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer { try? fm.removeItem(at:folder) }
+        let files = [ModelFiles.model, ModelFiles.partial, ModelFiles.resumeData].map {
+            folder.appendingPathComponent($0.lastPathComponent)
+        } + [folder.appendingPathComponent("previous.gguf")]
+        let archive = folder.appendingPathComponent("archive.json")
+        for url in files + [archive] { try Data([1,2,3]).write(to:url) }
+        try ModelFiles.removeDownloads(in:folder)
+        try ModelFiles.removeDownloads(in:folder)
+        for url in files { XCTAssertFalse(fm.fileExists(atPath:url.path)) }
+        XCTAssertEqual(try Data(contentsOf:archive),Data([1,2,3]))
     }
 
     @MainActor func testAccountLifecycle() throws {

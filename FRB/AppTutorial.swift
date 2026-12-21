@@ -30,11 +30,11 @@ enum TourStep: Int, CaseIterable {
         case .timetable:
             ("Orario", "clock.fill", "Scegli Aggiungi lezione, indica materia, giorno e orari. Ritrovi le lezioni della settimana in Oggi, e, se lo scegli, nel widget e con Siri.")
         case .collections:
-            ("Raccolte di classe", "person.2.fill", "Crea una raccolta per quote, autorizzazioni o entrambe. Registra i totali oppure aggiungi le sigle dei partecipanti per sapere chi ha già pagato o consegnato il modulo.")
+            ("Raccolte di classe", "person.2.fill", "Registra quote e autorizzazioni. Tocca una sigla per aggiornare le consegne. In rosso vedi cosa manca. Da Esporta scegli un PDF o un messaggio, con o senza nomi.")
         case .documents:
             ("Documenti", "folder.fill", "Qui ritrovi gli allegati salvati. Tocca Importa per aggiungere un file, poi aprilo per assegnare una categoria, esportarlo o riassumerne il testo.")
         case .settings:
-            ("Impostazioni", "gearshape.fill", "Scegli il tema e configura gli avvisi per scadenze, posta e circolari. In Privacy e assistente gestisci chat, ricerca web e blocco dell’app. Da Archivio ed esportazione puoi salvare una copia dei dati.")
+            ("Impostazioni", "gearshape.fill", "Scegli il tema e configura gli avvisi. In Privacy e assistente gestisci chat, ricerca web e blocco dell’app. Da Archivio ed esportazione puoi salvare i dati o rimuovere il modello IA.")
         case .assistant:
             ("Assistente IA", "bubble.left.and.bubble.right.fill", "Scrivi «Ricordami domani alle 8 di portare il modulo» e conferma la proposta. Con + alleghi file o abiliti i dati scolastici. Scarica Qwen per le risposte libere e le sintesi. In Cronologia ritrovi le chat.")
         case .profile:
@@ -185,7 +185,7 @@ struct AppTutorial: View {
                     RoundedRectangle(cornerRadius: radius)
                         .stroke(.white, lineWidth: 2)
                         .shadow(color: .cyan, radius: 5)
-                        .shadow(color: .indigo, radius: 12)
+                        .shadow(color: FRBStyle.blue, radius: 12)
                         .frame(width: hole.width, height: hole.height)
                         .position(hole.centerPoint)
                         .accessibilityElement(children: .ignore)
@@ -217,8 +217,8 @@ struct AppTutorial: View {
         let last = step == .profile
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: content.symbol).foregroundStyle(.indigo).accessibilityHidden(true)
-                Text(content.title).font(.system(.title3, design: .rounded, weight: .bold))
+                ServiceIcon(name:content.symbol,size:32)
+                Text(content.title).font(.title3.bold()).foregroundStyle(FRBStyle.heading)
                     .accessibilityAddTraits(.isHeader).accessibilityFocused($readingTitle)
                     .accessibilityIdentifier("tourTitle")
                 Spacer(minLength: 4)
@@ -244,8 +244,8 @@ struct AppTutorial: View {
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             }
         }
-        .padding(18).tint(.indigo)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+        .padding(18).tint(FRBStyle.blue)
+        .background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
         .onChange(of: step, initial: true) { _, _ in readingTitle = true }
     }

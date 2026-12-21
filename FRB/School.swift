@@ -7,39 +7,41 @@ struct SchoolView: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum:305),spacing:16)],spacing:14) {
-                    tile(.agenda,"calendar",.red,"Appuntamenti e promemoria") { AgendaView() }
-                    tile(.tasks,"checklist",.orange,"Compiti, verifiche e scadenze") { StudyPlan() }
-                    tile(.timetable,"clock.fill",.indigo,"Materie, aule e docenti") { Timetable() }
-                    tile(.collections,"person.2.fill",.teal,"Quote e autorizzazioni") { BooksView() }
-                    tile(.documents,"folder.fill",.blue,"File e allegati salvati") { FilesView() }
-                    tile(.settings,"gearshape.fill",.gray,"Aspetto, privacy e avvisi") { SettingsView() }
+                VStack(alignment:.leading,spacing:16) {
+                    ServiceBanner(symbol:"building.columns",title:"Servizi scolastici",detail:"Francesco Redi · Area personale")
+                    LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum:305),spacing:16)],spacing:12) {
+                        tile(.agenda,"calendar.badge.clock","Appuntamenti e promemoria") { AgendaView() }
+                        tile(.tasks,"checklist","Compiti, verifiche e scadenze") { StudyPlan() }
+                        tile(.timetable,"clock","Materie, aule e docenti") { Timetable() }
+                        tile(.collections,"person.2","Quote e autorizzazioni") { BooksView() }
+                        tile(.documents,"folder","File e allegati salvati") { FilesView() }
+                        tile(.settings,"gearshape","Aspetto, privacy e avvisi") { SettingsView() }
+                    }
                 }
                 .padding(18).frame(maxWidth:1040).frame(maxWidth:.infinity)
             }
             .onChange(of: tour, initial: true) { _, step in
-                if let step, step.tab == 3 { reader.scrollTo(step == .school ? .agenda : step, anchor: .top) }
+                if let step, step.tab == 3 && step != .school { reader.scrollTo(step, anchor: .top) }
             }
-        }.background(Color(.systemGroupedBackground)).navigationTitle("Scuola")
+        }.background(FRBStyle.canvas).navigationTitle("Scuola")
     }
 
-    private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ color:Color, _ subtitle:String,
+    private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ subtitle:String,
                                         @ViewBuilder destination: @escaping () -> Destination) -> some View {
         let title = step.content.title
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:14))
         return SchoolLink(destination:destination) {
             layout {
-                Image(systemName:symbol).font(.title3.weight(.semibold)).foregroundStyle(color.gradient)
-                    .frame(width:46,height:46).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:15))
+                ServiceIcon(name:symbol)
                 VStack(alignment:.leading,spacing:4) {
                     HStack {
-                        Text(title).font(.system(.headline,design:.rounded))
+                        Text(title).font(.headline).foregroundStyle(FRBStyle.heading)
                         Spacer(minLength:4)
-                        Image(systemName:"arrow.up.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(FRBStyle.blue)
                     }
                     Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.multilineTextAlignment(.leading).padding(16).modifier(HomeSurface())
+            }.multilineTextAlignment(.leading).padding(.vertical,13).padding(.horizontal,16).modifier(HomeSurface())
         }.buttonStyle(SchoolPressStyle()).accessibilityLabel(title)
             .accessibilityHint(subtitle)
             .tourTarget(step).id(step)
@@ -63,7 +65,7 @@ struct StudyPlan: View {
                 if !visible.isEmpty {
                     VStack(alignment:.leading,spacing:8) {
                         Text("\(completed) di \(visible.count) completate").font(.subheadline.bold()).monospacedDigit()
-                        ProgressView(value:Double(completed),total:Double(visible.count)).tint(.indigo)
+                        ProgressView(value:Double(completed),total:Double(visible.count)).tint(FRBStyle.blue)
                     }.padding(.vertical,6).accessibilityElement(children:.combine)
                 }
                 Button("Nuova attività",systemImage:"plus.circle.fill") { addTask = true }
@@ -181,7 +183,7 @@ struct Timetable: View {
         } label: {
             VStack(spacing:6) {
                 Text("\(count)").font(.caption.bold()).monospacedDigit()
-                Capsule().fill(open ? Color.indigo : Color.indigo.opacity(count == 0 ? 0.1 : 0.4))
+                Capsule().fill(open ? FRBStyle.blue : FRBStyle.blue.opacity(count == 0 ? 0.1 : 0.4))
                     .frame(width:12,height:height)
                     .frame(height:42,alignment:.bottom)
                 Text(name.prefix(3)).font(.caption2.weight(.semibold))
@@ -199,11 +201,11 @@ struct LessonRow: View {
     var body: some View {
         let details = [lesson.teacher,lesson.room,lesson.notes].filter { !$0.isEmpty }.joined(separator:" · ")
         HStack(spacing:12) {
-            Capsule().fill(current ? Color.indigo : Color.secondary.opacity(0.25)).frame(width:4)
+            Capsule().fill(current ? FRBStyle.blue : Color.secondary.opacity(0.25)).frame(width:4)
             VStack(alignment:.leading,spacing:4) {
                 let hours = SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end)
                 Text(current ? "In corso · " + hours : hours)
-                    .font(.caption.bold()).monospacedDigit().foregroundStyle(current ? Color.indigo : Color.secondary)
+                    .font(.caption.bold()).monospacedDigit().foregroundStyle(current ? FRBStyle.blue : Color.secondary)
                 Text(lesson.subject).font(.headline)
                 if !details.isEmpty { Text(details).font(.subheadline).foregroundStyle(.secondary) }
             }

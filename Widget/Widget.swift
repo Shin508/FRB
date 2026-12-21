@@ -24,7 +24,7 @@ struct DayCard: View {
     @Environment(\.widgetFamily) var family
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
-            if family != .accessoryRectangular { Label("Francesco Redi",systemImage:"book.closed").font(.caption.bold()).foregroundStyle(.indigo) }
+            if family != .accessoryRectangular { Label("Francesco Redi",systemImage:"book.closed").font(.caption.bold()).foregroundStyle(.blue) }
             if let day = entry.next {
                 Text(day,format:.dateTime.weekday(.wide)).font(.headline)
                 ForEach(Array(entry.lessons.prefix(family == .accessoryRectangular ? 1:3).enumerated()),id:\.offset) { _,l in
