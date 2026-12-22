@@ -1,12 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+arch="$(uname -m)"
 device="${SIMULATOR_ID:-$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime,rows in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in rows if d["name"].startswith("iPhone") and d.get("isAvailable")))')}"
 # Wait for system services before XCTest starts its launch timeout on a fresh runner.
 if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
   xcrun simctl bootstatus "$device" -b
 fi
-xcodebuild test -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=arm64" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+xcodebuild test -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
 # Controlla anche le azioni locali e le fonti della chat su iPad.
 if [[ -z "${SIMULATOR_ID:-}" ]]; then
@@ -18,7 +19,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
       xcrun simctl bootstatus "$tablet" -b
     fi
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
-      -destination "platform=iOS Simulator,id=$tablet,arch=arm64" \
+      -destination "platform=iOS Simulator,id=$tablet,arch=$arch" \
       -only-testing:FRBUITests/FRBNavigationTests/testCircularAnswerOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testChatReminderOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testReplayJumpAndSkipTutorial \
