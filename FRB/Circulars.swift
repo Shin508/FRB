@@ -90,6 +90,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 }
                 try db.save()
                 await notify(fresh)
+                if current == generation && !fresh.isEmpty { prepareTexts(db,all:false) }
                 succeeded = true
                 return
             }
@@ -200,12 +201,15 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                     }
                 }
                 // Le comunicazioni sulle variazioni hanno precedenza nel recupero iniziale.
-                let urgent = pending.filter { CircularSearch.scheduleIntent(ItalianText.fold($0.title)) != nil }
+                let urgent = pending.filter {
+                    let text = ItalianText.fold($0.title + " " + $0.description)
+                    return CircularSearch.scheduleIntent(text) != nil || text.contains("assemblea sindacale")
+                }
                 let ids = Set(urgent.map(\.id))
                 var ordered = Array(pending.prefix(2))
                 ordered.append(contentsOf:urgent.filter { !pending.prefix(2).contains($0) })
                 ordered.append(contentsOf:pending.dropFirst(2).filter { !ids.contains($0.id) })
-                let requests = ordered.prefix(all ? ordered.count : 3)
+                let requests = ordered.prefix(all ? ordered.count : 8)
                 var completed = 0
                 var failures = 0
                 for item in requests {
@@ -404,6 +408,22 @@ func matchingBulletins(_ rows:[SavedBulletin],search:String) -> [SavedBulletin] 
     }
     return rows.filter { $0.indexedTitle.localizedStandardContains(query) }
 }
+private struct AudienceLabel: View {
+    @EnvironmentObject private var session: AccountSession
+    let row: SavedBulletin
+
+    var body: some View {
+        if let student = StudentClass(session.schoolClass), let item = row.value {
+            let audience = student.audience(of:item)
+            if audience != .unspecified {
+                Label(audience.label,systemImage:audience == .included ? "person.2.fill" : "person.2")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(audience == .included ? FRBStyle.success : Color.secondary)
+            }
+        }
+    }
+}
+
 struct BulletinRow: View {
     let row: SavedBulletin
     static func publication(_ raw: String) -> String { SchoolDay.publication(raw) }
@@ -412,7 +432,8 @@ struct BulletinRow: View {
             Label(Self.publication(row.indexedDate),systemImage:"calendar")
                 .font(.caption.weight(.medium)).foregroundStyle(FRBStyle.blue)
             Text(row.indexedTitle).font(.headline).foregroundStyle(FRBStyle.heading).lineLimit(3)
-            if !row.summary.isEmpty {
+            AudienceLabel(row:row)
+            if !row.brief.isEmpty {
                 Label("Sintesi disponibile",systemImage:"text.alignleft").font(.caption.bold()).foregroundStyle(FRBStyle.blue)
                     .padding(.horizontal,8).padding(.vertical,4).background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
             }
@@ -445,7 +466,7 @@ struct BulletinDetail: View {
                         ToolbarItem(placement:.topBarTrailing) {
                             Menu("Altre azioni", systemImage:"ellipsis.circle") {
                                 Button("Chiedi a Francesco Redi",systemImage:"sparkles") { destination = .assistant }
-                                if !row.summary.isEmpty {
+                                if !row.brief.isEmpty {
                                     Button("Aggiorna sintesi e PDF salvati",systemImage:"arrow.clockwise") {
                                         summarize(item)
                                     }.disabled(busy || item.body.isEmpty)
@@ -465,7 +486,7 @@ struct BulletinDetail: View {
                         }
                     }
                     .sheet(isPresented:$writing) {
-                        ClassMessageView(item:item, style:$style, draft:$draft)
+                        ClassMessageView(item:item, pdfs:savedPDFs(item), style:$style, draft:$draft)
                     }
             } else {
                 ContentUnavailableView("Circolare non disponibile",systemImage:"doc")
@@ -486,9 +507,10 @@ struct BulletinDetail: View {
                 VStack(alignment:.leading,spacing:18) {
                     Label(BulletinRow.publication(item.published),systemImage:"calendar").font(.subheadline).foregroundStyle(FRBStyle.blue)
                     Text(item.title).font(.system(.title2,weight:.bold))
-                    if !row.summary.isEmpty {
+                    AudienceLabel(row:row)
+                    if !row.brief.isEmpty {
                         DisclosureGroup("Sintesi",isExpanded:$expanded) {
-                            Text(row.summary).textSelection(.enabled).padding(.top,10)
+                            Text(row.brief).textSelection(.enabled).padding(.top,10)
                         }.padding().background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
                     }
                     Divider()
@@ -517,7 +539,7 @@ struct BulletinDetail: View {
                             Button("Interrompi") { analysis?.cancel() }
                         }
                     } else {
-                        Text("L’IA seleziona frasi originali. Verifica contesto e allegati.").font(.caption)
+                        Text("Solo i dettagli pratici. Controlla date e allegati.").font(.caption)
                         ViewThatFits(in:.horizontal) {
                             HStack { actions(item) }
                             VStack { actions(item) }
@@ -530,7 +552,7 @@ struct BulletinDetail: View {
 
     @ViewBuilder private func actions(_ item: Bulletin) -> some View {
         Button("Sintesi",systemImage:"sparkles") {
-            if row.summary.isEmpty { summarize(item) } else { expanded.toggle() }
+            if row.brief.isEmpty { summarize(item) } else { expanded.toggle() }
         }.buttonStyle(.bordered)
         Button("Messaggio",systemImage:"bubble.left.fill") { writing = true }.buttonStyle(.borderedProminent)
     }
@@ -564,23 +586,19 @@ struct BulletinDetail: View {
         }
     }
 
+    private func savedPDFs(_ item: Bulletin) -> [Data] {
+        files.filter { $0.source == item.id && $0.ext.lowercased() == "pdf" }.map(\.contents)
+    }
+
     private func summarize(_ item:Bulletin) {
         error = ""
         analysis = Task {
             defer { analysis = nil }
             do {
-                try SchoolAssistant.requireAccess()
-                var source = item.title + "\n" + item.body
-                for file in files where file.source == item.id && file.ext.lowercased() == "pdf" {
-                    try Task.checkCancellation()
-                    let text = try await Documents.pdfText(file.contents)
-                    guard source.count + text.count < 120000 else { throw FRBError("Testo troppo lungo per una sola analisi.") }
-                    source += "\nAllegato \(file.name)\n" + text
-                }
-                guard source.count < 120000 else { throw FRBError("Testo troppo lungo per una sola analisi.") }
-                let reply = try await SchoolAssistant.summarize(source)
+                let reply = try await CircularBrief.prepare(item,pdfs:savedPDFs(item))
                 try Task.checkCancellation()
-                row.summary = reply
+                guard row.modelContext != nil, row.value == item else { return }
+                row.brief = reply
                 try db.save()
                 expanded = true
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -588,31 +606,9 @@ struct BulletinDetail: View {
     }
 }
 
-enum ClassMessage {
-    static func source(_ text: String) -> String {
-        let clean = text.replacingOccurrences(of:#"(?im)^\s*(?:(?:il|la)\s+)?(?:dirigente scolastic[oa]|preside|firma(?:to)? digitalmente|f\.to)\b[\s\S]*$"#,with:"",options:.regularExpression)
-        if clean.count <= 4800 { return clean }
-        return String(clean.prefix(3200)) + "\n[…]\n" + String(clean.suffix(1600))
-    }
-
-    static func clean(_ response: String, tone: String) throws -> String {
-        var result = source(response)
-            .replacingOccurrences(of:#"(?im)[ \t]*\bfont[ei]\s*[:\-–].*$"#,with:"",options:.regularExpression)
-            .components(separatedBy:.newlines)
-            .filter { $0.range(of:#"(?i)\b(?:preside|dirigente|font[ei]|firmato|protocollo)\b|https?://"#,options:.regularExpression) == nil }
-            .joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\"«»")))
-        if tone == "Informale" {
-            result = result.replacingOccurrences(of:#"(?i)\b(?:bro|zio)\b[!, ]*|\bfra\b[!,]\s*"#,with:"",options:.regularExpression)
-                .replacingOccurrences(of:#"(?i)^(?:ciao |ehi )?(?:raga(?:zzi|zze)?|gentili studenti|cari compagni|ciao)[,!: ]*"#,with:"",options:.regularExpression)
-            if !result.isEmpty { result = "Raga, " + result.prefix(1).lowercased() + String(result.dropFirst()) }
-        }
-        guard !result.isEmpty else { throw FRBError("La bozza non contiene informazioni utili. Prova a cambiare tono.") }
-        return result
-    }
-}
-
 private struct ClassMessageView: View {
     let item: Bulletin
+    let pdfs: [Data]
     @Binding var style: String
     @Binding var draft: String
     @Environment(\.dismiss) private var dismiss
@@ -634,7 +630,7 @@ private struct ClassMessageView: View {
                         Button(draft.isEmpty ? "Prepara bozza" : "Riscrivi bozza",systemImage:"sparkles") { generate() }
                     }
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
-                } footer: { Text("La bozza usa il testo della circolare. Controlla date, nomi e allegati prima di condividerla.") }
+                } footer: { Text("Uso la circolare e i PDF salvati. Verifica orari, quote e scadenze prima di condividere.") }
                 Section("Messaggio modificabile") {
                     TextEditor(text:$draft).frame(minHeight:150).disabled(work != nil)
                     if !draft.isEmpty {
@@ -660,11 +656,9 @@ private struct ClassMessageView: View {
         work = Task {
             defer { work = nil }
             do {
-                let excerpt = ClassMessage.source(item.body)
-                let reply = try await SchoolAssistant.summarize(excerpt,limit:2)
+                let reply = try await CircularBrief.prepare(item,pdfs:pdfs,tone:tone)
                 try Task.checkCancellation()
-                let text = try ClassMessage.clean(reply,tone:tone)
-                draft = tone == "Formale" ? "Gentili compagni,\n" + text : text
+                draft = reply
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
     }

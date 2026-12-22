@@ -91,7 +91,7 @@ struct AccountForm: View {
             VStack(spacing: 20) {
                 if account == nil {
                     heading
-                    Text("Basta un nome o un alias. Gli altri dati sono facoltativi e servono solo a personalizzare il profilo.")
+                    Text("Basta un nome o un alias. Gli altri dati sono facoltativi.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 photoPicker
@@ -259,7 +259,9 @@ struct AccountForm: View {
                 .textContentType(.givenName)
             field("Cognome facoltativo", symbol: "person.text.rectangle", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
                 .textContentType(.familyName)
-            field("Classe facoltativa", symbol: "graduationcap", prompt: "Es. 3B", value: $details.schoolClass, id: .schoolClass, next: nil)
+            field("Classe facoltativa", symbol: "graduationcap", prompt: "Es. 3C Informatica", value: $details.schoolClass, id: .schoolClass, next: nil)
+            Text("Scrivi anche l’indirizzo per riconoscere le circolari della tua classe. Puoi cambiarlo dal profilo.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

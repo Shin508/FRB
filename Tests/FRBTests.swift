@@ -5,6 +5,15 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    @MainActor func testWelcomeIsOnlyForANewInstallation() throws {
+        let account = try LocalAccount(email:"",details:ProfileDetails(firstName:"Test"))
+        XCTAssertTrue(AppGate.needsWelcome(shown:false,notice:0,state:.registration))
+        XCTAssertFalse(AppGate.needsWelcome(shown:true,notice:0,state:.registration))
+        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:1,state:.registration))
+        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:0,state:.active(account)))
+        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:0,state:.unavailable))
+    }
+
     func testAccountValidation() throws {
         let details = ProfileDetails(firstName: "  Anna ", lastName: "D’Angelo", schoolClass: " 4 B ")
         let account = try LocalAccount(email: " anna.rossi+classe@liceo.scuola.it ", details: details)
@@ -268,15 +277,45 @@ final class FRBTests: XCTestCase {
         XCTAssertTrue(SchoolScope("Quali sono le prossime scadenze?").tasks)
     }
 
-    func testClassMessageDoesNotIncludeSignatureOrSources() throws {
-        let text = "Portare il modulo venerdì.\nLa Dirigente Scolastica\nNome Cognome"
-        XCTAssertEqual(ClassMessage.source(text).trimmingCharacters(in:.whitespacesAndNewlines),"Portare il modulo venerdì.")
-        XCTAssertEqual(try ClassMessage.clean("Bro, vedete che venerdì serve il modulo.\nFonte: scuola",tone:"Informale"),
-                       "Raga, vedete che venerdì serve il modulo.")
-        XCTAssertEqual(try ClassMessage.clean("Raga, portate il modulo. Fonti: circolare 24",tone:"Informale"),
-                       "Raga, portate il modulo.")
-        XCTAssertEqual(try ClassMessage.clean("Portate il modulo.",tone:"Neutro"),"Portate il modulo.")
-        XCTAssertThrowsError(try ClassMessage.clean("La preside Nome Cognome",tone:"Informale"))
+    func testBriefForEveryToneUsesOnlyPracticalDetails() throws {
+        let item = Bulletin(url:URL(string:"https://scuola.example/1")!,
+            title:"155 – Proiezione del film “Il viaggio” con il prof. Esempio",
+            published:"2027-03-01",description:"",
+            body:"""
+            Il 12 marzo 2027, alle ore 09:15, la prof.ssa Verdi accompagnerà gli alunni al cinema.
+            Quota di 6,50 euro. Consegnare il modulo firmato al docente Rossi entro il 9 marzo.
+            Fonte: https://scuola.example/
+            La Dirigente Scolastica
+            Nome Cognome
+            """, revision:"",attachments:[])
+        for tone in ["Informale","Neutro","Formale"] {
+            let brief = CircularBrief.render(item,tone:tone)
+            XCTAssertTrue(brief.contains("«Il viaggio»"),brief)
+            XCTAssertTrue(brief.contains("Venerdì 12 marzo · 09:15"),brief)
+            XCTAssertTrue(brief.contains("6,50 €"),brief)
+            XCTAssertTrue(brief.contains("modulo firmato entro martedì 9 marzo"),brief)
+            XCTAssertEqual(brief.hasPrefix("Raga, "),tone == "Informale")
+            XCTAssertEqual(brief.hasPrefix("Buongiorno a tutti,"),tone == "Formale")
+            XCTAssertLessThan(brief.count,155)
+            for word in ["Esempio","Verdi","Rossi","docente","prof","Dirigente","Cognome","Fonte","https"] {
+                XCTAssertFalse(brief.contains(word),brief)
+            }
+        }
+        let row = try SavedBulletin(item)
+        row.summary = "Vecchia sintesi con nomi"
+        XCTAssertTrue(row.brief.isEmpty)
+        row.brief = CircularBrief.render(item)
+        XCTAssertTrue(row.brief.contains("Il viaggio"))
+    }
+
+    func testBriefReadsTheDeadlineInSavedAttachmentAndSkipsTheSignature() {
+        let item = Bulletin(url:URL(string:"https://scuola.example/2")!,title:"2 – Teatro",
+            published:"2026-12-10",description:"",body:"Il 14 gennaio andremo a teatro.\nIl preside\nFirma",revision:"",attachments:[])
+        let brief = CircularBrief.render(item,extra:"Compilare il modulo online entro il 10/01/2027 alle ore 18.00.")
+        XCTAssertEqual(brief,"Teatro\nGiovedì 14 gennaio\nCompila il modulo online entro domenica 10 gennaio alle 18:00.")
+        let changed = CircularBrief.render(item,extra:"Visita annullata. Non versare la quota di 9 euro.")
+        XCTAssertFalse(changed.contains("9 €"))
+        XCTAssertTrue(changed.contains("modifica"))
     }
 
     func testMailAccountsKeepLegacyLoginAndIsolateKeys() throws {

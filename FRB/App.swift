@@ -41,8 +41,13 @@ struct AppGate: View {
     @Environment(\.scenePhase) var phase
     @AppStorage("lock") var lock = false
     @AppStorage("privacyNotice") private var notice = 0
-    @State private var showingBrand = !FRBApp.testing
-    @State private var returning = false
+    @AppStorage("welcomeShown") private var welcomeShown = false
+    static func needsWelcome(shown: Bool, notice: Int, state: AccountSession.State) -> Bool {
+        !shown && notice == 0 && state == .registration
+    }
+    private var showingBrand: Bool {
+        !FRBApp.testing && Self.needsWelcome(shown:welcomeShown,notice:notice,state:session.state)
+    }
     @State private var pendingRoute: URL?
     @State var unlocked = false
     @State var error = ""
@@ -91,12 +96,11 @@ struct AppGate: View {
         .onOpenURL { url in
             if url.scheme == "stefy" { pendingRoute = url }
         }
+        .accessibilityHidden(showingBrand)
         .allowsHitTesting(!showingBrand)
         .overlay {
             if showingBrand {
-                WelcomeAnimation(returning: returning) {
-                    showingBrand = false
-                }
+                WelcomeAnimation { welcomeShown = true }
                 .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
                 .transition(.opacity)
             }
@@ -104,10 +108,6 @@ struct AppGate: View {
         .onChange(of:phase) { _,new in
             if new == .background {
                 unlocked = false
-                if !showingBrand && !FRBApp.testing {
-                    returning = true
-                    showingBrand = true
-                }
                 PushDelegate.scheduleIfNeeded()
             }
         }
@@ -145,50 +145,43 @@ struct AppGate: View {
 private struct WelcomeAnimation: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lifted = false
+    @State private var moved = false
     @State private var revealed = false
-    let returning: Bool
     let finish: () -> Void
 
     var body: some View {
-        ZStack {
-            Color(.systemBackground)
-            LinearGradient(colors:[FRBStyle.blue.opacity(0.13),.clear,FRBStyle.blue.opacity(0.10)],
-                           startPoint:.topLeading,endPoint:.bottomTrailing)
-                .opacity(lifted ? 1 : 0)
+        GeometryReader { geometry in
+            // Stesso centro, sfondo e marchio da 112 pt del LaunchScreen.
+            let width = min(410, max(0, geometry.size.width - 32))
+            let logo = min(112, width * 0.30)
+            let travel = (width - logo) / 2
+            let still = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
             ZStack {
-                ForEach(0..<2, id:\.self) { i in
-                    Circle().stroke(i == 0 ? FRBStyle.blue : Color.cyan,lineWidth:1.5)
-                        .frame(width:148,height:148)
-                        .scaleEffect(lifted ? (i == 0 ? 1.14 : 1.38) : 0.75)
-                        .opacity(lifted && !revealed ? 0.24 : 0)
-                }
-                Image("Brand").resizable().scaledToFit().frame(width:112,height:112)
-                    .background(.white,in:Circle()).clipShape(Circle())
-                    .scaleEffect(lifted && !revealed ? 1.12 : 1)
+                Color.white
+                Text("\(Text("Francesco").foregroundStyle(FRBStyle.action)) \(Text("Redi").foregroundStyle(FRBStyle.wine))")
+                    .font(.system(size:36,weight:.bold,design:.rounded))
+                    .lineLimit(1).minimumScaleFactor(0.35)
+                    .frame(width:max(0, width - logo - 12),alignment:.leading)
+                    .offset(x:(logo + 12) / 2 + (revealed || still ? 0 : 10))
+                    .opacity(revealed ? 1 : 0)
+                Image("Brand").resizable().scaledToFit()
+                    .frame(width:112,height:112)
+                    .scaleEffect(moved || still ? logo / 112 : 1)
+                    .offset(x:moved || still ? -travel : 0)
             }
-            .overlay(alignment:.bottom) {
-                Text("Francesco Redi")
-                    .font(.system(.title2,weight:.bold)).fixedSize()
-                    .foregroundStyle(.primary)
-                    .alignmentGuide(.bottom) { $0[.top] - 18 }
-                    .offset(y:revealed ? 0 : 9).opacity(revealed ? 1 : 0)
-            }
-            .offset(y:lifted ? -24 : 0)
         }
-        // A prewarmed process, system dialog or background refresh can mount
-        // this view while it isn't visible. Only count time spent active.
         .task(id:phase) {
-            guard phase == .active else { lifted = false; revealed = false; return }
+            guard phase == .active else { moved = false; revealed = false; return }
             do {
                 if !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    withAnimation(.spring(duration:returning ? 0.18 : 0.42,bounce:0.12)) { lifted = true }
-                    try await Task.sleep(for:.milliseconds(returning ? 90 : 280))
-                    withAnimation(.easeOut(duration:returning ? 0.12 : 0.22)) { revealed = true }
-                    try await Task.sleep(for:.milliseconds(returning ? 130 : 390))
+                    try await Task.sleep(for:.milliseconds(180))
+                    withAnimation(.timingCurve(0.77,0,0.175,1,duration:0.5)) { moved = true }
+                    try await Task.sleep(for:.milliseconds(420))
                 }
+                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.25)) { revealed = true }
+                try await Task.sleep(for:.milliseconds(750))
                 try Task.checkCancellation()
-                withAnimation(.easeOut(duration:returning || reduceMotion ? 0.12 : 0.20)) { finish() }
+                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.2)) { finish() }
             } catch { return }
         }
     }
@@ -204,6 +197,7 @@ struct RootTabs: View {
     @AppStorage("openGmail") private var openGmail = false
     @AppStorage("openCircular") var open = ""
     @AppStorage("openAssistant") var assistant = false
+    @AppStorage("stefyLocalContext") private var includeContext = false
     @Environment(\.modelContext) var db
     @EnvironmentObject var sync:CircularSync
     @EnvironmentObject var agenda:Agenda
@@ -257,6 +251,9 @@ struct RootTabs: View {
         tabs
         .onChange(of:open,initial:true) { _,value in if !value.isEmpty { selectedTab = 1 } }
         .onChange(of:assistant,initial:true) { _,value in if value { selectedTab = 4; assistant = false } }
+        .onChange(of:includeContext) { _,enabled in
+            if enabled && !sync.busy { sync.prepareTexts(db,all:false) }
+        }
         .onChange(of:openGmail,initial:true) { _,value in if value {
             let gmail = Gmail.shared
             let id = UserDefaults.standard.string(forKey:"openMailbox") ?? "primary"
@@ -276,11 +273,14 @@ struct RootTabs: View {
         }.task(id:phase) {
             #if DEBUG
             if FRBApp.testing && ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") {
-                let day = SchoolDay(date:.now)
-                let sample = Bulletin(url:URL(string:"https://scuola.example/circolare/42")!,title:"42 – Orario delle lezioni",
-                                      published:day.iso,description:"",body:"Il " + day.label + " le classi usciranno alle ore 11:15.",
-                                      revision:"",attachments:[])
-                if let row = try? SavedBulletin(sample) { db.insert(row); try? db.save() }
+                let today = SchoolDay(date:.now)
+                let day = SchoolDay(date:SchoolTime.calendar.date(byAdding:.day,value:1,to:today.date)!)
+                for (id,group,time) in [(42,"triennio ITIS","11:15"),(43,"biennio ITIS","10:10")] {
+                    let sample = Bulletin(url:URL(string:"https://scuola.example/circolare/\(id)")!,
+                        title:"\(id) – Orario delle lezioni",published:today.iso,description:"",
+                        body:"Il \(day.label) le classi del \(group) usciranno alle ore \(time).",revision:"",attachments:[])
+                    if let row = try? SavedBulletin(sample) { db.insert(row); try? db.save() }
+                }
             }
             #endif
             guard phase == .active,!FRBApp.testing else { return }

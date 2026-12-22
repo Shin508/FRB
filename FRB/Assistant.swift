@@ -176,6 +176,7 @@ struct AssistantView: View {
     }
     @Environment(\.modelContext) private var db
     @EnvironmentObject private var agenda: Agenda
+    @EnvironmentObject private var session: AccountSession
     @Query(sort: \ChatLine.date) private var history: [ChatLine]
     @Query(sort: \Assignment.due) private var tasks: [Assignment]
     @Query(sort: \Lesson.start) private var lessons: [Lesson]
@@ -371,9 +372,18 @@ struct AssistantView: View {
             }
             if bulletin == nil {
                 Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(FRBStyle.blue)
+                if includeContext && aiEnabled {
+                    if StudentClass(session.schoolClass) != nil {
+                        Label("Circolari per la " + session.schoolClass,systemImage:"person.2")
+                            .font(.footnote).foregroundStyle(FRBStyle.heading)
+                    } else {
+                        Text("Per filtrare le circolari, aggiungi la classe nel profilo. Es. 3C Informatica.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare ed entro quando?"] :
-                includeContext && aiEnabled ? [suggestion, "Domani si esce prima?", "Quali sono le prossime scadenze?"] :
+                includeContext && aiEnabled ? ["Domani a che ora usciamo?", "Quali circolari riguardano la mia classe?", suggestion, "Quali sono le prossime scadenze?"] :
                 ["Ricordami domani alle 8 di portare il modulo", "Aggiungi un compito di matematica"]
             if bulletin == nil {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
@@ -534,7 +544,8 @@ struct AssistantView: View {
         let scope = SchoolScope(lookup)
         let followUp = ItalianText.matches(q,#"\b(?:fonte|fonti|riferimento|riferimenti|che numero|qual e il numero|quale circolare|a che ora|entro quando|cosa devo fare|quali classi|riassumi|spiegamela)\b"#)
         let priorSource = previous.last?.sourceLinks?.first
-        let search = CircularSearch(lookup,pinned:pinned != nil)
+        let profileClass = includeContext ? session.schoolClass : ""
+        let search = CircularSearch(lookup,pinned:pinned != nil,schoolClass:profileClass)
         var selected = pinned
         if selected == nil, followUp, search.number == nil, search.day == nil, let priorSource,
            search.topic.isSubset(of:["ora","entro","scadenze","classi","spiegamela","a","ha","aveva"]),
@@ -563,17 +574,34 @@ struct AssistantView: View {
             return result
         }
         if let selected {
-            let query = CircularSearch(question,pinned:true)
+            let query = CircularSearch(question,pinned:true,schoolClass:profileClass)
             return try await query.answer(records:[try JSONEncoder().encode(selected)],limit:limit)
         }
-        if scope.circulars || search.number != nil || !scope.relevant {
+        if scope.circulars || search.number != nil || search.asksForClass || !scope.relevant {
             let rows = try db.fetch(SavedBulletin.archive())
             var records = [Data]()
+            var sources = Set<String>()
             for (i,row) in rows.enumerated() {
                 if i.isMultiple(of:128) { try Task.checkCancellation(); await Task.yield() }
-                if search.includes(row.indexedDate) { records.append(row.data) }
+                if search.includes(row.indexedDate) {
+                    records.append(row.data)
+                    sources.insert(row.source)
+                }
             }
-            return try await search.answer(records:records,limit:limit)
+            var attachments = [String:String]()
+            var regularEnd: Int?
+            if let day = search.day, search.intent != nil, search.number == nil {
+                let weekday = SchoolTime.calendar.component(.weekday,from:day.date)
+                if search.student?.code == StudentClass(profileClass)?.code {
+                    regularEnd = lessons.filter { $0.day == weekday }.map(\.end).max()
+                }
+                for file in files where sources.contains(file.source) && file.ext.lowercased() == "pdf" {
+                    try Task.checkCancellation()
+                    guard let text = try? await Documents.pdfText(file.contents), text.count <= 120_000 else { continue }
+                    attachments[file.source,default:""] += "\n" + text
+                }
+            }
+            return try await search.answer(records:records,limit:limit,regularEnd:regularEnd,attachments:attachments)
         }
 
         if search.invalidDate { return SchoolAnswer(text:"Indica un solo giorno valido per la ricerca.") }

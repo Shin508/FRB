@@ -67,6 +67,10 @@ final class AccountSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .registration
+    var schoolClass: String {
+        guard case .active(let account) = state else { return "" }
+        return account.details.schoolClass
+    }
     private let file: URL
 
     init(file: URL) {
@@ -84,6 +88,7 @@ final class AccountSession: ObservableObject {
             let session = AccountSession(file: url)
             if testID == nil {
                 var details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "3A")
+                if ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") { details.schoolClass = "3C Informatica" }
                 if ProcessInfo.processInfo.arguments.contains("-FRBCropTest") {
                     details.photo = UIImage(named: "Brand")?.pngData()
                 }

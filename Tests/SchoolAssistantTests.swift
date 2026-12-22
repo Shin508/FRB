@@ -115,4 +115,70 @@ final class SchoolAssistantTests: XCTestCase {
         XCTAssertFalse(result.text.contains("Ho creato"))
         XCTAssertEqual(result.sources.count,1)
     }
+
+    func testClassProfileAndGroupRecipients() throws {
+        for value in ["3C Informatica","3ª C INF","terza C informatica","III C Informatica","3 C I.T.I.S."] {
+            let student = try XCTUnwrap(StudentClass(value))
+            XCTAssertEqual(student.code,"3C")
+            for text in ["Triennio ITIS", "Alle classi terze dell’I.T.I.S.", "3A, 3B e 3C", "Alla III C", "Tutte le classi"] {
+                XCTAssertEqual(student.audience(text),.included,"\(value) — \(text)")
+            }
+            for text in ["3A e 4C", "biennio ITIS", "triennio liceo", "Classi quinte", "Tutte le classi tranne la 3C"] {
+                XCTAssertEqual(student.audience(text),.excluded,"\(value) — \(text)")
+            }
+            XCTAssertEqual(student.audience("Orario di domani"),.unspecified)
+        }
+        XCTAssertEqual(StudentClass("3C")?.audience("Triennio ITIS"),.uncertain)
+        XCTAssertEqual(StudentClass("3C Informatica")?.audience("Terze Elettronica"),.excluded)
+        XCTAssertNil(StudentClass(""))
+    }
+
+    func testClassSearchAndExplicitReferences() async throws {
+        let rows = try [
+            record("16 – Gita","Per la 4A del liceo.",id:"altra"),
+            record("14 – Gita","Per il triennio ITIS.",id:"mia"),
+            record("13 – Gita","Tutte le classi.",id:"tutte")
+        ]
+        for q in ["Quali circolari riguardano la mia classe?", "Cerca le circolari sulla gita"] {
+            let result = try await CircularSearch(q,now:now,schoolClass:"3C Informatica").answer(records:rows)
+            XCTAssertEqual(result.sources,["https://scuola.example/mia","https://scuola.example/tutte"],result.text)
+        }
+        let exact = try await CircularSearch("Circolare 16",now:now,schoolClass:"3C Informatica").answer(records:rows)
+        XCTAssertEqual(exact.sources,["https://scuola.example/altra"])
+        XCTAssertTrue(exact.text.contains("altre classi"))
+        let other = try await CircularSearch("Circolari per la 4A liceo",now:now,schoolClass:"3C Informatica").answer(records:rows)
+        XCTAssertEqual(other.sources.first,"https://scuola.example/altra",other.text)
+    }
+
+    func testTomorrowUsesProfileAndTimetableOnlyAsFallback() async throws {
+        let q = CircularSearch("Domani a che ora usciamo?",now:now,schoolClass:"terza C informatica")
+        XCTAssertTrue(SchoolScope(q.question).circulars)
+        let foreign = try record("27 – Uscita anticipata","Il 12 marzo il biennio ITIS uscirà alle 10:00.",id:"altra")
+        let fallback = try await q.answer(records:[foreign],regularEnd:810)
+        XCTAssertTrue(fallback.text.contains("orario settimanale"),fallback.text)
+        XCTAssertTrue(fallback.text.contains("13:30"))
+        XCTAssertTrue(fallback.sources.isEmpty)
+        let match = try record("26 – Uscita anticipata","Venerdì 12 marzo le classi del triennio ITIS usciranno alle ore 11.35.",id:"nostra")
+        let direct = try await q.answer(records:[foreign,match],regularEnd:810)
+        XCTAssertTrue(direct.text.contains("l’uscita alle 11:35 per la 3C"),direct.text)
+        XCTAssertFalse(direct.text.contains("13:30"))
+        XCTAssertEqual(direct.sources,["https://scuola.example/nostra"])
+        let closed = try await q.answer(records:[record("28 – Sospensione","Il 12 marzo le lezioni sono sospese.")],regularEnd:810)
+        XCTAssertFalse(closed.text.contains("13:30"))
+        XCTAssertTrue(closed.text.contains("sospese"))
+    }
+
+    func testScheduleUsesOnlyTheMatchingRowAndTheRightDay() async throws {
+        let q = CircularSearch("Domani a che ora usciamo?",now:now,schoolClass:"3C Informatica")
+        let rows = try [record("17 – Uscita anticipata del 12 marzo","3B ore 10:30\n3C ore 11:45")]
+        let table = try await q.answer(records:rows)
+        XCTAssertTrue(table.text.contains("l’uscita alle 11:45 per la 3C"),table.text)
+        XCTAssertFalse(table.text.contains("10:30"))
+        let attachment = try await q.answer(records:[record("18 – Articolazione orario","Vedi allegato.")],
+            attachments:["https://scuola.example/a":"12 marzo\nLa 3C uscirà alle 11:20.\n13 marzo\nLa 3C uscirà alle 12:20."])
+        XCTAssertTrue(attachment.text.contains("l’uscita alle 11:20"),attachment.text)
+        XCTAssertFalse(attachment.text.contains("12:20"))
+        let uncertain = try await q.answer(records:[record("20 – Orario","Il 12 marzo la 3C non uscirà alle ore 11.")])
+        XCTAssertFalse(uncertain.text.contains("la circolare indica l’uscita"))
+    }
 }

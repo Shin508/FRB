@@ -55,6 +55,7 @@ import WebKit
         const node = doc.querySelector('article .wysiwig-text, article .wysiwyg-text, .entry-content');
         if (!node) throw Error('layout');
         for (const br of node.querySelectorAll('br')) br.replaceWith(String.fromCharCode(10));
+        for (const cell of node.querySelectorAll('td,th')) cell.append(' ');
         for (const el of node.querySelectorAll('p,li,tr,h2,h3,div')) el.append(String.fromCharCode(10));
         const links = new Map();
         for (const a of doc.querySelectorAll('article a[href], main a[href], #main-container a[href]')) {

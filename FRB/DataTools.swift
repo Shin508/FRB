@@ -43,7 +43,7 @@ enum LocalData {
         try pruneChats(db)
         let fetched = try db.fetch(FetchDescriptor<SavedBulletin>())
         let circulars:[[String:Any]] = try fetched.compactMap { row in
-            ["fonte":row.source,"contenuto":try JSONSerialization.jsonObject(with:row.data),"sintesi":row.summary]
+            ["fonte":row.source,"contenuto":try JSONSerialization.jsonObject(with:row.data),"sintesi":row.brief]
         }
         let lessons:[[String:Any]] = try db.fetch(FetchDescriptor<Lesson>()).map {
             ["materia":$0.subject,"giorno":$0.day,"inizio":$0.start,"fine":$0.end,"docente":$0.teacher,"aula":$0.room,"note":$0.notes]

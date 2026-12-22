@@ -267,7 +267,7 @@ struct PrivacySettings: View {
             Section("Intelligenza artificiale") {
                 AIChoice()
                 if aiEnabled {
-                    Text("Se autorizzi la consultazione, la chat cerca nelle circolari, nei documenti, nell’orario, nelle attività, nelle raccolte e negli elementi già visibili in Agenda. Non legge Gmail. Puoi sempre scegliere una singola circolare o allegare un file.")
+                    Text("Se autorizzi la consultazione, la chat usa la classe del profilo per cercare nelle circolari. Può consultare documenti, orario, attività, raccolte e gli elementi già visibili in Agenda. Non legge Gmail. Puoi sempre scegliere una singola circolare o allegare un file.")
                         .font(.footnote)
                 }
                 Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context).disabled(!aiEnabled)

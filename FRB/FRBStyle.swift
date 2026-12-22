@@ -18,6 +18,7 @@ enum FRBStyle {
     static let missing = adaptive(0xA81324, 0xFF969C)
     static let navy = Color(red:0.01, green:0.19, blue:0.38)
     static let action = Color(red:0, green:0.34, blue:0.69)
+    static let wine = Color(red:0.51, green:0.08, blue:0.20)
     static let banner = LinearGradient(colors:[navy, action], startPoint:.leading, endPoint:.trailing)
 }
 

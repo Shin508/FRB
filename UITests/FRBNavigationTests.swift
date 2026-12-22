@@ -217,11 +217,11 @@ final class FRBNavigationTests:XCTestCase {
         let input = app.descendants(matching:.any)["chatInput"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:5))
         input.tap()
-        input.typeText("Oggi si esce prima?")
+        input.typeText("Domani a che ora usciamo?")
         app.buttons["Invia"].tap()
         let source = app.descendants(matching:.any)["chatCircularSource"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout:6))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '11:15'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '11:15 per la 3C'")).firstMatch.exists)
         source.tap()
         XCTAssertTrue(app.navigationBars["Circolare salvata"].waitForExistence(timeout:5))
     }

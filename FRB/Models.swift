@@ -17,6 +17,12 @@ struct Bulletin: Codable, Hashable, Identifiable {
     @Attribute(.unique) var source: String
     var data: Data
     var summary = ""
+    // Le sintesi precedenti contenevano interi paragrafi. Rigenerarle al primo tocco.
+    private static let briefPrefix = "In breve\n"
+    var brief: String {
+        get { summary.hasPrefix(Self.briefPrefix) ? String(summary.dropFirst(Self.briefPrefix.count)) : "" }
+        set { summary = newValue.isEmpty ? "" : Self.briefPrefix + newValue }
+    }
     var indexedTitle = ""
     var indexedDate = ""
     var value: Bulletin? { try? JSONDecoder().decode(Bulletin.self, from: data) }
