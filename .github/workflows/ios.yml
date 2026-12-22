@@ -9,14 +9,20 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[macos-15]') && 'macos-15' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Seleziona Xcode 26.3 sul runner alternativo
+        if: contains(github.event.head_commit.message, '[macos-15]')
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - run: bash scripts/test-ios.sh
   build_ipa:
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[macos-15]') && 'macos-15' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Seleziona Xcode 26.3 sul runner alternativo
+        if: contains(github.event.head_commit.message, '[macos-15]')
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Compila il binario per iPhone (unsigned)
         env:
           STEFY_PUSH_URL: ${{ vars.STEFY_PUSH_URL }}
