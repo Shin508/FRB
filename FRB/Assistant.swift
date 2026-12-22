@@ -295,8 +295,8 @@ struct AssistantView: View {
             transient.removeAll()
             switchChat(UUID().uuidString)
         }
-        .onChange(of: includeContext) { _, enabled in if !enabled { work?.cancel() } }
-        .onChange(of: aiEnabled) { _, enabled in if !enabled { work?.cancel() } }
+        .onChange(of: includeContext) { _, _ in work?.cancel() }
+        .onChange(of: aiEnabled) { _, enabled in if !enabled { work?.cancel(); attached = [] } }
         .onChange(of: phase) { _, value in if value == .background { work?.cancel() } }
     }
 
@@ -520,14 +520,35 @@ struct AssistantView: View {
             return SchoolAnswer(text:saved.isEmpty ? "Nessuna domanda precedente salvata." : "Dalle tue altre chat\n" + saved.joined(separator:"\n"))
         }
 
-        let scope = SchoolScope(question)
+        let followOn = ItalianText.matches(q,#"^\s*e\s+(?:oggi|domani|dopodomani|ieri|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|domenica|il |[0-9])"#)
+        var lookup = question
+        if followOn, let earlier = previous.first(where:{ $0.role == "user" }) {
+            switch CircularSearch(earlier.text).intent {
+            case .earlyExit: lookup += " uscita anticipata"
+            case .lateStart: lookup += " ingresso posticipato"
+            case .closure: lookup += " chiusura scuola"
+            case .change: lookup += " variazione orario"
+            default: break
+            }
+        }
+        let scope = SchoolScope(lookup)
         let followUp = ItalianText.matches(q,#"\b(?:fonte|fonti|riferimento|riferimenti|che numero|qual e il numero|quale circolare|a che ora|entro quando|cosa devo fare|quali classi|riassumi|spiegamela)\b"#)
         let priorSource = previous.last?.sourceLinks?.first
-        let search = CircularSearch(question,pinned:pinned != nil)
+        let search = CircularSearch(lookup,pinned:pinned != nil)
         var selected = pinned
         if selected == nil, followUp, search.number == nil, search.day == nil, let priorSource,
+           search.topic.isSubset(of:["ora","entro","scadenze","classi","spiegamela","a","ha","aveva"]),
            !scope.files, let row = try SavedBulletin.lookup(priorSource,in:db) {
             selected = row.value
+        }
+        if scope.files, selected == nil, let number = search.number {
+            let matching = try db.fetch(SavedBulletin.archive()).filter {
+                search.includes($0.indexedDate) && CircularSearch.reference($0.indexedTitle) == number
+            }
+            guard matching.count == 1, let item = matching.first?.value else {
+                return SchoolAnswer(text:"Non ho trovato una sola circolare con questo numero. Aprila da Circolari e seleziona «Chiedi a Francesco Redi».")
+            }
+            selected = item
         }
         if scope.files && (selected != nil || !scope.circulars) {
             var pool = [SchoolPassage]()
@@ -537,7 +558,9 @@ struct AssistantView: View {
                     url:nil,priority:selected == nil ? 0 : 5,query:question)
                 pool = SchoolRetrieval.select(pool + result,query:question)
             }
-            return try await SchoolAssistant.documentAnswer(pool,query:question,limit:limit)
+            var result = try await SchoolAssistant.documentAnswer(pool,query:question,limit:limit)
+            if let selected { result.sources = [selected.id] }
+            return result
         }
         if let selected {
             let query = CircularSearch(question,pinned:true)
@@ -590,12 +613,12 @@ struct AssistantView: View {
         if scope.calendar {
             // Solo la copia già presente in Agenda. Nessuna richiesta di accesso o sincronizzazione dalla chat.
             var entries = [String]()
-            if !scope.keys.contains("promemoria") {
+            if agenda.connected(.event) && !scope.keys.contains("promemoria") {
                 for event in agenda.events where matches(event.startDate) {
                     entries.append((event.title ?? "Evento") + " · " + stamp(event.startDate))
                 }
             }
-            if !scope.keys.contains("evento") {
+            if agenda.connected(.reminder) && !scope.keys.contains("evento") {
                 for reminder in agenda.reminders {
                     let date = SchoolTime.reminderDate(reminder.dueDateComponents)
                     if date.map(matches) ?? (day == nil) {

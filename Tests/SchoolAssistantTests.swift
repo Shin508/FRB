@@ -66,11 +66,23 @@ final class SchoolAssistantTests: XCTestCase {
         ]
         let result = try await CircularSearch("Domani si esce prima?",now:now).answer(records:rows)
         XCTAssertEqual(result.sources,["https://scuola.example/match"])
-        XCTAssertTrue(result.text.contains("11:15"))
+        XCTAssertTrue(result.text.hasPrefix("Per il 12 marzo 2027 la circolare indica l’uscita alle 11:15."))
         XCTAssertTrue(result.text.contains("12 marzo 2027"))
         let other = try await CircularSearch("Oggi si esce prima?",now:now).answer(records:rows)
         XCTAssertTrue(other.sources.isEmpty)
         XCTAssertTrue(other.text.contains("Non posso confermare"))
+    }
+
+    func testMultipleTimesRequireOriginalAndTimeIsNotADate() async throws {
+        let q = CircularSearch("Domani si esce prima?",now:now)
+        let reply = try await q.answer(records:[
+            record("15 – Orario","Il 12 marzo la 3A e la 3B usciranno alle 11:15 e alle 12:15 rispettivamente.")
+        ])
+        XCTAssertFalse(reply.text.contains("la circolare indica l’uscita alle"))
+        XCTAssertTrue(reply.text.contains("12:15"))
+        let titleOnly = try await q.answer(records:[record("16 – Uscita anticipata 12 marzo","")])
+        XCTAssertFalse(titleOnly.text.contains("12:00"))
+        XCTAssertNil(CircularSearch("Domani si esce alle 12.30?",now:now).number)
     }
 
     func testMissingTextAndRestrictions() async throws {

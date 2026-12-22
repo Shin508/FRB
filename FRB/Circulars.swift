@@ -179,7 +179,13 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
         guard !FRBApp.testing, !preparing else { return }
         let current = generation
         let process = ProcessInfo.processInfo
-        if !all && (!Self.automatic || process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue) { return }
+        let canPrepareAutomatically = { @MainActor in
+            Self.automatic && UserDefaults.standard.bool(forKey:"aiEnabled")
+                && UserDefaults.standard.bool(forKey:"stefyLocalContext") && !process.isLowPowerModeEnabled
+                && process.thermalState != .serious && process.thermalState != .critical
+                && UIApplication.shared.applicationState == .active
+        }
+        guard all || canPrepareAutomatically() else { return }
         preparing = true
         preparation = ""
         preparationTask = Task { @MainActor in
@@ -205,9 +211,10 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 for item in requests {
                     try Task.checkCancellation()
                     guard current == generation else { return }
-                    if !all && (!Self.automatic || process.isLowPowerModeEnabled) { break }
+                    if !all && !canPrepareAutomatically() { break }
                     preparation = "Salvataggio testi · \(completed + failures + 1) di \(requests.count)"
                     try await Task.sleep(for:.seconds(2))
+                    if !all && !canPrepareAutomatically() { break }
                     do {
                         let full = try await SchoolArticle.fetch(item,unmeteredOnly:!all)
                         try Task.checkCancellation()
@@ -229,7 +236,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                 }
                 guard current == generation else { return }
                 let remaining = pending.count - completed
-                preparation = remaining == 0 ? (archive.isEmpty ? "Aggiorna prima l’archivio." : "Testi dell’anno salvati per la lettura offline.") :
+                preparation = remaining == 0 ? (!archive.contains(where:{ query.includes($0.indexedDate) }) ? "Aggiorna prima l’archivio." : "Testi dell’anno salvati per la lettura offline.") :
                     "\(remaining) testi ancora da salvare." + (failures > 0 ? " Verifica la connessione o riprova più tardi." : "")
             } catch {
                 if current == generation { preparation = Task.isCancelled ? "Download interrotto. Puoi riprendere dai testi mancanti." : error.localizedDescription }

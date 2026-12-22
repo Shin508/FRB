@@ -31,7 +31,7 @@ struct SchoolDay {
         }
     }
 
-    private static let explicitDate = try! NSRegularExpression(pattern:
+    static let explicitDate = try! NSRegularExpression(pattern:
         #"\b([0-3]?\d)(?:[°º]?\s+("# + months.joined(separator:"|") + #")(?:\s+(\d{4}))?|[/-](0?[1-9]|1[0-2])(?:[/-](\d{4}|\d{2}))?|\.(0?[1-9]|1[0-2])\.(\d{4}|\d{2}))\b"#)
     private static let relative = try! NSRegularExpression(pattern:
         #"\b(oggi|domani|dopodomani|ieri|lunedi|martedi|mercoledi|giovedi|venerdi|sabato|domenica)\b"#)
@@ -68,13 +68,14 @@ struct SchoolDay {
 
 struct CircularSearch {
     let question: String
-    let today: SchoolDay
+    let todayISO: String
     let year: Int
     let number: Int?
     let day: SchoolDay?
     let invalidDate: Bool
     let intent: SchoolIntent?
     let terms: Set<String>
+    let topic: Set<String>
     let pinned: Bool
     var firstDay: String { "\(year)-09-01" }
     var lastDay: String { "\(year+1)-08-31" }
@@ -94,7 +95,7 @@ struct CircularSearch {
         let requestedYear = specified ?? (current.schoolYear - (q.contains("anno scorso") || q.contains("anno scolastico precedente") ? 1 : 0))
         let event = SchoolDay.parse(cleaned,now:now,year:requestedYear)
         let ref = SchoolDay.captures(Self.requested,in:cleaned).first.flatMap { Int($0[1]) }
-        self.today = current
+        self.todayISO = current.iso
         self.year = specified ?? event.day?.schoolYear ?? requestedYear
         self.question = q
         self.pinned = pinned
@@ -103,7 +104,11 @@ struct CircularSearch {
         self.invalidDate = event.invalid
         let inferred = SchoolIntent.predict(q)
         self.intent = Self.scheduleIntent(q) ?? (inferred?.concernsSchedule == true ? inferred : nil)
-        self.terms = ItalianText.keywords(cleaned).filter { !$0.allSatisfy(\.isNumber) }
+        let words = ItalianText.keywords(cleaned).filter { !$0.allSatisfy(\.isNumber) }
+        self.terms = words
+        self.topic = words.subtracting(["dettagli","argomento","pubblicata","pubblicate","oggi","giorno","mese"])
+            .subtracting(SchoolTime.weekdays.map(ItalianText.fold))
+            .subtracting(["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"])
     }
 
     static func reference(_ title: String) -> Int? {
@@ -119,11 +124,11 @@ struct CircularSearch {
     }
 
     func includes(_ publication: String) -> Bool {
-        pinned || (publication >= firstDay && publication <= lastDay && publication <= today.iso)
+        pinned || (publication >= firstDay && publication <= lastDay && publication <= todayISO)
     }
 
     private func relevantChange(_ text: String) -> Bool {
-        let early = #"\b(?:uscit[ae] (?:anticipat\w+|alle|ore)|(?:usciranno|escono|termineranno|terminano|finiranno|finiscono|cesseranno|si concluderanno)(?:\s+\w+){0,4}\s+(?:prima|anticipatamente|alle|ore|al termine)|anticip\w+ (?:l['’])?uscita|orario ridotto|termine (?:anticipato |delle lezioni))\b"#
+        let early = #"\b(?:uscit[ae] (?:anticipat\w+|alle|ore)|(?:usciranno|uscira|escono|si esce|termineranno|terminano|finiranno|finiscono|cesseranno|si concluderanno|avranno termine|si uscira|si concludono)(?:\s+\w+){0,4}\s+(?:prima|anticipatamente|alle|ore|al termine)|anticip\w+ (?:l['’])?uscita|orario ridotto|termine (?:anticipato |delle lezioni))\b"#
         let late = #"\b(?:ingress\w*|entrat[ae]|entreranno|inizieranno|inizio delle lezioni)(?:\s+\w+){0,3} (?:posticipat\w*|ritardat\w*|alle|ore|in seconda)\b"#
         let closed = #"\b(?:chiusura|chius[aoie]|sospens\w+|sospes\w+|sciopero|non si svolgeranno|non avranno luogo|interruzione delle lezioni)\b"#
         let change = #"\b(?:rettifica|revoca|annullamento|variazione|modifica|orario regolare|orario ordinario|regolarmente)\b"#
@@ -142,18 +147,21 @@ struct CircularSearch {
         let excerpt: String
         let score: Int
         let matchedDay: Bool
+        let dated: Bool
     }
 
     private func hit(_ item: Bulletin) -> Hit? {
-        guard includes(item.published), number == nil || Self.reference(item.title) == number else { return nil }
+        guard number == nil || Self.reference(item.title) == number else { return nil }
         let full = !item.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         let content = full ? item.body : item.description
         let text = ItalianText.fold(item.title + "\n" + content)
         let fixed = pinned || number != nil
         var matched = false
+        var hasEventDate = false
         var score = 0
         var passage = ""
         if intent != nil && !fixed {
+            if let day, full && !day.mentioned(in:text) { return nil }
             guard relevantChange(text) else { return nil }
             let classes = SchoolDay.captures(Self.schoolClass,in:question).map { $0[1]+$0[2] }
             if !classes.isEmpty {
@@ -171,6 +179,7 @@ struct CircularSearch {
                 // eventi distinti in una circolare con più date.
                 let dated = folded.indices.filter { day.mentioned(in:folded[$0]) }
                 if !dated.isEmpty {
+                    hasEventDate = true
                     let direct = dated.first { relevantChange(folded[$0]) }
                     let index = direct ?? dated[0]
                     var start = index
@@ -179,10 +188,10 @@ struct CircularSearch {
                         if index+1 < lines.count && relevantChange(folded[index+1]) { end += 1 }
                         else if index > 0 && relevantChange(folded[index-1]) { start -= 1 }
                     }
-                    matched = direct != nil && !ItalianText.matches(folded[index],#"\b(?:revoc\w*|annull\w*|non|eventual\w*|possibil\w*|potr\w*|regolarmente|ordinario|regolare|sciopero)\b"#)
+                    matched = direct != nil && !ItalianText.matches(folded[0] + " " + folded[index],#"\b(?:revoc\w*|annull\w*|rettific\w*|non|eventual\w*|possibil\w*|potr\w*|regolarmente|ordinario|regolare|sciopero)\b"#)
                     passage = lines[start...end].joined(separator:" ")
                 } else {
-                    guard !full && item.published <= day.iso && !ItalianText.matches(text,#"\b\d{1,2}(?:/\d{1,2}| (?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre))\b"#) else { return nil }
+                    guard !full, item.published <= day.iso, SchoolDay.captures(SchoolDay.explicitDate,in:text).isEmpty else { return nil }
                 }
             }
             if passage.isEmpty, let line = folded.indices.dropFirst().first(where:{ relevantChange(folded[$0]) }) {
@@ -190,9 +199,7 @@ struct CircularSearch {
             }
         } else if !fixed {
             if let day, !day.mentioned(in:text) && item.published != day.iso { return nil }
-            let keys = terms.subtracting(["dettagli","argomento","pubblicata","pubblicate","oggi","giorno","mese"])
-                .subtracting(SchoolTime.weekdays.map(ItalianText.fold))
-                .subtracting(["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"])
+            let keys = topic
             if !keys.isEmpty {
                 let titleTerms = SchoolRetrieval.terms(item.title)
                 let titleMatches = keys.intersection(titleTerms).count
@@ -201,13 +208,37 @@ struct CircularSearch {
                 if !question.contains("ultim") { score = titleMatches * 4 + bodyMatches }
             }
         }
-        if passage.isEmpty && !content.isEmpty {
+        return Hit(item:item,excerpt:passage,score:score,matchedDay:matched,dated:hasEventDate)
+    }
+
+    private static let exitTime = try! NSRegularExpression(pattern:
+        #"\b(?:uscit[ae](?: anticipat[ae])?|usciranno|uscira|escono|si esce|si uscira|(?:lezioni|attivita didattiche) (?:termineranno|terminano|finiranno|avranno termine))\s+(?:alle\s+(?:ore\s+)?|ore\s+)([0-2]?\d)(?:[:.,]([0-5]\d))?\b"#)
+    private static let clock = try! NSRegularExpression(pattern:#"\b(?:alle\s+|ore\s+)(?:ore\s+)?\d{1,2}\b|\b\d{1,2}[:.]\d{2}\b"#)
+
+    private func timeAnswer(_ hit: Hit) -> String? {
+        guard intent == .earlyExit, let day, hit.matchedDay else { return nil }
+        let line = ItalianText.fold(hit.excerpt)
+        let allText = ItalianText.fold(hit.item.title + " " + hit.item.body)
+        let times = SchoolDay.captures(Self.exitTime,in:line)
+        guard times.count == 1, let match = times.first, let hour = Int(match[1]), (7...20).contains(hour),
+              SchoolDay.captures(Self.clock,in:allText).count <= 1,
+              SchoolDay.captures(SchoolDay.explicitDate,in:line).count == 1 else { return nil }
+        let time = SchoolTime.clock(hour * 60 + (Int(match[2]) ?? 0))
+        return "Per il \(day.label) la circolare indica l’uscita alle \(time). Verifica classe e sede."
+    }
+
+    private func details(_ hit: Hit) -> String {
+        let item = hit.item
+        let full = !item.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+        var passage = hit.excerpt
+        if passage.isEmpty {
             var focus = terms
             if !focus.isDisjoint(with:["entro","scadenze","consegna"]) { focus.formUnion(["entro","scadenze","consegna","termine"]) }
-            passage = SchoolAssistant.excerpt(content,focus:focus,limit:2)
+            passage = SchoolAssistant.excerpt(full ? item.body : item.description,focus:focus,limit:2)
         }
-        if !full { passage = "Testo integrale non salvato." + (passage.isEmpty ? "" : "\n" + passage) }
-        return Hit(item:item,excerpt:passage,score:score,matchedDay:matched)
+        if passage == item.title { passage = "" }
+        let warning = full ? "" : "\nTesto integrale non salvato."
+        return warning + (passage.isEmpty ? "" : "\n" + String(passage.prefix(800)) + (passage.count > 800 ? "…" : ""))
     }
 
     func answer(records: [Data], limit: Int = 3) async throws -> SchoolAnswer {
@@ -219,6 +250,7 @@ struct CircularSearch {
         let maximum = single && !schedule ? 1 : limit
         let decoder = JSONDecoder()
         var hits = [Hit]()
+        var datedHits = 0
         var missing = 0
         var latest = ""
         for record in records {
@@ -228,9 +260,10 @@ struct CircularSearch {
             latest = max(latest,item.published)
             if item.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { missing += 1 }
             guard let result = hit(item) else { continue }
+            if result.dated { datedHits += 1 }
             hits.append(result)
             hits.sort { a,b in
-                if schedule && day != nil && a.excerpt.hasPrefix("Testo integrale non salvato.") != b.excerpt.hasPrefix("Testo integrale non salvato.") { return !a.excerpt.hasPrefix("Testo integrale non salvato.") }
+                if a.dated != b.dated { return a.dated }
                 if a.score != b.score { return a.score > b.score }
                 if a.item.published != b.item.published { return a.item.published > b.item.published }
                 return (Self.reference(a.item.title) ?? 0) > (Self.reference(b.item.title) ?? 0)
@@ -245,10 +278,12 @@ struct CircularSearch {
                 parts.append("Per quale giorno? Indica la data per verificare la variazione.")
             } else if hits.first?.matchedDay != true {
                 parts.append("Non posso confermare una variazione\(when) dai testi salvati. Verifica eventuali avvisi e allegati.")
+            } else if datedHits == 1, let hit = hits.first, let answer = timeAnswer(hit) {
+                parts.append(answer)
             } else {
                 parts.append("Ho trovato un avviso\(when). Controlla se riguarda la tua classe e la tua sede.")
             }
-            if hits.count > 1 { parts.append("Verifica prima la comunicazione più recente e le eventuali rettifiche.") }
+            if datedHits > 1 { parts.append("Verifica prima la comunicazione più recente e le eventuali rettifiche.") }
         } else if hits.isEmpty {
             let which = number.map { " n. \($0)" } ?? ""
             parts.append("Non trovo una circolare\(which) pertinente\(when) nell’archivio locale \(schoolYearLabel).")
@@ -259,13 +294,13 @@ struct CircularSearch {
             let title = Self.heading.stringByReplacingMatches(in:item.title,range:NSRange(item.title.startIndex...,in:item.title),
                                                               withTemplate:"").trimmingCharacters(in:CharacterSet(charactersIn:" –-—.:"))
             let heading = reference + " · " + SchoolDay.publication(item.published) + (title.isEmpty ? "" : "\n" + title)
-            let details = hit.excerpt == item.title ? "" : "\n" + String(hit.excerpt.prefix(800)) + (hit.excerpt.count > 800 ? "…" : "")
-            parts.append(heading + details)
+            parts.append(heading + details(hit))
         }
         if !pinned {
             var status = "Archivio locale \(schoolYearLabel)"
             if !latest.isEmpty { status += " · Ultima pubblicazione salvata " + SchoolDay.publication(latest) }
-            if missing > 0 { status += "\n\(missing) testi integrali mancanti. Puoi scaricarli in Circolari." }
+            if missing == 1 { status += "\nManca un testo integrale. Puoi scaricarlo in Circolari." }
+            else if missing > 1 { status += "\nMancano \(missing) testi integrali. Puoi scaricarli in Circolari." }
             else if latest.isEmpty { status += "\nAggiorna la scheda Circolari." }
             parts.append(status)
         }

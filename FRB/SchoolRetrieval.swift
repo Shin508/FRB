@@ -69,7 +69,6 @@ enum SchoolRetrieval {
                            "chiusa": "chiusura", "chiusure": "chiusura", "sospese": "sospensione"]
         var result = Set(words.filter { $0.count > 1 }.map { equivalents[$0] ?? $0 }).subtracting(stop)
         if result.contains("entro") { result.insert("scadenze") }
-        if result.contains("domani") && result.contains("scuola") { result.formUnion(["orario", "chiusura", "sospensione"]) }
         return result
     }
 
