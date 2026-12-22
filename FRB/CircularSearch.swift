@@ -60,7 +60,7 @@ struct SchoolDay {
     // Una data nella testata dell'archivio non identifica il giorno dell'evento.
     func mentioned(in text: String) -> Bool {
         let pattern = #"\b0?"# + String(day) + #"(?:[°º]?\s+"# + Self.months[month-1]
-            + #"(?:\s+"# + String(year) + #")?(?!\s+\d{4})|[./-]0?"# + String(month)
+            + #"(?:\s+"# + String(year) + #")?(?!\s+\d{4})|(?:[/-]|\.(?=\d{1,2}\.\d{2}))0?"# + String(month)
             + #"(?:[./-](?:"# + String(year) + "|" + String(year % 100) + #"))?(?![./-]\d))\b"#
         return ItalianText.matches(text,pattern) || text.contains(iso)
     }
@@ -215,6 +215,7 @@ struct CircularSearch {
         let title = ItalianText.fold(item.title)
         let header = relevantChange(title)
         let general = student?.audience(raw)
+        if student?.audience(item.title) == .excluded { return nil }
         var activeDay = false
         var dateLine = ""
         var group = student?.audience(item.title)

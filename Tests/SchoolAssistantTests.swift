@@ -83,6 +83,8 @@ final class SchoolAssistantTests: XCTestCase {
         let titleOnly = try await q.answer(records:[record("16 – Uscita anticipata 12 marzo","")])
         XCTAssertFalse(titleOnly.text.contains("12:00"))
         XCTAssertNil(CircularSearch("Domani si esce alle 12.30?",now:now).number)
+        XCTAssertFalse(try XCTUnwrap(q.day).mentioned(in:"uscita alle ore 12.03"))
+        XCTAssertTrue(try XCTUnwrap(q.day).mentioned(in:"uscita del 12.03.2027"))
     }
 
     func testMissingTextAndRestrictions() async throws {
@@ -130,6 +132,9 @@ final class SchoolAssistantTests: XCTestCase {
         }
         XCTAssertEqual(StudentClass("3C")?.audience("Triennio ITIS"),.uncertain)
         XCTAssertEqual(StudentClass("3C Informatica")?.audience("Terze Elettronica"),.excluded)
+        XCTAssertEqual(StudentClass("3C Informatica")?.audience("IIS – IL TRIENNIO ITIS IN ASSEMBLEA"),.included)
+        XCTAssertEqual(StudentClass("3C Informatica")?.audience("II e III turno in aula IV"),.unspecified)
+        XCTAssertNil(StudentClass("Il 12 marzo a che ora usciamo?"))
         XCTAssertNil(StudentClass(""))
     }
 

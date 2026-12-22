@@ -24,6 +24,8 @@ struct StudentClass {
 
     private static let names = ["prima","seconda","terza","quarta","quinta"]
     private static let roman = ["I","II","III","IV","V"]
+    // Nei titoli tutti maiuscoli «IIS», «IN» e «IL» sono molto più spesso sigle o parole.
+    private static let ambiguous: Set<String> = ["IL","IN","IO","IT","IIS","VI","II","III","IV"]
     private static let classes = try! NSRegularExpression(pattern:
         #"\b([1-5]|(?i:prima|seconda|terza|quarta|quinta)|III|II|IV|I|V)[ª°º^]?\s*([A-Za-z])\b"#)
     private static let years = try! NSRegularExpression(pattern:
@@ -37,7 +39,7 @@ struct StudentClass {
         SchoolDay.captures(classes,in:text).compactMap { match in
             let word = match[1]
             let numeral = roman.firstIndex(of:word)
-            if numeral != nil && match[2] != match[2].uppercased() { return nil } // «Il», «In», «Io»
+            if numeral != nil && (match[2] != match[2].uppercased() || ambiguous.contains(match[0])) { return nil }
             let index = names.firstIndex(of:word.lowercased()) ?? numeral
             guard let year = Int(word) ?? index.map({ $0 + 1 }) else { return nil }
             // Evita «3 e 4 marzo» e «prima di ...» come sezioni.
