@@ -207,20 +207,23 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(app.navigationBars["Anteprima PDF"].waitForExistence(timeout:5))
     }
 
-    func testModelVisibleInArchive() {
-        let app = launch()
-        app.tabBars.buttons["Scuola"].tap()
-        let settings = app.buttons["Impostazioni"]
-        if !settings.isHittable { app.swipeUp() }
-        settings.tap()
-        let archive = app.buttons["Archivio ed esportazione"]
-        XCTAssertTrue(archive.waitForExistence(timeout:5))
-        archive.tap()
-        XCTAssertTrue(app.navigationBars["Archivio ed esportazione"].waitForExistence(timeout:5))
-        let model = app.buttons["openModelStorage"]
-        XCTAssertTrue(model.waitForExistence(timeout:5))
-        model.tap()
-        XCTAssertTrue(app.navigationBars["Modello locale"].waitForExistence(timeout:5))
+    func testCircularAnswerOffline() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-FRBCircularTest","-aiEnabled","YES","-stefyLocalContext","YES",
+                               "-retain","0","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
+        app.buttons["IA"].firstMatch.tap()
+        let input = app.descendants(matching:.any)["chatInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout:5))
+        input.tap()
+        input.typeText("Oggi si esce prima?")
+        app.buttons["Invia"].tap()
+        let source = app.descendants(matching:.any)["chatCircularSource"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout:6))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '11:15'")).firstMatch.exists)
+        source.tap()
+        XCTAssertTrue(app.navigationBars["Circolare salvata"].waitForExistence(timeout:5))
     }
 
     func testChatReminderOffline() {

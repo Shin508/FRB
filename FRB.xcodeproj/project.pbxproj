@@ -7,10 +7,7 @@
   "objects" = {
     AD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = text.xml; path = "FRB/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
     AD0000000000000000000002 = { isa = PBXBuildFile; fileRef = AD0000000000000000000001; };
-    AA0000000000000000000001 = { isa = XCLocalSwiftPackageReference; relativePath = Packages/FRBInference; };
-    AA0000000000000000000002 = { isa = XCSwiftPackageProductDependency; package = AA0000000000000000000001; productName = FRBInference; };
-    AA0000000000000000000003 = { isa = PBXBuildFile; productRef = AA0000000000000000000002; };
-    AB0000000000000000000000 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FRB/LocalModel.swift"; sourceTree = "<group>"; };
+    AB0000000000000000000000 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FRB/SchoolAssistant.swift"; sourceTree = "<group>"; };
     AC0000000000000000000000 = { isa = PBXBuildFile; fileRef = AB0000000000000000000000; };
     AB0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FRB/SchoolRetrieval.swift"; sourceTree = "<group>"; };
     AB0000000000000000000004 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FRB/AppTutorial.swift"; sourceTree = "<group>"; };
@@ -89,7 +86,7 @@
     "560E5E8F26E2515FD6A26DE3" = {
       "isa" = "PBXFileReference";
       "lastKnownFileType" = "sourcecode.swift";
-      "path" = "FRB/Gemini.swift";
+      "path" = "FRB/CircularSearch.swift";
       "sourceTree" = "<group>";
     };
     "828AFCABF9ADC701488C4244" = {
@@ -143,7 +140,7 @@
     "B024122A32BE7E525C60ED94" = {
       "isa" = "PBXFileReference";
       "lastKnownFileType" = "sourcecode.swift";
-      "path" = "Tests/GeminiTests.swift";
+      "path" = "Tests/SchoolAssistantTests.swift";
       "sourceTree" = "<group>";
     };
     "7C2C4967E9F3189C7ACD1F33" = {
@@ -344,7 +341,7 @@
     "E341784397A5D6E6D07872EC" = {
       "isa" = "PBXFrameworksBuildPhase";
       "buildActionMask" = 2147483647;
-      "files" = (AA0000000000000000000003);
+      "files" = ();
       "runOnlyForDeploymentPostprocessing" = 0;
     };
     "8CFD53CE85B03D8599164788" = {
@@ -420,7 +417,6 @@
       "buildRules" = ();
       "dependencies" = ("8E074EAC40A9F3C36041D70C");
       "name" = "FRB";
-      "packageProductDependencies" = (AA0000000000000000000002);
       "productName" = "FRB";
       "productReference" = "A1ED4831470464E831C94D30";
       "productType" = "com.apple.product-type.application";
@@ -702,7 +698,6 @@
     };
     "244210E48437B6556980A702" = {
       "isa" = "PBXProject";
-      "packageReferences" = (AA0000000000000000000001);
       "attributes" = {
         "BuildIndependentTargetsInParallel" = "YES";
         "LastUpgradeCheck" = "1600";

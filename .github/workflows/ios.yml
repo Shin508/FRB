@@ -13,8 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/test-ios.sh
-        env:
-          TEST_RUNNER_FRB_TEST_QWEN: ${{ contains(github.event.head_commit.message, '[test-qwen]') && '1' || '0' }}
   build_ipa:
     runs-on: macos-26
     steps:

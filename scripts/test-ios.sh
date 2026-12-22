@@ -8,7 +8,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
 fi
 xcodebuild test -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=arm64" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
-# Exercise the same offline action in a wide window without repeating the model download.
+# Controlla anche le azioni locali e le fonti della chat su iPad.
 if [[ -z "${SIMULATOR_ID:-}" ]]; then
   tablet="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next((d["udid"] for runtime,rows in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in rows if d["name"].startswith("iPad") and d.get("isAvailable")), ""))')"
   if [[ -n "$tablet" ]]; then
@@ -19,6 +19,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
     fi
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
       -destination "platform=iOS Simulator,id=$tablet,arch=arm64" \
+      -only-testing:FRBUITests/FRBNavigationTests/testCircularAnswerOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testChatReminderOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testReplayJumpAndSkipTutorial \
       -only-testing:FRBUITests/FRBNavigationTests/testCreateCollectionFromChatOffline \

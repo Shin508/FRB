@@ -34,9 +34,9 @@ enum TourStep: Int, CaseIterable {
         case .documents:
             ("Documenti", "folder.fill", "Qui trovi gli allegati salvati e i file che importi. Apri un documento per dargli una categoria, condividerlo o riassumerlo.")
         case .settings:
-            ("Impostazioni", "gearshape.fill", "Cambia aspetto e avvisi. In Privacy e assistente gestisci chat e blocco. In Archivio ed esportazione trovi dati e modello IA.")
+            ("Impostazioni", "gearshape.fill", "Cambia aspetto e avvisi. In Privacy e assistente gestisci chat e blocco. In Archivio ed esportazione gestisci i dati locali.")
         case .assistant:
-            ("Assistente IA", "bubble.left.and.bubble.right.fill", "Scrivi cosa vuoi ricordare e controlla la proposta prima di salvarla. Per risposte libere e sintesi puoi scaricare Qwen.")
+            ("Assistente IA", "bubble.left.and.bubble.right.fill", "Scrivi cosa vuoi ricordare e controlla la proposta prima di salvarla. Puoi anche cercare circolari e verificare variazioni di orario in FRB.")
         case .profile:
             ("Il tuo profilo", "person.crop.circle.fill", "Da Oggi tocca la foto o le iniziali per cambiare i tuoi dati. Qui trovi anche Rivedi il tutorial. Quando vuoi, premi Inizia.")
         }

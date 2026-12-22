@@ -34,11 +34,16 @@ import WebKit
         guard !items.isEmpty else { throw FRBError("La scuola non ha restituito circolari leggibili. Riprova più tardi.") }
         return items
     }
-    static func fetch(_ item:Bulletin) async throws -> Bulletin {
+    static func fetch(_ item:Bulletin, unmeteredOnly:Bool = false) async throws -> Bulletin {
         guard item.url.scheme == "https", item.url.host == "www.isfrancescoredi.edu.it",
               item.url.path.hasPrefix("/circolare/") else { throw FRBError("Fonte non riconosciuta.") }
         var request = URLRequest(url:item.url)
         request.timeoutInterval = 20
+        if unmeteredOnly {
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+            request.allowsCellularAccess = false
+        }
         let data = try await HTTP.send(request)
         guard data.count <= 4_000_000,let html = String(data:data,encoding:.utf8) else { throw FRBError("Pagina non leggibile.") }
         let config = WKWebViewConfiguration()

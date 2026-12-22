@@ -6,8 +6,7 @@ struct SchoolPassage: Hashable {
     let body: String
     var link: URL? = nil
     var priority = 0
-    var online = false
-    var citation: String { (online ? "Web · " : "Locale · ") + title + (link.map { "\n" + $0.absoluteString } ?? "") }
+    var citation: String { "Locale · " + title + (link.map { "\n" + $0.absoluteString } ?? "") }
 }
 
 enum SchoolRetrieval {
@@ -26,8 +25,14 @@ enum SchoolRetrieval {
     static func document(name: String, ext: String, data: Data, url: URL? = nil, priority: Int = 0) throws -> [SchoolPassage] {
         if ext.lowercased() == "pdf" {
             guard let pdf = PDFDocument(data: data), !pdf.isLocked else { throw FRBError("PDF protetto o illeggibile.") }
-            let pages = (0..<pdf.pageCount).flatMap { page in
-                sections(title: "\(name) · pag. \(page + 1)", text: pdf.page(at: page)?.string ?? "", url: url, priority: priority)
+            var pages = [SchoolPassage]()
+            var remaining = 120_000
+            for index in 0..<pdf.pageCount {
+                try Task.checkCancellation()
+                let text = pdf.page(at:index)?.string ?? ""
+                remaining -= text.count
+                guard remaining >= 0 else { throw FRBError("Documento troppo lungo per una sola analisi.") }
+                pages += sections(title: "\(name) · pag. \(index + 1)", text: text, url: url, priority: priority)
             }
             guard !pages.isEmpty else { throw FRBError("Il PDF non contiene testo selezionabile.") }
             return pages
@@ -35,6 +40,7 @@ enum SchoolRetrieval {
         guard ["txt","md","csv"].contains(ext.lowercased()), let text = String(data: data, encoding: .utf8) else {
             throw FRBError("Scegli un PDF con testo o un file UTF-8.")
         }
+        guard text.count <= 120_000 else { throw FRBError("Documento troppo lungo per una sola analisi.") }
         return sections(title: name, text: text, url: url, priority: priority)
     }
 
@@ -74,48 +80,5 @@ enum SchoolRetrieval {
                 + keys.intersection(terms(passage.body)).count
             return score > 0 ? (score, i, passage) : nil
         }.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }.prefix(4).map { $0.2 }
-    }
-}
-
-// RSS search carries only the query explicitly reviewed in the search sheet.
-final class SchoolWebSearch: NSObject, XMLParserDelegate {
-    private var field = "", value = "", fields = [String:String]()
-    private var inside = false
-    private var results = [SchoolPassage]()
-    static func find(_ query: String) async throws -> [SchoolPassage] {
-        var parts = URLComponents(string: "https://www.bing.com/search")!
-        parts.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "format", value: "rss")]
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(from: parts.url!)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw FRBError("Ricerca web non disponibile.") }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 512_000 else { throw FRBError("Risposta web troppo grande.") }
-            data.append(byte)
-        }
-        let reader = SchoolWebSearch()
-        let parser = XMLParser(data: data)
-        parser.delegate = reader
-        guard parser.parse(), !reader.results.isEmpty else { throw FRBError("Nessuna fonte web leggibile. Puoi continuare offline.") }
-        return Array(reader.results.sorted { $0.priority > $1.priority }.prefix(3))
-    }
-    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String:String] = [:]) {
-        if name == "item" { inside = true; fields = [:] }
-        if inside { field = name; value = "" }
-    }
-    func parser(_ parser: XMLParser, foundCharacters string: String) { value += string }
-    func parser(_ parser: XMLParser, foundCDATA data: Data) { value += String(decoding: data, as: UTF8.self) }
-    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
-        guard inside else { return }
-        if name == field { fields[name] = value.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard name == "item" else { return }
-        inside = false
-        guard let title = fields["title"], let snippet = fields["description"], !snippet.isEmpty,
-              let url = URL(string: fields["link"] ?? ""), url.scheme == "https", let host = url.host else { return }
-        let official = ["gov.it", "edu.it", "europa.eu", "istruzione.it"].contains { host == $0 || host.hasSuffix("." + $0) }
-        results.append(SchoolPassage(title: title, body: String(snippet.prefix(900)), link: url, priority: official ? 2 : 1, online: true))
     }
 }

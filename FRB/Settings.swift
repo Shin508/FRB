@@ -247,7 +247,6 @@ struct PrivacySettings: View {
     @AppStorage("autoCirculars") private var autoCirculars = true
     @AppStorage("shareWeek") private var shareWeek = false
     @AppStorage("aiEnabled") private var aiEnabled = false
-    @AppStorage("stefyWeb") var web = false
     @AppStorage("stefyRecall") var recall = false
     @State var profile = ""
     @State var erasing = false
@@ -268,18 +267,16 @@ struct PrivacySettings: View {
             Section("Intelligenza artificiale") {
                 AIChoice()
                 if aiEnabled {
-                    Text("Il contesto può includere documenti, circolari, attività, raccolte, orario, eventi e promemoria collegati. Le ricerche inviano a Bing le parole che confermi.")
+                    Text("Se autorizzi la consultazione, la chat cerca nelle circolari, nei documenti, nell’orario, nelle attività, nelle raccolte e negli elementi già visibili in Agenda. Non legge Gmail. Puoi sempre scegliere una singola circolare o allegare un file.")
                         .font(.footnote)
                 }
-                NavigationLink("Modello locale Qwen 2.5") { LocalModelSettings() }
                 Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context).disabled(!aiEnabled)
-                Toggle("Consenti la ricerca web su conferma", isOn: $web).disabled(!aiEnabled)
                 Picker("Conserva chat",selection:$retain) {
                     Text("Solo sessione").tag(0); Text("7 giorni").tag(7); Text("30 giorni").tag(30)
                 }
                 if retain > 0 {
-                    Toggle("Ricorda i miei messaggi delle altre chat", isOn: $recall)
-                    TextField("Classe, approfondimento e istruzioni personali", text: $profile, axis: .vertical)
+                    Toggle("Cerca nelle mie domande passate su richiesta", isOn: $recall)
+                    TextField("Preferenze di lettura, ad esempio “breve” o “dettagliata”", text: $profile, axis: .vertical)
                     Button("Salva preferenze locali") {
                         do { try Vault.put(String(profile.prefix(500)), "stefy-ai-profile"); message = "Preferenze salvate." }
                         catch { message = error.localizedDescription }
@@ -319,7 +316,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 1
+    nonisolated static let version = 2
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -344,7 +341,7 @@ struct PrivacyNotice: View {
                 Text("Quando contatti servizi esterni, anche tramite link, questi ricevono dati di connessione. Possono trattarli fuori dallo Spazio economico europeo secondo le proprie condizioni.")
             }
             Section("Intelligenza artificiale") {
-                Text("Qwen si scarica da Hugging Face ed elabora sul dispositivo domande e fonti selezionate. Può sbagliare. Controlla sempre gli originali. Solo una ricerca web confermata invia le parole scelte a Microsoft Bing.")
+                Text("L’assistente di FRB interpreta le domande ed estrae risposte sul dispositivo. Non invia domande o documenti a servizi IA. Le fonti possono essere incomplete o superate. Verifica gli originali. L’aggiornamento delle circolari dal sito della scuola è separato dalla chat.")
                 Text("Le nuove installazioni tengono le chat in memoria durante la sessione. Puoi scegliere 7 o 30 giorni. Le chat scadute sono rimosse al riavvio o alla riapertura. Le istruzioni personali restano fino alla cancellazione o al ritorno a Solo sessione.")
             }
             Section("Come intervenire") {
@@ -353,7 +350,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 1 · 12 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 2 · 22 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")
@@ -371,12 +368,11 @@ struct AIChoice: View {
     @AppStorage("aiEnabled") private var enabled = false
 
     var body: some View {
-        Text("Qwen è un’IA locale. Può dare risposte inesatte. Verifica le fonti e non inserire dati riservati. In questa versione l’IA è disponibile dai 14 anni. Salviamo solo la scelta sul dispositivo.")
+        Text("L’IA di FRB cerca risposte nei testi locali. Verifica le fonti e non inserire dati riservati. Dai 14 anni. Salviamo la scelta su questo dispositivo.")
             .font(.subheadline)
         if enabled {
             Button("Disattiva IA") {
                 enabled = false
-                ModelDownload.shared.pause()
                 for key in ["stefyLocalContext", "stefyWeb", "stefyRecall"] {
                     UserDefaults.standard.set(false, forKey: key)
                 }

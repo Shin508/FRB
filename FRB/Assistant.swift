@@ -69,7 +69,7 @@ enum LocalRequest: Equatable, Identifiable {
         let q = text.lowercased()
         switch q {
         case "ciao", "ciao redi", "buongiorno", "buonasera", "hey", "ehi", "salve":
-            return .reply("Ciao! Posso creare una raccolta di classe o aggiungere un’attività. Cosa ti serve?")
+            return .reply("Ciao! Posso cercare una circolare, controllare le scadenze o preparare una raccolta di classe.")
         case "grazie", "grazie mille", "ti ringrazio": return .reply("Di niente!")
         case "ok", "va bene", "perfetto": return .reply("Va bene!")
         case "come stai": return .reply("Tutto bene, grazie! Come posso aiutarti?")
@@ -105,14 +105,48 @@ enum LocalRequest: Equatable, Identifiable {
 
 struct SchoolScope {
     let keys: Set<String>
-    init(_ text: String) { keys = SchoolRetrieval.terms(text) }
-    var circulars: Bool { !keys.isDisjoint(with:["circolare","chiusura","sospensione","avviso","avvisi"]) }
-    var files: Bool { !keys.isDisjoint(with:["pdf","file","documento","documenti","allegato","allegati"]) }
-    var lessons: Bool { !keys.isDisjoint(with:["orario","lezione","materie","aula","professore"]) }
-    var tasks: Bool { !keys.isDisjoint(with:["compiti","compito","attivita","verifica","verifiche","scadenze","interrogazione","consegna"]) }
-    var books: Bool { !keys.isDisjoint(with:["raccolta","raccolte","quote","scadenze"]) }
+    let intent: SchoolIntent?
+    init(_ text: String) {
+        keys = SchoolRetrieval.terms(text)
+        intent = CircularSearch.scheduleIntent(ItalianText.fold(text)) ?? SchoolIntent.predict(text)
+    }
+    var circulars: Bool {
+        intent?.concernsSchedule == true || intent == .circulars ||
+        !keys.isDisjoint(with:["circolare","circ","chiusura","sospensione","avviso","avvisi","uscita","ingresso","sciopero"])
+    }
+    var files: Bool { intent == .documents || !keys.isDisjoint(with:["pdf","file","documento","documenti","allegato","allegati"]) }
+    var lessons: Bool { intent == .lessons || !keys.isDisjoint(with:["orario","lezione","materie","aula","professore"]) }
+    var tasks: Bool { intent == .tasks || !keys.isDisjoint(with:["compito","attivita","verifica","scadenze","interrogazione","consegna"]) }
+    var books: Bool { intent == .collections || !keys.isDisjoint(with:["raccolta","quote","scadenze"]) }
     var relevant: Bool { circulars || files || lessons || tasks || books || calendar }
-    var calendar: Bool { !keys.isDisjoint(with:["agenda","calendario","evento","appuntamento","appuntamenti","promemoria","impegni"]) }
+    var calendar: Bool { intent == .agenda || !keys.isDisjoint(with:["agenda","calendario","evento","appuntamento","appuntamenti","promemoria","impegni"]) }
+}
+
+private struct ChatSource: View {
+    @Query private var rows: [SavedBulletin]
+
+    init(_ source: String) {
+        _rows = Query(SavedBulletin.matchingSource(source))
+    }
+
+    var body: some View {
+        if let row = rows.first {
+            NavigationLink {
+                ScrollView {
+                    if let item = row.value {
+                        VStack(alignment:.leading,spacing:16) {
+                            Text(BulletinRow.publication(item.published)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(verbatim:item.title).font(.title2.bold())
+                            Text(verbatim:item.body.isEmpty ? item.description : item.body).lineSpacing(5)
+                            if item.body.isEmpty { Text("Apri la scheda Circolari per scaricare il testo.").foregroundStyle(.secondary) }
+                        }.frame(maxWidth:720,alignment:.leading).padding()
+                    }
+                }.navigationTitle("Circolare salvata").navigationBarTitleDisplayMode(.inline)
+            } label: {
+                Label("Apri in FRB · " + row.indexedTitle,systemImage:"doc.text").lineLimit(2)
+            }.font(.subheadline).accessibilityIdentifier("chatCircularSource")
+        }
+    }
 }
 
 private struct ChatBulletinTitle: View {
@@ -151,22 +185,14 @@ struct AssistantView: View {
     @AppStorage("retain") private var retention = 0
     @AppStorage("aiEnabled") private var aiEnabled = false
     @AppStorage("stefyRecall") private var recall = false
-    @AppStorage("stefyWeb") private var webAllowed = false
-    @ObservedObject private var model = ModelDownload.shared
     @State private var conversation = UUID().uuidString
     @State private var input = ""
     @State private var problem = ""
-    @State private var partial = ""
-    @State private var webQuery = ""
     @State private var transient: [ChatLine] = []
     @State private var attached: [SchoolPassage] = []
     @State private var showingHistory = false
     @State private var importing = false
     @State private var loadingAttachment = false
-    @State private var webSheet = false
-    @State private var searching = false
-    @State private var offerWeb = false
-    @State private var retryWeb = false
     @State private var local: LocalRequest?
     @State private var localQuestion = ""
     @Environment(\.scenePhase) private var phase
@@ -227,15 +253,6 @@ struct AssistantView: View {
             }
         .sheet(item: $editing) { line in
             NavigationStack { Form { TextEditor(text: $revised); Button("Salva") { line.text = revised; editing = nil } }.navigationTitle("Modifica messaggio") }
-        }.sheet(isPresented: $webSheet) {
-            NavigationStack {
-                Form {
-                    Text("Solo le parole che confermi qui verranno inviate a Bing. Puoi modificare la ricerca prima di confermare. Allegati e cronologia restano sul dispositivo.")
-                    TextField("Parole da cercare", text: $webQuery)
-                    Button("Cerca e rispondi") { webSheet = false; send(regenerate: retryWeb, search: webQuery) }
-                        .disabled(!webAllowed || webQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }.navigationTitle("Ricerca web")
-            }
         }.sheet(item: $local) { command in
             NavigationStack {
                 switch command {
@@ -280,14 +297,7 @@ struct AssistantView: View {
         }
         .onChange(of: includeContext) { _, enabled in if !enabled { work?.cancel() } }
         .onChange(of: aiEnabled) { _, enabled in if !enabled { work?.cancel() } }
-        .onChange(of: webAllowed) { _, allowed in if !allowed && searching { work?.cancel() } }
         .onChange(of: phase) { _, value in if value == .background { work?.cancel() } }
-        .onAppear { model.refresh() }
-    }
-
-    private var modelPercent: Int {
-        guard ModelFiles.bytes > 0 else { return 0 }
-        return min(100, max(0, Int((Double(model.received) / Double(ModelFiles.bytes)) * 100)))
     }
 
     private var transcript: some View {
@@ -304,25 +314,11 @@ struct AssistantView: View {
                     ForEach(current) { line in message(line, latest: line === current.last) }
                     if busy {
                         if !pendingQuestion.isEmpty { bubble(pendingQuestion) }
-                        if partial.isEmpty {
-                            ProgressView(loadingAttachment ? "Lettura del documento" : searching ? "Ricerca sul web" : "Sto preparando la risposta…")
-                                .progressViewStyle(.circular).frame(maxWidth: .infinity)
-                        } else {
-                            Text(verbatim: partial).lineSpacing(4)
-                        }
-                    }
-                    if offerWeb && webAllowed && !busy {
-                        Button("Integra con una ricerca web", systemImage: "globe") {
-                            retryWeb = true
-                            webQuery = String((lines.last { $0.role == "user" }?.text ?? "").prefix(180))
-                            webSheet = true
-                        }
+                        ProgressView(loadingAttachment ? "Lettura del documento" : "Cerco in FRB…")
+                            .progressViewStyle(.circular).frame(maxWidth: .infinity)
                     }
                     if !problem.isEmpty {
                         Text(problem).font(.callout).foregroundStyle(.secondary)
-                        if problem.contains("riattiva Qwen") {
-                            NavigationLink("Apri modello locale") { LocalModelSettings() }
-                        }
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -341,9 +337,6 @@ struct AssistantView: View {
             }
             .onChange(of: pendingQuestion) { _, value in
                 if !value.isEmpty { following = true; reader.scrollTo("end", anchor: .bottom) }
-            }
-            .onChange(of: partial) { _, _ in
-                if following { reader.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: current.last?.date) { _, date in
                 if following && date != nil { reader.scrollTo("end", anchor: .bottom) }
@@ -370,25 +363,17 @@ struct AssistantView: View {
             ServiceIcon(name:"bubble.left.and.text.bubble.right",size:58)
             Text("Come posso aiutarti?").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
             if !aiEnabled { AIChoice() }
-            else { Text("Assistente IA locale. Verifica le risposte prima di usarle.").font(.caption) }
-            NavigationLink { LocalModelSettings() } label: {
-                if model.ready {
-                    Label("Qwen 2.5 · Sul dispositivo", systemImage: "checkmark.circle.fill")
-                } else if model.downloading {
-                    Label("Download Qwen 2.5 · \(modelPercent)%", systemImage: "arrow.down.circle")
-                } else if model.verifying {
-                    Label("Verifica del modello…", systemImage: "checkmark.shield")
-                } else {
-                    Label(model.hasPartial ? "Riprendi download · \(modelPercent)%" : "Scarica Qwen 2.5 · 1,12 GB", systemImage: "arrow.down.circle")
-                }
-            }.font(.subheadline).tint(FRBStyle.blue)
-            if !model.ready && !model.error.isEmpty { Text(model.error).font(.footnote).foregroundStyle(.red) }
+            else {
+                Label("Solo in FRB · Senza download del modello",systemImage:"lock.shield")
+                    .font(.subheadline).foregroundStyle(FRBStyle.blue)
+                Text("Leggo i testi già salvati. Verifica le fonti e gli eventuali aggiornamenti in Circolari.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if bulletin == nil {
                 Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(FRBStyle.blue)
             }
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare ed entro quando?"] :
-                includeContext ? [suggestion, "Quali sono le prossime scadenze?"] :
-                model.ready && aiEnabled ? ["Aiutami a preparare un’interrogazione", "Fammi un quiz di cultura generale"] :
+                includeContext && aiEnabled ? [suggestion, "Domani si esce prima?", "Quali sono le prossime scadenze?"] :
                 ["Ricordami domani alle 8 di portare il modulo", "Aggiungi un compito di matematica"]
             if bulletin == nil {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
@@ -447,33 +432,27 @@ struct AssistantView: View {
                         NavigationLink("Apri attività") { EditTask(item:task) }.buttonStyle(.bordered)
                     }
                     ForEach(line.sourceLinks ?? [], id: \.self) { raw in
-                        if let url = URL(string: raw), url.scheme == "https" {
-                            Link("Apri fonte · " + (url.host ?? raw), destination: url).font(.subheadline)
-                        }
+                        ChatSource(raw)
                     }
                     HStack(spacing: 0) {
-                        Button("Copia", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+                        Button("Copia", systemImage: "doc.on.doc") { copyLocally(line.text) }
                             .frame(width: 44, height: 44)
-                        ShareLink(item: line.text).frame(width: 44, height: 44)
                         if latest && line.role == "model" {
                             Button("Rigenera risposta", systemImage: "arrow.clockwise") { send(regenerate: true) }
-                                .disabled(busy || !model.ready).frame(width: 44, height: 44)
+                                .disabled(busy || !aiEnabled).frame(width: 44, height: 44)
                         }
                     }.labelStyle(.iconOnly).foregroundStyle(.secondary)
                 }
             }
         }
         .contextMenu {
-            Button("Copia") { UIPasteboard.general.string = line.text }
+            Button("Copia") { copyLocally(line.text) }
             Button("Modifica") { revised = line.text; editing = line }.disabled(busy)
         }
     }
 
     private var composer: some View {
         VStack(spacing: 6) {
-            if !model.ready && !lines.isEmpty {
-                NavigationLink("Configura il modello locale") { LocalModelSettings() }.font(.footnote)
-            }
             if let first = attached.first {
                 Button("Rimuovi allegato · " + first.title, systemImage: "xmark.circle") { attached = [] }
                     .font(.footnote).lineLimit(1).disabled(busy)
@@ -481,13 +460,6 @@ struct AssistantView: View {
             HStack(alignment: .bottom, spacing: 4) {
                 Menu {
                     Button("Allega PDF o testo", systemImage: "paperclip") { importing = true }
-                    if aiEnabled && webAllowed {
-                        Button("Cerca sul web…", systemImage: "globe") {
-                            retryWeb = false
-                            webQuery = String(input.prefix(180))
-                            webSheet = true
-                        }.disabled(input.isEmpty || !model.ready)
-                    }
                     Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled)
                     Button("Nuovo promemoria", systemImage:"checklist") { prepareAgenda(.reminder) }
                     Button("Nuovo evento", systemImage:"calendar") { prepareAgenda(.event) }
@@ -511,7 +483,10 @@ struct AssistantView: View {
 
     private func switchChat(_ id: String) {
         following = true; composing = false
-        offerWeb = false; conversation = id; input = ""; partial = ""; problem = ""; attached = []
+        conversation = id; input = ""; problem = ""; attached = []
+    }
+    private func copyLocally(_ text: String) {
+        UIPasteboard.general.setItems([[UTType.plainText.identifier:text]],options:[.localOnly:true,.expirationDate:Date.now.addingTimeInterval(300)])
     }
     private func erase(_ id: String) {
         transient.removeAll { $0.conversationID == id }
@@ -525,62 +500,112 @@ struct AssistantView: View {
         line.conversationID = conversation
         if retention == 0 { transient.append(line) } else { db.insert(line) }
     }
-    private func passages(for query: String) async -> [SchoolPassage] {
-        var pool = attached
-        let q = query.lowercased()
-        let bulletin = activeBulletin
-        let scope = SchoolScope(query)
-        let useSchool = includeContext && bulletin == nil && attached.isEmpty
-        guard bulletin != nil || !attached.isEmpty || (useSchool && scope.relevant) else { return [] }
-        var selected = bulletin.map { [$0] } ?? []
-        if useSchool && scope.circulars {
-            let number = query.split(whereSeparator:{ !$0.isNumber }).first.map(String.init)
-            let terms = scope.keys.subtracting(["circolare","ultima","ultime","numero","delle","sulla","nella","quella"])
-            let recent = q.contains("ultim") || (terms.isEmpty && number == nil)
-            let limit: Int? = recent && number == nil ? (q.contains("ultime") ? 3 : 1) : nil
-            let circulars = (try? db.fetch(SavedBulletin.archive(limit:limit))) ?? []
-            let rows = number.map { matchingBulletins(circulars, search:$0) } ?? circulars
-            if recent {
-                selected = rows.prefix(q.contains("ultime") ? 3 : 1).compactMap(\.value)
-            } else {
-                selected = rows.lazy.filter { number != nil || !terms.isDisjoint(with:SchoolRetrieval.terms($0.indexedTitle)) }
-                    .prefix(4).compactMap(\.value)
-            }
+    private func answer(_ question: String, previous: [ChatLine]) async throws -> SchoolAnswer {
+        let q = ItalianText.fold(question)
+        let preference = retention > 0 ? ItalianText.fold(Vault.read("stefy-ai-profile") ?? "") : ""
+        let limit = preference.contains("breve") ? 1 : preference.contains("dettagliat") ? 5 : 3
+        if !attached.isEmpty {
+            return try await SchoolAssistant.documentAnswer(attached,query:question,limit:limit)
         }
-        for (i, item) in selected.enumerated() {
-            let priority = bulletin != nil ? 10 : i == 0 && q.contains("ultim") ? 8 : 0
-            let content = item.body.isEmpty ? "Testo integrale non salvato. Descrizione disponibile: " + item.description : item.body
-            pool += SchoolRetrieval.sections(title: item.title, text: item.published + "\n" + content, url: item.url, priority: priority)
+        let pinned = activeBulletin
+        if pinned == nil && !includeContext {
+            return SchoolAnswer(text:"Per consultare l’archivio abilita «Consulta i dati scolastici» nel menu +. Puoi anche aprire una sola circolare e scegliere «Chiedi a Francesco Redi».")
         }
-        for file in (scope.files ? files : []) where useSchool || file.source == bulletin?.id {
-            let linked = bulletin != nil && file.source == bulletin?.id
-            guard !Task.isCancelled else { return [] }
-            pool += await SchoolRetrieval.searchDocument(name: file.name, ext: file.ext, data: file.contents, url: file.source.isEmpty ? nil : URL(string: file.source), priority: linked ? 9 : 0, query: query)
+        if q.contains("ti ho chiesto") || q.contains("mie domande") {
+            guard recall && retention > 0 && pinned == nil else {
+                return SchoolAnswer(text:"La ricerca nelle domande passate è disattivata. Puoi gestirla in Privacy e assistente.")
+            }
+            let earlier = allLines.reversed().filter { ($0.conversationID ?? "precedente") != conversation && $0.role == "user" }
+            let saved = earlier.prefix(limit).map { String($0.text.prefix(350)) }
+            return SchoolAnswer(text:saved.isEmpty ? "Nessuna domanda precedente salvata." : "Dalle tue altre chat\n" + saved.joined(separator:"\n"))
         }
-        if useSchool {
-            let date = ISO8601DateFormatter()
-            date.timeZone = SchoolTime.calendar.timeZone
-            if scope.calendar { await agenda.reload() }
-            let tomorrow = SchoolTime.calendar.date(byAdding: .day, value: 1, to: .now) ?? .now
-            let day = SchoolTime.calendar.component(.weekday, from: tomorrow)
-            for lesson in (scope.lessons ? lessons : []) where (1...7).contains(lesson.day) {
-                pool.append(SchoolPassage(title: "Orario lezioni · " + SchoolTime.weekdays[lesson.day-1], body: "\(lesson.subject) \(SchoolTime.clock(lesson.start))–\(SchoolTime.clock(lesson.end)) \(lesson.room)", priority: q.contains("domani") && day == lesson.day ? 5 : 0))
-            }
-            for task in (scope.tasks ? tasks : []) where !task.done && task.due >= SchoolTime.calendar.startOfDay(for: .now) {
-                pool.append(SchoolPassage(title: "Scadenze · Attività · " + task.kind + " · " + task.title, body: "\(date.string(from: task.due)) \(task.subject) \(task.notes)"))
-            }
-            for book in (scope.books ? books : []) where !book.closed {
-                pool.append(SchoolPassage(title: "Raccolta di classe · " + book.title, body: book.kind.rawValue + " " + book.notes + " Scadenza: " + (book.due.map(date.string(from:)) ?? "non indicata")))
-            }
-            for event in (scope.calendar ? agenda.events : []) {
-                pool.append(SchoolPassage(title: "Calendario · " + (event.title ?? ""), body: date.string(from: event.startDate),
-                                          priority: q.contains("domani") && SchoolTime.calendar.isDate(event.startDate, inSameDayAs: tomorrow) ? 6 : 0))
-            }
-            for reminder in (scope.calendar ? agenda.reminders : []) {
-                pool.append(SchoolPassage(title: "Promemoria · " + (reminder.title ?? ""), body: SchoolTime.reminderDate(reminder.dueDateComponents).map(date.string(from:)) ?? "Senza data"))
-            }
+
+        let scope = SchoolScope(question)
+        let followUp = ItalianText.matches(q,#"\b(?:fonte|fonti|riferimento|riferimenti|che numero|qual e il numero|quale circolare|a che ora|entro quando|cosa devo fare|quali classi|riassumi|spiegamela)\b"#)
+        let priorSource = previous.last?.sourceLinks?.first
+        let search = CircularSearch(question,pinned:pinned != nil)
+        var selected = pinned
+        if selected == nil, followUp, search.number == nil, search.day == nil, let priorSource,
+           !scope.files, let row = try SavedBulletin.lookup(priorSource,in:db) {
+            selected = row.value
         }
-        return SchoolRetrieval.select(pool, query: query)
+        if scope.files && (selected != nil || !scope.circulars) {
+            var pool = [SchoolPassage]()
+            for file in files where selected == nil || file.source == selected?.id {
+                try Task.checkCancellation()
+                let result = await SchoolRetrieval.searchDocument(name:file.name,ext:file.ext,data:file.contents,
+                    url:nil,priority:selected == nil ? 0 : 5,query:question)
+                pool = SchoolRetrieval.select(pool + result,query:question)
+            }
+            return try await SchoolAssistant.documentAnswer(pool,query:question,limit:limit)
+        }
+        if let selected {
+            let query = CircularSearch(question,pinned:true)
+            return try await query.answer(records:[try JSONEncoder().encode(selected)],limit:limit)
+        }
+        if scope.circulars || search.number != nil || !scope.relevant {
+            let rows = try db.fetch(SavedBulletin.archive())
+            var records = [Data]()
+            for (i,row) in rows.enumerated() {
+                if i.isMultiple(of:128) { try Task.checkCancellation(); await Task.yield() }
+                if search.includes(row.indexedDate) { records.append(row.data) }
+            }
+            return try await search.answer(records:records,limit:limit)
+        }
+
+        if search.invalidDate { return SchoolAnswer(text:"Indica un solo giorno valido per la ricerca.") }
+        let calendar = SchoolTime.calendar
+        let day = search.day?.date
+        func matches(_ date: Date) -> Bool { day.map { calendar.isDate(date,inSameDayAs:$0) } ?? true }
+        func stamp(_ date: Date) -> String {
+            let minutes = calendar.component(.hour,from:date) * 60 + calendar.component(.minute,from:date)
+            return SchoolDay(date:date).label + " · " + SchoolTime.clock(minutes)
+        }
+        var groups = [String]()
+        if scope.lessons {
+            let chosen = day ?? .now
+            let weekday = calendar.component(.weekday,from:chosen)
+            let timetable = lessons.filter { $0.day == weekday }.map {
+                "\(SchoolTime.clock($0.start))–\(SchoolTime.clock($0.end)) · \($0.subject)" + ($0.room.isEmpty ? "" : " · " + $0.room)
+            }
+            groups.append("Orario settimanale · " + SchoolDay(date:chosen).label + "\n" +
+                          (timetable.isEmpty ? "Nessuna lezione registrata. Questo non conferma una chiusura." : timetable.joined(separator:"\n")))
+        }
+        if scope.tasks {
+            let pending = tasks.filter { !$0.done && matches($0.due) }
+            let entries = pending.prefix(12).map { $0.kind + " · " + $0.title + " · " + $0.subject + "\n" + stamp($0.due) }
+            groups.append("Attività aperte · \(pending.count)\n" + entries.joined(separator:"\n"))
+        }
+        if scope.books {
+            let active = books.filter { !$0.isFinished && ($0.due.map(matches) ?? (day == nil)) }
+            let entries = active.prefix(12).map { book -> String in
+                var details = [book.title]
+                if book.tracksPayment { details.append("Raccolti " + collectionMoney(book.collected)) }
+                if book.tracksForm { details.append("\(book.receivedForms) moduli ricevuti") }
+                if let due = book.due { details.append(stamp(due)) }
+                return details.joined(separator:" · ")
+            }
+            groups.append("Raccolte aperte · \(active.count)\n" + entries.joined(separator:"\n"))
+        }
+        if scope.calendar {
+            // Solo la copia già presente in Agenda. Nessuna richiesta di accesso o sincronizzazione dalla chat.
+            var entries = [String]()
+            if !scope.keys.contains("promemoria") {
+                for event in agenda.events where matches(event.startDate) {
+                    entries.append((event.title ?? "Evento") + " · " + stamp(event.startDate))
+                }
+            }
+            if !scope.keys.contains("evento") {
+                for reminder in agenda.reminders {
+                    let date = SchoolTime.reminderDate(reminder.dueDateComponents)
+                    if date.map(matches) ?? (day == nil) {
+                        entries.append((reminder.title ?? "Promemoria") + " · " + (date.map(stamp) ?? "Senza data"))
+                    }
+                }
+            }
+            groups.append("Agenda in FRB\n" + (entries.isEmpty ? "Nessun elemento visibile per la richiesta." : entries.prefix(12).joined(separator:"\n")))
+        }
+        return SchoolAnswer(text:groups.joined(separator:"\n\n"))
     }
 
     private func prepareAgenda(_ kind: NativeKind) {
@@ -597,89 +622,46 @@ struct AssistantView: View {
         localQuestion = ""
     }
 
-    private func send(regenerate: Bool = false, search: String? = nil) {
+    private func send(regenerate: Bool = false) {
         guard !busy else { return }
-        if !regenerate, search == nil, let command = LocalRequest.parse(input) {
-            problem = ""; offerWeb = false; composing = false; following = true
+        if !regenerate, let command = LocalRequest.parse(input) {
+            problem = ""; composing = false; following = true
             localQuestion = input
             if case let .reply(answer) = command { recordLocal("local",answer) }
             else { local = command }
             return
         }
         guard aiEnabled else {
-            problem = "Per le risposte generate attiva l’IA dalle preferenze. I comandi per l’agenda e la classe restano disponibili."
+            problem = "Attiva l’IA dalle preferenze per consultare i testi. I comandi per l’agenda e la classe restano disponibili."
             return
         }
-        guard model.ready else {
-            problem = "Scarica Qwen per le risposte libere. Puoi già creare raccolte e attività."
-            return
-        }
-        composing = false; following = true
         let prior = lines
-        let previous = prior.dropLast(regenerate ? 2 : 0).suffix(4).map {
-            (role: $0.role, text: String($0.text.prefix(300)))
-        }
-        let target = regenerate ? prior.last?.date : nil
         let question = regenerate ? prior.last(where: { $0.role == "user" })?.text ?? "" : input
-        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let memory = retention > 0 ? Vault.read("stefy-ai-profile") ?? "" : ""
-        input = ""; problem = ""; partial = ""; offerWeb = false
+        guard !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+        guard question.count <= 2000 else { problem = "Scrivi una domanda di massimo 2.000 caratteri."; return }
         let activeID = conversation
-        pendingQuestion = regenerate ? "" : question
+        let access = includeContext
+        composing = false; following = true
+        if !regenerate { input = ""; pendingQuestion = question }
+        problem = ""
         work = Task { @MainActor in
-            defer { work = nil; partial = ""; pendingQuestion = ""; searching = false }
+            defer { work = nil; pendingQuestion = "" }
             do {
-                let asksForSources = question.range(of: #"\b(fonti|fonte|link|riferimenti|citazioni)\b"#, options:[.regularExpression,.caseInsensitive]) != nil
-                let lookup = asksForSources && !SchoolScope(question).relevant ? previous.last(where: { $0.role == "user" })?.text ?? question : question
-                var sources = await passages(for: lookup)
-                if let search, webAllowed, aiEnabled {
-                    try Task.checkCancellation()
-                    searching = true
-                    sources += try await SchoolWebSearch.find(search)
-                    searching = false
-                }
                 try Task.checkCancellation()
-                let context = sources.enumerated().map { index, source in
-                    "[\(index + 1)] \(source.online ? "Web" : "Locale") · \(source.title)\n\(source.body)"
-                }.joined(separator: "\n")
-                let older: [SchoolPassage]
-                if retention > 0 && recall {
-                    let cutoff = Date.now.addingTimeInterval(-Double(retention) * 86400)
-                    let saved = history.reversed().filter { ($0.conversationID ?? "precedente") != conversation && $0.date >= cutoff && $0.role == "user" }
-                    older = SchoolRetrieval.select(saved.map { SchoolPassage(title: "Messaggio precedente", body: String($0.text.prefix(350))) }, query: question)
-                } else { older = [] }
-                let recalled = older.prefix(2).map(\.body).joined(separator: "\n")
-                let recentMessages = previous.map { "\($0.role): \($0.text)" }.joined(separator: "\n")
-                let clock = ISO8601DateFormatter()
-                clock.timeZone = SchoolTime.calendar.timeZone
-                var prompt = ""
-                if !context.isEmpty { prompt += "Ora a Roma: \(clock.string(from: .now))\n" }
-                if !memory.isEmpty { prompt += "Preferenze: \(memory.prefix(500))\n" }
-                if !recalled.isEmpty { prompt += "Ricordi autorizzati:\n\(recalled)\n" }
-                if !recentMessages.isEmpty { prompt += "Conversazione:\n\(recentMessages)\n" }
-                if !context.isEmpty { prompt += "Fonti:\n\(context)\n" }
-                prompt += "Domanda:\n\(question)"
-                var answer = try await FRBAI.generate(prompt) { chunk in
-                    if !Task.isCancelled && activeID == conversation { partial = chunk }
-                }
+                let result = try await answer(question,previous:Array(prior.dropLast(regenerate ? 2 : 0).suffix(2)))
                 try Task.checkCancellation()
-                let wantsSources = search != nil || asksForSources
-                let links = wantsSources ? Array(Set(sources.compactMap { $0.link?.absoluteString })).sorted() : []
-                if wantsSources && !sources.isEmpty {
-                    var seen = Set<String>()
-                    answer += "\n\nFonti consultate\n" + sources.map(\.title).filter { seen.insert($0).inserted }.joined(separator:"\n")
-                }
-                guard activeID == conversation else { return }
+                guard aiEnabled, access == includeContext, activeID == conversation else { return }
                 if regenerate {
-                    guard let last = lines.last, last.role == "model", last.date == target else { return }
-                    last.text = answer
-                    last.sourceLinks = links
+                    guard let last = lines.last, last.role == "model", last === prior.last else { return }
+                    last.text = result.text
+                    last.sourceLinks = result.sources
+                } else {
+                    append("user",question)
+                    append("model",result.text,links:result.sources)
                 }
-                else { append("user", question); append("model", answer, links: links) }
-                offerWeb = search == nil && (sources.isEmpty || answer.localizedCaseInsensitiveContains("non è indicat") || answer.localizedCaseInsensitiveContains("non ho informazioni"))
             } catch {
                 guard activeID == conversation else { return }
-                problem = Task.isCancelled ? "Generazione interrotta." : error.localizedDescription
+                problem = Task.isCancelled ? "Ricerca interrotta." : error.localizedDescription
                 if !regenerate && input.isEmpty { input = question }
             }
         }

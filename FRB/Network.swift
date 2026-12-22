@@ -280,9 +280,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        Task { @MainActor in
-            ModelDownload.shared.attachBackgroundCompletion(identifier: identifier, completionHandler: completionHandler)
-        }
+        if identifier == LegacyDownloads.identifier { LegacyDownloads.retire() }
+        completionHandler()
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in

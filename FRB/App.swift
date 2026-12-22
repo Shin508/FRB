@@ -18,7 +18,8 @@ import AppIntents
     @StateObject var sync = CircularSync.shared
     @AppStorage("theme") var theme = "Automatico"
     init() {
-        UserDefaults.standard.register(defaults:["attempts":4,"timeout":40.0,"temperature":0.3,"quietStart":0,"quietEnd":0])
+        if !Self.testing { LegacyDownloads.retire() }
+        UserDefaults.standard.register(defaults:["quietStart":0,"quietEnd":0])
     }
     var body: some Scene {
         WindowGroup {
@@ -54,7 +55,7 @@ struct AppGate: View {
                     NavigationStack {
                         PrivacyNotice(onContinue: {
                             // Older releases implicitly saved chat for seven days.
-                            if case .active = session.state, UserDefaults.standard.object(forKey: "retain") == nil {
+                            if notice == 0, case .active = session.state, UserDefaults.standard.object(forKey: "retain") == nil {
                                 UserDefaults.standard.set(7, forKey: "retain")
                             }
                             notice = PrivacyNotice.version
@@ -273,13 +274,23 @@ struct RootTabs: View {
                 shared.set(data,forKey:"week"); WidgetCenter.shared.reloadTimelines(ofKind:"StefyWeek")
             }
         }.task(id:phase) {
+            #if DEBUG
+            if FRBApp.testing && ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") {
+                let day = SchoolDay(date:.now)
+                let sample = Bulletin(url:URL(string:"https://scuola.example/circolare/42")!,title:"42 – Orario delle lezioni",
+                                      published:day.iso,description:"",body:"Il " + day.label + " le classi usciranno alle ore 11:15.",
+                                      revision:"",attachments:[])
+                if let row = try? SavedBulletin(sample) { db.insert(row); try? db.save() }
+            }
+            #endif
             guard phase == .active,!FRBApp.testing else { return }
             while !Task.isCancelled {
                 _ = await Gmail.shared.checkMail()
                 do { try await Task.sleep(for:.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 600 : 120)) } catch { return }
                 if CircularSync.automatic { await sync.refresh(db,background:true) }
             }
-        }.onChange(of:alarms,initial:true) { _,_ in scheduleAlerts() }
+        }.onChange(of:phase) { _, value in if value == .background { sync.stopPreparing() } }
+        .onChange(of:alarms,initial:true) { _,_ in scheduleAlerts() }
         .onChange(of:advance) { _,_ in scheduleAlerts() }
         .onChange(of:phase,initial:true) { _,new in
             if new == .active { Task {

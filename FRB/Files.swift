@@ -114,22 +114,22 @@ struct FileDetail: View {
                 Button("Apri anteprima") { preview = exported }
                 ShareLink(item:exported) { Label("Esporta documento",systemImage:"square.and.arrow.up") }
             }
-            NavigationLink("Modello IA") { LocalModelSettings() }
             Button("Riassumi con Francesco Redi") {
                 problem = ""
                 work = Task {
                     defer { work = nil }
                     do {
+                        try SchoolAssistant.requireAccess()
                         let text: String
                         if file.ext.lowercased() == "pdf" { text = try await Documents.pdfText(file.contents) }
                         else { text = try Documents.text(file) }
                         guard text.count <= 120000 else { throw FRBError("Documento troppo lungo per una sola analisi.") }
-                        summary = try await FRBAI.summarize(text, instructions: "Riassumi il documento " + file.name)
+                        summary = try await SchoolAssistant.summarize(text)
                     } catch { if !Task.isCancelled { problem = error.localizedDescription } }
                 }
             }.disabled(busy)
             if busy { Button("Interrompi") { work?.cancel() } }
-            if !summary.isEmpty { Section("Sintesi AI") { Text(summary).textSelection(.enabled) } }
+            if !summary.isEmpty { Section("Sintesi locale") { Text(summary).textSelection(.enabled) } }
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Documento").quickLookPreview($preview).task {
             do {

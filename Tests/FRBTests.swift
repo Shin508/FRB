@@ -124,13 +124,13 @@ final class FRBTests: XCTestCase {
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         defer { try? fm.removeItem(at:folder) }
-        let files = [ModelFiles.model, ModelFiles.partial, ModelFiles.resumeData].map {
-            folder.appendingPathComponent($0.lastPathComponent)
-        } + [folder.appendingPathComponent("previous.gguf")]
+        let files = ["model.gguf", "model.part", "model.resume", "previous.gguf"].map {
+            folder.appendingPathComponent($0)
+        }
         let archive = folder.appendingPathComponent("archive.json")
         for url in files + [archive] { try Data([1,2,3]).write(to:url) }
-        try ModelFiles.removeDownloads(in:folder)
-        try ModelFiles.removeDownloads(in:folder)
+        try LegacyDownloads.removeFiles(in:folder)
+        try LegacyDownloads.removeFiles(in:folder)
         for url in files { XCTAssertFalse(fm.fileExists(atPath:url.path)) }
         XCTAssertEqual(try Data(contentsOf:archive),Data([1,2,3]))
     }
@@ -233,7 +233,7 @@ final class FRBTests: XCTestCase {
         XCTAssertTrue(TourLayout(bounds: bounds, target: CGRect(x: 20, y: 60, width: 70, height: 64)).hole.isEmpty)
     }
 
-    func testAgendaRequestsBypassQwen() throws {
+    func testLocalAgendaRequests() throws {
         let calendar = SchoolTime.calendar
         let now = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:12,hour:15)))
         let expected = try XCTUnwrap(calendar.date(from:DateComponents(year:2026,month:12,day:13,hour:8,minute:15)))
@@ -323,55 +323,6 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(ChatSummary.recent(messages, matching: " FOTOSINTESI ").map(\.title), ["Ripasso"])
         XCTAssertTrue(ChatSummary.recent(messages, matching: "inesistente").isEmpty)
     }
-
-    func testInstalledModelSurvivesCleanupAndReopening() throws {
-        let fm = FileManager.default
-        let folder = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: folder) }
-        let source = folder.appendingPathComponent("current.part")
-        let old = folder.appendingPathComponent("old.gguf")
-        try Data([0]).write(to: old)
-        let destination = URL(string: "current.gguf", relativeTo: folder)!
-        let reopened = URL(fileURLWithPath: destination.path)
-        for data in [Data([1, 2]), Data([3, 4])] {
-            try data.write(to: source)
-            try ModelFiles.installVerifiedFile(source, at: destination, expectedBytes: 2)
-            XCTAssertFalse(fm.fileExists(atPath: old.path))
-            XCTAssertFalse(fm.fileExists(atPath: source.path))
-            XCTAssertTrue(ModelFiles.installed(at: reopened, expectedBytes: 2))
-            XCTAssertFalse(ModelFiles.installed(at: reopened, expectedBytes: 3))
-            XCTAssertEqual(try Data(contentsOf: reopened), data)
-        }
-    }
-
-    #if targetEnvironment(simulator)
-    @MainActor func testRealQwenDownloadAndAnswer() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["FRB_TEST_QWEN"] == "1")
-        let old = UserDefaults.standard.object(forKey: "aiEnabled")
-        UserDefaults.standard.set(true, forKey: "aiEnabled")
-        defer { UserDefaults.standard.set(old, forKey: "aiEnabled") }
-        let fm = FileManager.default
-        let directory = URL.applicationSupportDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: directory) }
-        let (file, response) = try await URLSession.shared.download(from: ModelFiles.remote)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        try fm.moveItem(at: file, to: directory.appendingPathComponent(ModelFiles.partial.lastPathComponent))
-        try await ModelFiles.verifyAndPromote(in: directory) { _ in }
-        let reopened = URL(fileURLWithPath: directory.path).appendingPathComponent(ModelFiles.model.lastPathComponent)
-        XCTAssertTrue(ModelFiles.installed(at: reopened))
-        let answer = try await FRBAI.generate("Rispondi solo con il numero. Quanto fa 2 + 2?", file: reopened)
-        XCTAssertFalse(answer.isEmpty)
-        var updates = [String]()
-        let full = try await FRBAI.generate("Scrivi dieci frasi complete in italiano sulla fotosintesi.", file: reopened) {
-            updates.append($0)
-        }
-        XCTAssertGreaterThan(updates.count, 1)
-        XCTAssertEqual(updates.last, full)
-        XCTAssertGreaterThan(full.count, 100)
-    }
-    #endif
 
     func testLocalRetrievalPrefersMatchingPassageAndKeepsSource() {
         let url = URL(string: "https://scuola.example/18")!

@@ -39,7 +39,7 @@ enum LocalData {
         try db.save()
     }
 
-    @MainActor static func export(_ db:ModelContext, account: LocalAccount? = nil, includeDocuments: Bool = true) throws -> Data {
+    @MainActor static func export(_ db:ModelContext, account: LocalAccount? = nil, includeDocuments: Bool = true, includeChat: Bool = false) throws -> Data {
         try pruneChats(db)
         let fetched = try db.fetch(FetchDescriptor<SavedBulletin>())
         let circulars:[[String:Any]] = try fetched.compactMap { row in
@@ -70,7 +70,7 @@ enum LocalData {
                               "estensione":file.ext,"base64":file.contents.base64EncodedString()])
             }
         }
-        let chat = try db.fetch(FetchDescriptor<ChatLine>(sortBy:[SortDescriptor(\.date)])).map {
+        let chat: [[String:String]] = !includeChat ? [] : try db.fetch(FetchDescriptor<ChatLine>(sortBy:[SortDescriptor(\.date)])).map {
             ["data":date.string(from:$0.date),"ruolo":$0.role,"testo":$0.text,"conversazione":$0.conversationID ?? "precedente"]
         }
         var archive: [String:Any] = ["versione":3,"circolari":circulars,"lezioni":lessons,"attività":tasks,"raccolte":books,
@@ -79,7 +79,7 @@ enum LocalData {
             archive["profilo"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(account.details))
             archive["email"] = account.email
             archive["caselle"] = Gmail.shared.accounts.map(\.address)
-            archive["istruzioniIA"] = Vault.read("stefy-ai-profile") ?? ""
+            if includeChat { archive["istruzioniIA"] = Vault.read("stefy-ai-profile") ?? "" }
         }
         return try JSONSerialization.data(withJSONObject:archive, options:[.sortedKeys])
     }
@@ -143,52 +143,9 @@ extension AccountSession {
     enum RemovalError: Error { case remotePending }
 }
 
-private struct ModelStorageSection: View {
-    @ObservedObject private var model = ModelDownload.shared
-
-    private var description: String {
-        if model.verifying { return "Verifica del modello in corso" }
-        if model.downloading { return "Download in corso · \(model.received.formatted(.byteCount(style:.file)))" }
-        if model.ready { return "Installato · \(ModelFiles.bytes.formatted(.byteCount(style:.file)))" }
-        if model.previousVersion { return "Versione precedente installata" }
-        if model.hasPartial { return "Download sospeso · \(model.received.formatted(.byteCount(style:.file)))" }
-        return "Non installato"
-    }
-
-    var body: some View {
-        Section {
-            NavigationLink {
-                LocalModelSettings()
-            } label: {
-                HStack(spacing:12) {
-                    ServiceIcon(name:"cpu")
-                    VStack(alignment:.leading,spacing:4) {
-                        Text("Qwen 2.5").font(.headline).foregroundStyle(FRBStyle.heading)
-                        Label(description,systemImage:model.ready ? "checkmark.circle.fill" : "arrow.down.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(model.ready ? FRBStyle.success : FRBStyle.blue)
-                            .accessibilityIdentifier("modelStorageStatus")
-                    }
-                }.padding(.vertical,4)
-            }.accessibilityIdentifier("openModelStorage")
-            if model.ready || model.previousVersion || model.hasPartial {
-                RemoveModelButton(model:model)
-            }
-            if model.activeRequests > 0 {
-                Text("Attendi la fine della risposta prima di rimuovere Qwen.").font(.footnote)
-            } else if !model.error.isEmpty {
-                Label(model.error,systemImage:"exclamationmark.triangle").foregroundStyle(FRBStyle.missing)
-            }
-        } header: {
-            Text("Modello IA sul dispositivo")
-        } footer: {
-            Text("Puoi rimuovere il modello separatamente dall’archivio. I dati scolastici e le chat restano disponibili.")
-        }.onAppear { model.refresh() }
-    }
-}
-
 struct DataTools: View {
     @EnvironmentObject private var session: AccountSession
+    @State private var includeChat = false
     @State private var includeDocuments = false
     @State private var confirmExport = false
     @Environment(\.modelContext) var db
@@ -198,16 +155,16 @@ struct DataTools: View {
     @State var message = ""
     var body: some View {
         Form {
-            ModelStorageSection()
             Section("Archivio personale") {
-                Text("Il JSON include profilo e foto, indirizzi collegati, dati scolastici, partecipanti, istruzioni IA e chat salvate. Non include credenziali o messaggi Gmail.")
+                Text("Il JSON include profilo e foto, indirizzi collegati, dati scolastici, e partecipanti. Non include credenziali o messaggi Gmail.")
+                Toggle("Includi chat salvate e preferenze IA", isOn: $includeChat)
                 Toggle("Includi documenti", isOn: $includeDocuments)
                 Button("Esporta in File",systemImage:"square.and.arrow.up") { confirmExport = true }
                     .confirmationDialog("Salvare una copia non cifrata?", isPresented: $confirmExport, titleVisibility: .visible) {
                         Button("Scegli destinazione") {
                             guard case .active(let account) = session.state else { return }
                             do {
-                                output = DataExport(try LocalData.export(db, account: account, includeDocuments: includeDocuments))
+                                output = DataExport(try LocalData.export(db, account: account, includeDocuments: includeDocuments, includeChat: includeChat))
                                 exporting = true
                             } catch { message = error.localizedDescription }
                         }
@@ -232,3 +189,32 @@ struct DataTools: View {
     }
 }
 
+
+// Migrazione dalle versioni con pesi scaricabili. Non crea richieste di rete.
+enum LegacyDownloads {
+    static let identifier = (Bundle.main.bundleIdentifier ?? "it.personale.stefy") + ".model-download"
+    static func retire() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey:"frb.downloadsRetired") else { return }
+        let folder = URL.applicationSupportDirectory.appendingPathComponent("StefyAI",isDirectory:true)
+        if FileManager.default.fileExists(atPath:folder.path) {
+            let config = URLSessionConfiguration.background(withIdentifier:identifier)
+            URLSession(configuration:config,delegate:CancellationDelegate(),delegateQueue:nil).invalidateAndCancel()
+            do { try removeFiles(in:folder) } catch { return }
+        }
+        for key in ["stefyModelResumeBytes","stefyModelError","frb.qwen.inFlight","stefyWeb"] {
+            defaults.removeObject(forKey:key)
+        }
+        defaults.set(true,forKey:"frb.downloadsRetired")
+    }
+    private final class CancellationDelegate: NSObject, URLSessionDelegate {}
+    static func removeFiles(in folder:URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:folder.path) else { return }
+        for url in try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey]) {
+            guard ["gguf","part","resume"].contains(url.pathExtension),
+                  try url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else { continue }
+            try fm.removeItem(at:url)
+        }
+    }
+}
