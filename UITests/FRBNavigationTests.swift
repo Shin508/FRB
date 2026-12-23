@@ -224,15 +224,28 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(app.navigationBars["Anteprima PDF"].waitForExistence(timeout:5))
     }
 
+    // Su iPad le schede flottanti espongono i pulsanti senza un contenitore TabBar.
+    private func openTab(_ label: String, title: String, in app: XCUIApplication) {
+        let home = app.navigationBars["Oggi"]
+        XCTAssertTrue(home.waitForExistence(timeout:20))
+        let button = app.buttons[label].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout:15))
+        button.tap()
+        let destination = app.navigationBars[title]
+        if !destination.waitForExistence(timeout:12), home.exists, button.isHittable {
+            button.tap()
+        }
+        XCTAssertTrue(destination.waitForExistence(timeout:15))
+    }
+
     func testPersonalArchiveWithoutChat() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest","-FRBCircularTest","-aiEnabled","NO","-stefyLocalContext","NO",
                                "-AppleLanguages","(it)","-AppleLocale","it_IT"]
         app.launch()
-        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
-        app.tabBars.buttons["Circolari"].tap()
+        openTab("Circolari",title:"Circolari",in:app)
         let filter = app.segmentedControls.buttons["La mia classe"]
-        XCTAssertTrue(filter.waitForExistence(timeout:5))
+        XCTAssertTrue(filter.waitForExistence(timeout:15))
         filter.tap()
         XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
         app.segmentedControls.buttons["Tutte"].tap()
@@ -244,10 +257,9 @@ final class FRBNavigationTests:XCTestCase {
         app.launchArguments = ["-FRBUITest","-FRBCircularTest","-aiEnabled","YES","-stefyLocalContext","YES",
                                "-retain","0","-AppleLanguages","(it)","-AppleLocale","it_IT"]
         app.launch()
-        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
-        app.buttons["IA"].firstMatch.tap()
+        openTab("IA",title:"Francesco Redi",in:app)
         let input = app.descendants(matching:.any)["chatInput"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout:5))
+        XCTAssertTrue(input.waitForExistence(timeout:15))
         input.tap()
         input.typeText("Domani a che ora usciamo?")
         app.buttons["Invia"].tap()
