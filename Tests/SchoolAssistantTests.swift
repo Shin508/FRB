@@ -138,6 +138,74 @@ final class SchoolAssistantTests: XCTestCase {
         XCTAssertNil(StudentClass(""))
     }
 
+    func testCampusesAndDestinations() throws {
+        let student = try XCTUnwrap(StudentClass("3C",site:.paterno))
+        for text in ["Plesso di PATERNO", "Sede IPSASR «S. Asero» di Paternò", "Sedi di Belpasso e Paternò",
+                     "La 3C di Paternò", "Tutte le sedi tranne il plesso di Biancavilla"] {
+            XCTAssertEqual(student.audience(text),.included,text)
+        }
+        for text in ["3C sede di Belpasso", "Tutte le sedi tranne Paternò", "4C sede di Paternò",
+                     "Chiusura sede IPSIA “Efesto”di Biancavilla"] {
+            XCTAssertEqual(student.audience(text),.excluded,text)
+        }
+        XCTAssertEqual(student.audience("Visita al teatro di Belpasso per la 3C"),.included)
+        XCTAssertEqual(student.audience("Itinerario per le vie di Paternò"),.unspecified)
+        XCTAssertEqual(StudentClass("3C")?.audience("3C sede di Belpasso"),.uncertain)
+        XCTAssertEqual(StudentClass("",site:.biancavilla)?.audience("Sede di Biancavilla"),.included)
+        XCTAssertEqual(StudentClass("",site:.biancavilla)?.audience("3C sede di Biancavilla"),.uncertain)
+        XCTAssertEqual(StudentClass("3C Belpasso",site:.paterno)?.audience("Sede di Paternò"),.included)
+    }
+
+    func testArchiveScanRechecksOlderRowsWhenProfileChanges() async throws {
+        let records = try (1...45).map { number in
+            try record("\(number) – Avviso",number == 41 ? "3C sede di Biancavilla" : "3C sede di Belpasso",id:String(number))
+        }
+        let a = try XCTUnwrap(StudentClass("3C",site:.biancavilla))
+        let b = try XCTUnwrap(StudentClass("3C",site:.belpasso))
+        let before = try await CircularSync.classify(records,for:a)
+        XCTAssertEqual(before.indices.filter { before[$0] },[40])
+        let after = try await CircularSync.classify(records,for:b)
+        XCTAssertEqual(after.filter { $0 }.count,44)
+        XCTAssertFalse(after[40])
+    }
+
+    func testRecentTwentyThenRemainingYearAndResume() async throws {
+        let year = CircularSearch("",now:now)
+        var rows = try (1...25).map { n in
+            try record("\(n) – Avviso", n == 18 ? "Già presente" : "",id:String(n))
+        }
+        let old = try record("99 – Uscita anticipata","","2026-08-31",id:"old")
+        rows.append(old)
+        let plan = try await CircularSync.textPlan(rows,year:year,personalized:true)
+        XCTAssertEqual(plan.count,24)
+        XCTAssertEqual(plan.prefix(20).compactMap { CircularSearch.reference($0.title) },
+                       Array((1...25).reversed().filter { $0 != 18 }.prefix(20)))
+        XCTAssertEqual(plan.last?.id,"https://scuola.example/1")
+        let start = try await CircularSync.textPlan([rows[0],old],year:year,personalized:true)
+        XCTAssertEqual(start.map(\.id),["https://scuola.example/1","https://scuola.example/old"])
+        let manual = try await CircularSync.textPlan([old],year:year,personalized:false)
+        XCTAssertTrue(manual.isEmpty)
+    }
+
+    func testCampusFiltersArchiveAndScheduleRows() async throws {
+        let rows = try [
+            record("16 – Gita","Sede di Biancavilla\n3C\nSede di Belpasso\n4B",id:"mista"),
+            record("15 – Gita","Plesso di Belpasso",id:"mia"),
+            record("14 – Gita nella sede di Paternò","Tutte le classi",id:"altra")
+        ]
+        let query = CircularSearch("Quali circolari riguardano la mia classe?",now:now,schoolClass:"3C",site:.belpasso)
+        let filtered = try await query.answer(records:rows)
+        XCTAssertEqual(filtered.sources,["https://scuola.example/mia"],filtered.text)
+        let explicit = CircularSearch("Circolare 14",now:now,schoolClass:"3C",site:.belpasso)
+        let exact = try await explicit.answer(records:rows)
+        XCTAssertEqual(exact.sources,["https://scuola.example/altra"])
+        let timing = try record("18 – Uscita anticipata del 12 marzo","Sede di Paternò\n3C ore 10:30\nSede di Belpasso\n3C ore 11:45")
+        let schedule = CircularSearch("Domani a che ora usciamo?",now:now,schoolClass:"3C",site:.belpasso)
+        let answer = try await schedule.answer(records:[timing])
+        XCTAssertTrue(answer.text.contains("11:45 per la 3C"),answer.text)
+        XCTAssertFalse(answer.text.contains("10:30"),answer.text)
+    }
+
     func testClassSearchAndExplicitReferences() async throws {
         let rows = try [
             record("16 – Gita","Per la 4A del liceo.",id:"altra"),

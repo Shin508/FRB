@@ -18,7 +18,7 @@ enum TourStep: Int, CaseIterable {
         case .today:
             ("La tua giornata", "house.fill", "Tocca il riquadro illuminato per provare l’orario senza salvare dati. Su Oggi vedrai quanto manca alla fine della lezione. Con i cursori in alto riordini la pagina.")
         case .circulars:
-            ("Circolari", "doc.text.fill", "Cerca per numero o titolo. Apri la circolare per salvare gli allegati, preparare un messaggio o creare un’attività dal menu.")
+            ("Circolari", "doc.text.fill", "Cerca per numero o titolo. Con classe o sede nel profilo puoi filtrare gli avvisi che ti riguardano. In Tutte trovi l’archivio completo.")
         case .mail:
             ("Gmail", "envelope.fill", "Accedi con Google e scegli se vuoi anche inviare email. Dal menu puoi cambiare casella. Il filtro agisce sui messaggi già caricati.")
         case .school:

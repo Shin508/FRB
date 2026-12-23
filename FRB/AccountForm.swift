@@ -17,7 +17,7 @@ struct ProfileLink: View {
                     if showName {
                         VStack(alignment: .leading) {
                             Text(account.details.firstName + " " + account.details.lastName)
-                            Text(account.details.schoolClass.isEmpty ? "Profilo" : "Profilo · " + account.details.schoolClass).font(.subheadline).foregroundStyle(.secondary)
+                            Text(account.details.schoolLabel.isEmpty ? "Profilo" : "Profilo · " + account.details.schoolLabel).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -74,6 +74,11 @@ struct AccountForm: View {
     @State private var cropPhoto: ProfilePhoto?
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var schoolStep = false
+    @State private var appeared = false
+    private var still: Bool { reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled }
+    private var firstStep: Bool { account == nil && !schoolStep }
 
     init(account: LocalAccount?) {
         self.account = account
@@ -88,74 +93,30 @@ struct AccountForm: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                if account == nil {
-                    heading
-                    Text("Basta un nome o un alias. Gli altri dati sono facoltativi.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
+            VStack(alignment:.leading,spacing:18) {
+                if account == nil { heading }
                 photoPicker
-                fields
-                Button(action: submit) {
-                    HStack(spacing: 10) {
-                        Text(account == nil ? "Crea profilo" : "Salva modifiche").font(.headline)
-                        Image(systemName: account == nil ? "arrow.right" : "checkmark")
-                            .font(.subheadline.bold()).accessibilityHidden(true)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .foregroundStyle(.white)
-                    .background(FRBStyle.action, in: RoundedRectangle(cornerRadius: 10))
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y:appeared || still ? 0 : 8)
+                    .animation(FRBStyle.arrival.delay(0.05),value:appeared)
+                VStack(alignment:.leading, spacing:18) {
+                    if account != nil || firstStep { personalFields }
+                    if !firstStep { schoolFields }
+                    if account != nil { management }
                 }
-                .buttonStyle(SchoolPressStyle())
-                .disabled(selection != nil || recovering)
-                .accessibilityIdentifier("saveAccount")
-                if account == nil {
-                    Label("Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
-                          systemImage: "lock.fill")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    Button("Rivedi il tutorial", systemImage: "play.circle") {
-                        do { try session.setTutorialStep(0) }
-                        catch { self.error = error.localizedDescription }
-                    }
-                    .disabled(details != account?.details || email != account?.email || selection != nil)
-                    if details != account?.details || email != account?.email {
-                        Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Divider()
-                    Button("Blocca ed esci", systemImage: "lock") {
-                        var reason: NSError?
-                        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &reason) else {
-                            error = "Configura il codice del dispositivo per usare il blocco."
-                            return
-                        }
-                        NotificationCenter.default.post(name: .lockFRB, object: nil)
-                    }
-                    Text("Per rientrare serviranno il codice del dispositivo o la biometria.").font(.footnote)
-                    Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
-                        focus = nil
-                        confirmExit = true
-                    }
-                    .frame(minHeight: 44)
-                    .confirmationDialog("Eliminare definitivamente profilo, documenti, chat e dati scolastici?", isPresented: $confirmExit, titleVisibility: .visible) {
-                        Button("Elimina tutto", role: .destructive) {
-                            deleteProfile()
-                        }
-                        Button("Annulla", role: .cancel) {}
-                    } message: {
-                        Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
-                    }
-                }
+                .id(schoolStep)
+                .transition(pageTransition)
+                .opacity(appeared ? 1 : 0)
+                .offset(y:appeared || still ? 0 : 10)
+                .animation(FRBStyle.arrival.delay(0.10),value:appeared)
             }
-            .padding(20).frame(maxWidth: 520).frame(maxWidth: .infinity)
+            .padding(20).frame(maxWidth:560).frame(maxWidth:.infinity)
         }
-        .background {
-            Color(.systemGroupedBackground).ignoresSafeArea()
-            LinearGradient(colors: [FRBStyle.blue.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
-                .ignoresSafeArea()
-        }
+        .background(FRBStyle.canvas.ignoresSafeArea())
+        .safeAreaInset(edge:.bottom, spacing:0) { actions }
+        .onAppear { appeared = true }
         .navigationBarBackButtonHidden(deleting)
-        .disabled(deleting)
+        .disabled(deleting || recovering)
         .confirmationDialog("Revoca sul server non confermata", isPresented: $remotePending, titleVisibility: .visible) {
             Button("Elimina solo dal dispositivo", role: .destructive) { deleteProfile(localOnly: true) }
             Button("Annulla", role: .cancel) {}
@@ -167,23 +128,112 @@ struct AccountForm: View {
             PhotoCropEditor(photo: photo) { details.photo = $0 }
         }
         .tint(FRBStyle.blue)
-        .navigationTitle("Il mio profilo").navigationBarTitleDisplayMode(.inline)
+        .frbNavigation("Il mio profilo")
         .alert("Account", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
             Button("OK") { error = "" }
         } message: { Text(error) }
     }
 
+    private var pageTransition: AnyTransition {
+        guard !still else { return .opacity }
+        let offset: CGFloat = schoolStep ? 24 : -24
+        return .asymmetric(insertion:.offset(x:offset).combined(with:.opacity),
+                           removal:.offset(x:-offset).combined(with:.opacity))
+    }
+
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image("Brand").resizable().frame(width: 34, height: 34)
-                    .background(.white, in: Circle()).clipShape(Circle()).accessibilityHidden(true)
-                Text("Francesco Redi").font(.system(.headline)).foregroundStyle(FRBStyle.blue)
+        VStack(alignment:.leading,spacing:14) {
+            ViewThatFits(in:.horizontal) {
+                HStack {
+                    SchoolTitle(title:"Francesco Redi").fixedSize()
+                    Spacer()
+                    counter.fixedSize()
+                }
+                VStack(alignment:.leading,spacing:8) { SchoolTitle(title:"Francesco Redi"); counter }
             }
-            Text("Crea il tuo account")
-                .font(.system(.largeTitle, weight: .bold))
+            HStack(spacing:6) {
+                Capsule().fill(FRBStyle.blue)
+                Capsule().fill(schoolStep ? FRBStyle.blue : FRBStyle.line)
+            }.frame(height:4).accessibilityHidden(true)
+            Text(firstStep ? "Crea il tuo profilo" : "La tua scuola")
+                .font(.largeTitle.bold()).foregroundStyle(FRBStyle.heading)
                 .accessibilityAddTraits(.isHeader)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                .contentTransition(.opacity)
+        }
+        .opacity(appeared ? 1 : 0)
+        .animation(FRBStyle.arrival,value:appeared)
+    }
+
+    private var counter: some View {
+        Text(schoolStep ? "Passaggio 2 di 2" : "Passaggio 1 di 2")
+            .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(FRBStyle.blue)
+    }
+
+    private var actions: some View {
+        HStack(spacing:12) {
+            if schoolStep {
+                Button {
+                    focus = nil
+                    withAnimation(still ? nil : FRBStyle.arrival) { schoolStep = false }
+                } label: {
+                    Image(systemName:"chevron.left").font(.headline)
+                        .frame(width:48,height:48).modifier(HomeSurface())
+                }
+                .buttonStyle(SchoolPressStyle()).accessibilityLabel("Indietro")
+            }
+            Button(action:submit) {
+                HStack(spacing:10) {
+                    if recovering {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text(firstStep ? "Continua" : (account == nil ? "Crea profilo" : "Salva modifiche"))
+                        Image(systemName:firstStep ? "arrow.right" : "checkmark").accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal,8).modifier(PrimaryAction())
+            }
+            .buttonStyle(SchoolPressStyle())
+            .accessibilityIdentifier(firstStep ? "account.next" : "saveAccount")
+        }
+        .disabled(selection != nil || recovering)
+        .padding(.horizontal,20).padding(.vertical,12)
+        .frame(maxWidth:560).frame(maxWidth:.infinity).background(.bar)
+    }
+
+    private var management: some View {
+        VStack(spacing:14) {
+            Button("Rivedi il tutorial", systemImage: "play.circle") {
+                do { try session.setTutorialStep(0) }
+                catch { self.error = error.localizedDescription }
+            }
+            .disabled(details != account?.details || email != account?.email || selection != nil)
+            if details != account?.details || email != account?.email {
+                Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Divider()
+            Button("Blocca ed esci", systemImage: "lock") {
+                var reason: NSError?
+                guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &reason) else {
+                    error = "Configura il codice del dispositivo per usare il blocco."
+                    return
+                }
+                NotificationCenter.default.post(name: .lockFRB, object: nil)
+            }
+            Text("Per rientrare serviranno il codice del dispositivo o la biometria.").font(.footnote)
+            Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
+                focus = nil
+                confirmExit = true
+            }
+            .frame(minHeight: 44)
+            .confirmationDialog("Eliminare definitivamente profilo, documenti, chat e dati scolastici?", isPresented: $confirmExit, titleVisibility: .visible) {
+                Button("Elimina tutto", role: .destructive) {
+                    deleteProfile()
+                }
+                Button("Annulla", role: .cancel) {}
+            } message: {
+                Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
+            }
+        }.frame(maxWidth:.infinity)
     }
 
     private var photoPicker: some View {
@@ -203,8 +253,8 @@ struct AccountForm: View {
                         Text(name.isEmpty ? "Il tuo profilo" : name)
                             .font(.system(.title3, weight: .bold))
                             .lineLimit(2).minimumScaleFactor(0.8)
-                        if !details.trimmed.schoolClass.isEmpty {
-                            Text("Classe \(details.trimmed.schoolClass)").font(.subheadline)
+                        if !details.schoolLabel.isEmpty {
+                            Text(details.schoolLabel).font(.subheadline.weight(.medium))
                         }
                         Text(details.photo == nil ? "Aggiungi foto (facoltativa)" : "Cambia foto")
                             .font(.footnote.weight(.medium)).underline()
@@ -246,21 +296,40 @@ struct AccountForm: View {
         }
     }
 
-    private var fields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Group {
-                field("Email facoltativa", symbol: "envelope", prompt: "nome@scuola.it", value: $email, id: .email, next: .firstName)
-                    .textContentType(.emailAddress).keyboardType(.emailAddress)
-                if invalidEmail && (attempted || (!email.isEmpty && focus != .email)) {
-                    Text("Inserisci un indirizzo email valido.").font(.footnote).foregroundStyle(.red)
-                }
-            }
-            field("Nome o alias", symbol: "person", prompt: "Il tuo nome", value: $details.firstName, id: .firstName, next: .lastName)
+    private var personalFields: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("I tuoi dati").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
+            field("Nome o alias", symbol:"person", prompt:"Il tuo nome", value:$details.firstName, id:.firstName, next:.lastName)
                 .textContentType(.givenName)
-            field("Cognome facoltativo", symbol: "person.text.rectangle", prompt: "Il tuo cognome", value: $details.lastName, id: .lastName, next: .schoolClass)
+            field("Cognome facoltativo", symbol:"person.text.rectangle", prompt:"Il tuo cognome", value:$details.lastName, id:.lastName, next:.email)
                 .textContentType(.familyName)
-            field("Classe facoltativa", symbol: "graduationcap", prompt: "Es. 3C Informatica", value: $details.schoolClass, id: .schoolClass, next: nil)
-            Text("Scrivi anche l’indirizzo per riconoscere le circolari della tua classe. Puoi cambiarlo dal profilo.")
+            field("Email facoltativa", symbol:"envelope", prompt:"nome@scuola.it", value:$email, id:.email, next:account == nil ? nil : .schoolClass)
+                .textContentType(.emailAddress).keyboardType(.emailAddress)
+            if invalidEmail && (attempted || (!email.isEmpty && focus != .email)) {
+                Text("Inserisci un indirizzo email valido.").font(.footnote).foregroundStyle(FRBStyle.missing)
+            }
+            if account == nil {
+                Label("Basta un nome o un alias. Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
+                      systemImage:"lock.fill").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var schoolFields: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("Classe e indirizzo").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
+            field("Classe facoltativa", symbol:"graduationcap", prompt:"Es. 3C Informatica", value:$details.schoolClass, id:.schoolClass, next:nil)
+            if let student = StudentClass(details.schoolClass) {
+                Label("Classe riconosciuta · " + student.code,systemImage:"checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(FRBStyle.success)
+                    .accessibilityIdentifier("account.recognized")
+            } else {
+                Text("Scrivi anno e sezione, ad esempio 3C. Aggiungi l’indirizzo per distinguere i corsi.")
+                    .font(.footnote).foregroundStyle(details.trimmed.schoolClass.isEmpty ? Color.secondary : FRBStyle.missing)
+            }
+            SiteSelection(site:$details.site)
+            Label("FRB controlla le ultime 20 circolari e poi le precedenti. Con gli aggiornamenti automatici scarica i testi dell’anno su Wi-Fi.",
+                  systemImage:"doc.text.magnifyingglass")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -268,7 +337,7 @@ struct AccountForm: View {
     private func field(_ title: String, symbol: String, prompt: String, value: Binding<String>, id: Field, next: Field?) -> some View {
         let missing = id == .firstName && attempted && value.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let invalid = id == .email && invalidEmail && (attempted || (!email.isEmpty && focus != .email))
-        let accent: Color = missing || invalid ? .red : FRBStyle.blue
+        let accent: Color = missing || invalid ? FRBStyle.missing : FRBStyle.blue
         return HStack(spacing: 14) {
             Image(systemName: symbol).frame(width: 26).foregroundStyle(accent).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -289,10 +358,10 @@ struct AccountForm: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(focus == id || missing || invalid ? accent : .primary.opacity(0.06), lineWidth: focus == id ? 2 : 1)
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(focus == id || missing || invalid ? accent : FRBStyle.line, lineWidth: focus == id ? 2 : 1)
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle()).onTapGesture { focus = id }
@@ -311,10 +380,17 @@ struct AccountForm: View {
     private func submit() {
         attempted = true
         let clean = details.trimmed
-        if invalidEmail { focus = .email; return }
         if clean.firstName.isEmpty { focus = .firstName; return }
+        if invalidEmail { focus = .email; return }
         focus = nil
         do {
+            if firstStep {
+                var identity = clean
+                identity.schoolClass = ""
+                _ = try identity.validated()
+                withAnimation(still ? nil : FRBStyle.arrival) { schoolStep = true }
+                return
+            }
             if account == nil {
                 // Previous releases could remove only the profile, leaving private records behind.
                 if try LocalData.hasPrivateArchive(db) {
@@ -340,3 +416,68 @@ struct AccountForm: View {
         } catch { self.error = error.localizedDescription }
     }
 }
+
+private struct SiteSelection: View {
+    @Binding var site: SchoolSite?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Text("Sede").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
+                Text("Facoltativa").font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(.top,6)
+            VStack(spacing:0) {
+                ForEach(SchoolSite.allCases,id:\.self) { option in
+                    let selected = site == option
+                    if option != .belpasso { Divider().padding(.leading,50) }
+                    Button {
+                        let still = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+                        withAnimation(still ? nil : FRBStyle.arrival) { site = selected ? nil : option }
+                    } label: {
+                        HStack(spacing:14) {
+                            Image(systemName:"building.columns").frame(width:22).foregroundStyle(FRBStyle.blue)
+                            Text(option.rawValue).font(.body.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(FRBStyle.heading)
+                            Spacer()
+                            Image(systemName:selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(selected ? FRBStyle.blue : Color.secondary)
+                                .contentTransition(.opacity)
+                        }
+                        .padding(.horizontal,14).padding(.vertical,12).frame(minHeight:52)
+                        .background(FRBStyle.blue.opacity(selected ? 0.09 : 0))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SchoolPressStyle())
+                    .accessibilityLabel(option.rawValue)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityHint(selected ? "Tocca di nuovo per rimuovere la sede" : "Seleziona questa sede")
+                    .accessibilityIdentifier("account.site." + option.key)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius:12)).modifier(HomeSurface())
+        }
+    }
+}
+
+#if DEBUG
+@MainActor private func profilePreview(_ account: LocalAccount?) -> some View {
+    let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let session = AccountSession(file:file)
+    if let account { try? session.register(email:account.email,details:account.details) }
+    return AccountForm(account:account)
+        .environmentObject(session).environmentObject(Agenda())
+        .modelContainer(for:[SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self],inMemory:true)
+}
+
+#Preview("Crea profilo") {
+    profilePreview(nil)
+}
+
+#Preview("Profilo con sede") {
+    NavigationStack {
+        profilePreview(try? LocalAccount(email:"",details:ProfileDetails(firstName:"Ada",schoolClass:"3C Informatica",site:.belpasso)))
+    }
+}
+#endif

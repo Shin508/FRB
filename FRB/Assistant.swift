@@ -297,6 +297,7 @@ struct AssistantView: View {
             switchChat(UUID().uuidString)
         }
         .onChange(of: includeContext) { _, _ in work?.cancel() }
+        .onChange(of: session.student) { _, _ in work?.cancel() }
         .onChange(of: aiEnabled) { _, enabled in if !enabled { work?.cancel(); attached = [] } }
         .onChange(of: phase) { _, value in if value == .background { work?.cancel() } }
     }
@@ -373,8 +374,8 @@ struct AssistantView: View {
             if bulletin == nil {
                 Toggle("Consulta i dati scolastici", isOn: $includeContext).disabled(!aiEnabled).font(.subheadline).tint(FRBStyle.blue)
                 if includeContext && aiEnabled {
-                    if StudentClass(session.schoolClass) != nil {
-                        Label("Circolari per la " + session.schoolClass,systemImage:"person.2")
+                    if let student = session.student {
+                        Label("Circolari · " + student.label,systemImage:"person.2")
                             .font(.footnote).foregroundStyle(FRBStyle.heading)
                     } else {
                         Text("Per filtrare le circolari, aggiungi la classe nel profilo. Es. 3C Informatica.")
@@ -545,7 +546,8 @@ struct AssistantView: View {
         let followUp = ItalianText.matches(q,#"\b(?:fonte|fonti|riferimento|riferimenti|che numero|qual e il numero|quale circolare|a che ora|entro quando|cosa devo fare|quali classi|riassumi|spiegamela)\b"#)
         let priorSource = previous.last?.sourceLinks?.first
         let profileClass = includeContext ? session.schoolClass : ""
-        let search = CircularSearch(lookup,pinned:pinned != nil,schoolClass:profileClass)
+        let site = includeContext ? session.site : nil
+        let search = CircularSearch(lookup,pinned:pinned != nil,schoolClass:profileClass,site:site)
         var selected = pinned
         if selected == nil, followUp, search.number == nil, search.day == nil, let priorSource,
            search.topic.isSubset(of:["ora","entro","scadenze","classi","spiegamela","a","ha","aveva"]),
@@ -574,7 +576,7 @@ struct AssistantView: View {
             return result
         }
         if let selected {
-            let query = CircularSearch(question,pinned:true,schoolClass:profileClass)
+            let query = CircularSearch(question,pinned:true,schoolClass:profileClass,site:site)
             return try await query.answer(records:[try JSONEncoder().encode(selected)],limit:limit)
         }
         if scope.circulars || search.number != nil || search.asksForClass || !scope.relevant {
@@ -592,7 +594,7 @@ struct AssistantView: View {
             var regularEnd: Int?
             if let day = search.day, search.intent != nil, search.number == nil {
                 let weekday = SchoolTime.calendar.component(.weekday,from:day.date)
-                if search.student?.code == StudentClass(profileClass)?.code {
+                if search.student == StudentClass(profileClass,site:site) {
                     regularEnd = lessons.filter { $0.day == weekday }.map(\.end).max()
                 }
                 for file in files where sources.contains(file.source) && file.ext.lowercased() == "pdf" {

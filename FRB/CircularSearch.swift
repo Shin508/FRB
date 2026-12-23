@@ -89,7 +89,7 @@ struct CircularSearch {
         #"(?:\b(?:circ(?:olare)?\.?\s*(?:(?:n(?:umero)?\.?[°º]?|#)\s*)?|numero\s+(?:della\s+circolare\s+)?|n[.°º]\s*)|^#?)(\d{1,4})\b(?![/.-]\d|\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre))"#)
     private static let heading = try! NSRegularExpression(pattern:#"(?i)^\s*(?:circ(?:olare)?\.?\s*)?(?:n(?:umero)?\.?[°º]?\s*)?(\d{1,4})\b"#)
 
-    init(_ raw: String, now: Date = .now, pinned: Bool = false, schoolClass: String = "") {
+    init(_ raw: String, now: Date = .now, pinned: Bool = false, schoolClass: String = "", site: SchoolSite? = nil) {
         let q = ItalianText.fold(raw).trimmingCharacters(in:.whitespacesAndNewlines)
         let current = SchoolDay(date:now)
         let specified = SchoolDay.captures(Self.schoolYear,in:q).first.flatMap { Int($0[1]) }
@@ -101,10 +101,11 @@ struct CircularSearch {
         self.year = specified ?? event.day?.schoolYear ?? requestedYear
         self.question = q
         self.pinned = pinned
-        let profile = StudentClass(schoolClass)
+        let requestedSite = SchoolSite.mentioned(in:raw)
+        let profile = StudentClass(schoolClass,site:requestedSite ?? site)
         let explicit = StudentClass(raw,profile:profile)
         self.student = explicit ?? profile
-        self.asksForClass = explicit != nil || ItalianText.matches(q,#"\b(?:mia classe|nostra classe|ci riguard\w*|per noi|mi riguard\w*)\b"#)
+        self.asksForClass = explicit != nil || ItalianText.matches(q,#"\b(?:(?:mia|nostra) (?:classe|sede)|(?:mio|nostro) plesso|ci riguard\w*|per noi|mi riguard\w*)\b"#)
         self.wantsBrief = ItalianText.matches(q,#"\b(?:sintesi|riassum\w*|riassunto|in breve|modo semplice|messaggio (?:alla|per la) classe)\b"#)
         self.number = ref
         self.day = event.day
@@ -113,7 +114,7 @@ struct CircularSearch {
         self.intent = Self.scheduleIntent(q) ?? (inferred?.concernsSchedule == true ? inferred : nil)
         let words = ItalianText.keywords(cleaned).filter { !$0.allSatisfy(\.isNumber) }
         self.terms = words
-        let filters = self.asksForClass ? ["classe","classi","nostra","noi","riguardano","interessano","pertinenti","indirizzate","destinate","nuove","nuovi"] : []
+        let filters = self.asksForClass ? ["classe","classi","nostra","noi","riguardano","interessano","pertinenti","indirizzate","destinate","nuove","nuovi","sede","plesso","mio","nostro"] : []
         let classTerms: [String] = explicit.map { [$0.code.lowercased(),"prima","seconda","terza","quarta","quinta","informatica","inf","elettronica","itis","liceo","ipsia"] } ?? []
         self.topic = words.subtracting(filters).subtracting(classTerms).subtracting(["dettagli","argomento","pubblicata","pubblicate","oggi","giorno","mese"])
             .subtracting(SchoolTime.weekdays.map(ItalianText.fold))
@@ -197,7 +198,7 @@ struct CircularSearch {
         let text = ItalianText.fold(raw)
         if let day, full && !day.mentioned(in:text) { return nil }
         guard relevantChange(text) else { return nil }
-        let sites: Set<String> = ["biancavilla","belpasso","paterno"]
+        let sites = Set(SchoolSite.allCases.map(\.key))
         let requested = sites.filter { question.contains($0) }
         let mentioned = sites.filter { text.contains($0) }
         if !requested.isEmpty && !mentioned.isEmpty && requested.isDisjoint(with:mentioned) { return nil }
@@ -225,6 +226,7 @@ struct CircularSearch {
         var skipped = false
         var direct = false
         var table = header
+        var campus: Set<SchoolSite> = []
         for line in lines {
             let folded = ItalianText.fold(line)
             let lineDates = SchoolDay.captures(SchoolDay.explicitDate,in:folded)
@@ -233,7 +235,10 @@ struct CircularSearch {
                 activeDay = isDay
                 dateLine = line
             }
-            let target = student?.audience(line)
+            let named = StudentClass.sites(in:folded)
+            if !named.isEmpty { campus = named }
+            let otherSite = student?.site.map { !campus.isEmpty && !campus.contains($0) } ?? false
+            let target = otherSite ? ClassAudience.excluded : student?.audience(line)
             let clocks = SchoolDay.captures(Self.clock,in:folded)
             let change = relevantChange(folded)
             if clocks.isEmpty && change { table = true }
@@ -280,7 +285,7 @@ struct CircularSearch {
 
     private func timeAnswer(_ hit: Hit) -> String? {
         guard intent == .earlyExit, let day, let minutes = hit.exit else { return nil }
-        let who = student.map { " per la " + $0.code } ?? ""
+        let who = student.map { ($0.hasClass ? " per la " : " per la sede di ") + $0.label } ?? ""
         return "Per il \(day.label) la circolare indica l’uscita alle \(SchoolTime.clock(minutes))\(who). Verifica classe e sede."
     }
 
@@ -352,7 +357,7 @@ struct CircularSearch {
         } else if asksForClass && student == nil && !pinned && number == nil {
             parts.append("Aggiungi classe e indirizzo al profilo, ad esempio 3C Informatica. Per ora cerco in tutte le classi.")
         } else if asksForClass, let student, !pinned, number == nil, hits.isEmpty {
-            parts.append("Non ho trovato circolari con destinatari riconoscibili per la \(student.code)\(when). Controlla anche gli avvisi generali e gli allegati.")
+            parts.append("Non ho trovato circolari con destinatari riconoscibili per \(student.label)\(when). Controlla anche gli avvisi generali e gli allegati.")
         } else if hits.isEmpty {
             let which = number.map { " n. \($0)" } ?? ""
             parts.append("Non trovo una circolare\(which) pertinente\(when) nell’archivio locale \(schoolYearLabel).")
@@ -366,8 +371,8 @@ struct CircularSearch {
             var audience = ""
             if let student, !schedule {
                 switch student.audience(of:item) {
-                case .included: audience = "\nPer la " + student.code
-                case .excluded: audience = "\nDestinata ad altre classi"
+                case .included: audience = (student.hasClass ? "\nPer la " : "\nPer la sede di ") + student.label
+                case .excluded: audience = "\nDestinata ad altre classi o sedi"
                 case .uncertain, .unspecified: audience = "\nDestinatari da verificare"
                 }
             }

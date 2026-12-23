@@ -131,6 +131,7 @@ struct AppGate: View {
         case .active(let account):
             RootTabs(pendingRoute: $pendingRoute, tour: account.tutorialStep.map { TourStep(rawValue: $0) ?? .today })
                 .id(account.tutorialStep != nil)
+                .modifier(ProfileCirculars(student: session.student))
         case .signingOut:
             ProgressView("Disconnessione in corso…")
                 .tint(FRBStyle.blue)
@@ -142,44 +143,102 @@ struct AppGate: View {
         }
     }
 }
+// Resta attivo anche durante la guida, indipendentemente dalla scheda aperta e dalla chat.
+private struct ProfileCirculars: ViewModifier {
+    let student: StudentClass?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.modelContext) private var db
+    @AppStorage("autoCirculars") private var automatic = true
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: student, initial: true) { _, target in
+                if phase == .active { CircularSync.shared.activate(db,for:target) }
+            }
+            .onChange(of: phase) { _, new in
+                if new == .background { CircularSync.shared.suspend() }
+                if new == .active { CircularSync.shared.activate(db,for:student) }
+            }
+            .onChange(of: automatic) { _, enabled in
+                if enabled && phase == .active { Task { await CircularSync.shared.refresh(db) } }
+            }
+            .onDisappear { CircularSync.shared.suspend() }
+    }
+}
+
 private struct WelcomeAnimation: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var moved = false
+    @State private var opened = false
     @State private var revealed = false
     let finish: () -> Void
 
+    private var still: Bool { reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled }
+
     var body: some View {
-        GeometryReader { geometry in
-            // Stesso centro, sfondo e marchio da 112 pt del LaunchScreen.
-            let width = min(410, max(0, geometry.size.width - 32))
-            let logo = min(112, width * 0.30)
-            let travel = (width - logo) / 2
-            let still = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+        GeometryReader { proxy in
+            let compact = proxy.size.height < 410
+            let lift: CGFloat = compact ? 38 : 54
+            let width = min(proxy.size.width, 620)
             ZStack {
                 Color.white
-                Text("\(Text("Francesco").foregroundStyle(FRBStyle.action)) \(Text("Redi").foregroundStyle(FRBStyle.wine))")
-                    .font(.system(size:36,weight:.bold,design:.rounded))
-                    .lineLimit(1).minimumScaleFactor(0.35)
-                    .frame(width:max(0, width - logo - 12),alignment:.leading)
-                    .offset(x:(logo + 12) / 2 + (revealed || still ? 0 : 10))
+                FRBStyle.banner
+                    .overlay(alignment:.bottomTrailing) {
+                        SchoolArcs().frame(width:width * 0.88, height:width * 0.78)
+                            .offset(x:opened || still ? 0 : 42, y:opened || still ? 0 : 32)
+                    }
+                    .overlay(alignment:.topLeading) {
+                        SchoolArcs().frame(width:width * 0.72, height:width * 0.66)
+                            .rotationEffect(.degrees(180))
+                            .offset(x:opened || still ? 0 : -42, y:opened || still ? 0 : -32)
+                    }
+                    .clipped()
+                    .opacity(opened ? 1 : 0)
+
+                // Il primo fotogramma coincide con il marchio da 112 pt del LaunchScreen.
+                Image("Brand").resizable().scaledToFit().frame(width:112,height:112)
+                    .padding(10).background(.white).clipShape(Circle())
+                    .overlay {
+                        ForEach(0..<2,id:\.self) { i in
+                            Circle().strokeBorder(.white.opacity(i == 0 ? 0.48 : 0.20),lineWidth:1)
+                                .padding(i == 0 ? -8 : -17)
+                                .scaleEffect(revealed || still ? 1 : 0.92)
+                                .opacity(revealed ? 1 : 0)
+                                .animation(FRBStyle.arrival.delay(Double(i) * 0.06),value:revealed)
+                        }
+                    }
+                    .scaleEffect(opened && compact && !still ? 0.83 : 1)
+                    .offset(y:opened && !still ? -lift : 0)
+
+                VStack(spacing:16) {
+                    Text("Francesco Redi")
+                        .font(.system(size:compact ? 30 : 36,weight:.bold))
+                        .lineLimit(1).minimumScaleFactor(0.55).foregroundStyle(.white)
+                        .padding(.horizontal,24)
+                    HStack(spacing:0) {
+                        Color(red:0,green:0.60,blue:0.31)
+                        Color.white
+                        FRBStyle.wine
+                    }
+                    .frame(width:84,height:4).clipShape(Capsule())
                     .opacity(revealed ? 1 : 0)
-                Image("Brand").resizable().scaledToFit()
-                    .frame(width:112,height:112)
-                    .scaleEffect(moved || still ? logo / 112 : 1)
-                    .offset(x:moved || still ? -travel : 0)
+                    .scaleEffect(x:revealed || still ? 1 : 0.92,y:1)
+                    .animation(FRBStyle.arrival.delay(0.08),value:revealed)
+                }
+                .offset(y:(still ? 0 : -lift) + (compact ? 111 : 132) + (revealed || still ? 0 : 10))
+                .opacity(revealed ? 1 : 0)
             }
         }
         .task(id:phase) {
-            guard phase == .active else { moved = false; revealed = false; return }
+            guard phase == .active else { opened = false; revealed = false; return }
             do {
-                if !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    try await Task.sleep(for:.milliseconds(180))
-                    withAnimation(.timingCurve(0.77,0,0.175,1,duration:0.5)) { moved = true }
-                    try await Task.sleep(for:.milliseconds(420))
+                try await Task.sleep(for:.milliseconds(150))
+                withAnimation(still ? .easeOut(duration:0.2) : .timingCurve(0.77,0,0.175,1,duration:0.5)) {
+                    opened = true
                 }
-                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.25)) { revealed = true }
-                try await Task.sleep(for:.milliseconds(750))
+                try await Task.sleep(for:.milliseconds(still ? 150 : 390))
+                withAnimation(FRBStyle.arrival) { revealed = true }
+                try await Task.sleep(for:.milliseconds(still ? 500 : 800))
                 try Task.checkCancellation()
                 withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.2)) { finish() }
             } catch { return }
@@ -281,6 +340,7 @@ struct RootTabs: View {
                         body:"Il \(day.label) le classi del \(group) usciranno alle ore \(time).",revision:"",attachments:[])
                     if let row = try? SavedBulletin(sample) { db.insert(row); try? db.save() }
                 }
+                sync.rebuildIndex(db)
             }
             #endif
             guard phase == .active,!FRBApp.testing else { return }
@@ -289,7 +349,7 @@ struct RootTabs: View {
                 do { try await Task.sleep(for:.seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 600 : 120)) } catch { return }
                 if CircularSync.automatic { await sync.refresh(db,background:true) }
             }
-        }.onChange(of:phase) { _, value in if value == .background { sync.stopPreparing() } }
+        }
         .onChange(of:alarms,initial:true) { _,_ in scheduleAlerts() }
         .onChange(of:advance) { _,_ in scheduleAlerts() }
         .onChange(of:phase,initial:true) { _,new in
@@ -299,11 +359,6 @@ struct RootTabs: View {
                 catch { sync.message = "Impossibile aggiornare la cronologia. Riprova da Privacy e assistente." }
                 await PushDelegate.enableNotifications()
                 await agenda.reload()
-                let last = UserDefaults.standard.double(forKey:"lastAttempt")
-                if CircularSync.automatic && Date.now.timeIntervalSince1970-last > 900 {
-                    UserDefaults.standard.set(Date.now.timeIntervalSince1970,forKey:"lastAttempt")
-                    await sync.refresh(db)
-                }
             } }
         }
     }

@@ -1,5 +1,19 @@
 import Foundation
 
+enum SchoolSite: String, Codable, CaseIterable, Sendable {
+    case belpasso = "Belpasso"
+    case biancavilla = "Biancavilla"
+    case paterno = "Paternò"
+
+    var key: String { ItalianText.fold(rawValue) }
+
+    static func mentioned(in text: String) -> SchoolSite? {
+        let folded = ItalianText.fold(text)
+        let matches = allCases.filter { ItalianText.matches(folded, #"\b"# + $0.key + #"\b"#) }
+        return matches.count == 1 ? matches[0] : nil
+    }
+}
+
 enum ClassAudience: Equatable {
     case included, excluded, uncertain, unspecified
 
@@ -14,13 +28,16 @@ enum ClassAudience: Equatable {
 }
 
 /// Confronta solo gli attributi scolastici riconosciuti, senza salvare un secondo profilo.
-struct StudentClass {
-    private let grade: Int
-    private let section: String
+struct StudentClass: Equatable, Sendable {
+    private let grade: Int?
     private let course: String?
     private let school: String?
-    private let site: String?
-    var code: String { "\(grade)" + section.uppercased() }
+    let site: SchoolSite?
+    let code: String
+    var hasClass: Bool { !code.isEmpty }
+    var label: String {
+        [code, site?.rawValue ?? ""].filter { !$0.isEmpty }.joined(separator:" · ")
+    }
 
     private static let names = ["prima","seconda","terza","quarta","quinta"]
     private static let roman = ["I","II","III","IV","V"]
@@ -31,7 +48,10 @@ struct StudentClass {
     private static let years = try! NSRegularExpression(pattern:
         #"\b(?:class[ei]\s+(prima|seconda|terza|quarta|quinta|[1-5])[ª°º]?|(prime|seconde|terze|quarte|quinte)|((?:primo |secondo )?biennio|triennio)(?!\s+20\d\d))\b"#)
     private static let targets = try! NSRegularExpression(pattern:
-        #"\b(i\.?\s?t\.?\s?i\.?\s?s?|ipsia|liceo|informatica|inf|elettronica|elettrotecnica|biancavilla|belpasso|paterno)\b"#)
+        #"\b(i\.?\s?t\.?\s?i\.?\s?s?|ipsia|ipsasr|liceo|informatica|inf|elettronica|elettrotecnica)\b"#)
+    // Una città citata come meta di una visita non identifica il plesso dei destinatari.
+    private static let campuses = try! NSRegularExpression(pattern:
+        #"(?:\b(?:sed[ei]|pless[oi])\b(?:[ \t«»“”"’'–-]*(?:di|del|dell|i\.?t\.?i\.?s\.?|ipsia|ipsasr|liceo|efesto|s\.? asero)\b)*[ \t«»“”"’'–:-]*|\b(?:studenti|alunni|classi|[1-5][ª°º^]?\s?[a-z]|ipsia|ipsasr|itis|liceo)\s+(?:di\s+)?|(?:^|[\n;:–-])\s*)((?:belpasso|biancavilla|paterno)\b(?:[ \t]*(?:,|/|e|–|-)[ \t]*(?:di )?(?:belpasso|biancavilla|paterno)\b)*)"#)
     private static let exclusion = try! NSRegularExpression(pattern:
         #"(?i)\b(?:tranne|eccetto|esclus[aeio]|ad eccezione (?:di|del(?:la|le)?))\b"#)
 
@@ -51,31 +71,38 @@ struct StudentClass {
     private struct Tracks {
         var schools = Set<String>()
         var courses = Set<String>()
-        var sites = Set<String>()
 
         init(_ text: String) {
             for match in SchoolDay.captures(StudentClass.targets,in:text) {
                 switch match[0] {
-                case "liceo","ipsia": schools.insert(match[0])
+                case "liceo","ipsia","ipsasr": schools.insert(match[0])
                 case "inf","informatica","elettronica","elettrotecnica":
                     courses.insert(match[0] == "inf" ? "informatica" : match[0])
                     schools.insert("itis")
-                case "biancavilla","belpasso","paterno": sites.insert(match[0])
                 default: schools.insert("itis")
                 }
             }
         }
     }
 
-    init?(_ raw: String, profile: StudentClass? = nil) {
-        guard let id = Self.identifiers(raw).first, let year = Int(id.prefix(1)) else { return nil }
-        grade = year
-        section = String(id.suffix(1))
+    init?(_ raw: String, site: SchoolSite? = nil, profile: StudentClass? = nil) {
+        let id = Self.identifiers(raw).first ?? ""
+        guard !id.isEmpty || site != nil else { return nil }
+        code = id
+        grade = Int(id.prefix(1))
         let tracks = Tracks(ItalianText.fold(raw))
         let same = profile?.code == id && (tracks.schools.isEmpty || tracks.schools.first == profile?.school)
         course = tracks.courses.first ?? (same ? profile?.course : nil)
         school = tracks.schools.first ?? (same ? profile?.school : nil)
-        site = tracks.sites.first ?? (same ? profile?.site : nil)
+        self.site = site ?? SchoolSite.mentioned(in:raw) ?? (same ? profile?.site : nil)
+    }
+
+    static func sites(in text: String) -> Set<SchoolSite> {
+        var result = Set<SchoolSite>()
+        for match in SchoolDay.captures(campuses, in:text) {
+            for site in SchoolSite.allCases where match[1].contains(site.key) { result.insert(site) }
+        }
+        return result
     }
 
     private func group(_ raw: String) -> ClassAudience {
@@ -93,21 +120,25 @@ struct StudentClass {
             }
         }
         let tracks = Tracks(text)
+        let sites = Self.sites(in:text)
+        if let site, !sites.isEmpty && !sites.contains(site) { return .excluded }
+        if grade == nil && (!ids.isEmpty || !grades.isEmpty) { return .uncertain }
         if !ids.isEmpty && !ids.contains(code) { return .excluded }
-        if ids.isEmpty && !grades.isEmpty && !grades.contains(grade) { return .excluded }
+        if let grade, ids.isEmpty && !grades.isEmpty && !grades.contains(grade) { return .excluded }
         if let school, !tracks.schools.isEmpty && !tracks.schools.contains(school) { return .excluded }
         if let course, !tracks.courses.isEmpty && !tracks.courses.contains(course) && tracks.schools.count == 1 { return .excluded }
-        if let site, !tracks.sites.isEmpty && !tracks.sites.contains(site) { return .excluded }
-        if school == nil && !tracks.schools.isEmpty || course == nil && !tracks.courses.isEmpty { return .uncertain }
-        let everyone = ItalianText.matches(text,#"\b(?:tutte le classi|tutti (?:gli studenti|gli alunni|i plessi))\b"#)
-        if !ids.isEmpty || !grades.isEmpty || !tracks.schools.isEmpty || everyone { return .included }
+        if site == nil && !sites.isEmpty { return .uncertain }
+        if (school == nil && !tracks.schools.isEmpty && sites.isEmpty) || (course == nil && !tracks.courses.isEmpty) { return .uncertain }
+        let everyone = ItalianText.matches(text,#"\b(?:tutte le (?:classi|sedi)|tutti (?:gli studenti|gli alunni|i plessi))\b"#)
+        if !ids.isEmpty || !grades.isEmpty || !tracks.schools.isEmpty || !sites.isEmpty || everyone { return .included }
         return .unspecified
     }
 
     func audience(_ text: String) -> ClassAudience {
         if let match = Self.exclusion.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
            let range = Range(match.range,in:text) {
-            let exception = group(String(text[range.upperBound...].prefix { !".;\n".contains($0) }))
+            let excluded = String(text[range.upperBound...].prefix { !".;\n".contains($0) })
+            let exception = group(excluded.trimmingCharacters(in:.whitespaces))
             if exception == .included { return .excluded }
             if exception != .excluded { return .uncertain }
             return group(String(text[..<range.lowerBound]))
@@ -117,8 +148,33 @@ struct StudentClass {
 
     func audience(of item: Bulletin) -> ClassAudience {
         let content = item.body.isEmpty ? item.description : item.body
+        let title = audience(item.title)
+        if title == .excluded { return .excluded }
+        if content.isEmpty { return title == .unspecified ? .uncertain : title }
+        // Non associare la classe di una riga al plesso di un'altra riga.
+        if let site, Self.sites(in:ItalianText.fold(content)).count > 1 {
+            var groups = [(sites:Set<SchoolSite>, text:String)]()
+            for line in content.split(whereSeparator:{ $0.isNewline || $0 == ";" }) {
+                let sites = Self.sites(in:ItalianText.fold(String(line)))
+                if !sites.isEmpty { groups.append((sites,String(line))) }
+                else if !groups.isEmpty { groups[groups.count-1].text += "\n" + String(line) }
+            }
+            if groups.count > 1 {
+                let own = groups.filter { $0.sites.contains(site) }.map { audience($0.text) }
+                if own.contains(.included) { return .included }
+                return own.contains(.uncertain) ? .uncertain : .excluded
+            }
+        }
         let result = audience(item.title + "\n" + content)
         if result == .unspecified && item.body.isEmpty { return .uncertain }
         return result
+    }
+
+    func label(for audience: ClassAudience) -> String {
+        if !hasClass {
+            if audience == .included { return "Per la tua sede" }
+            if audience == .excluded { return "Altre sedi" }
+        }
+        return audience.label
     }
 }

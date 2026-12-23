@@ -20,6 +20,7 @@ enum FRBStyle {
     static let action = Color(red:0, green:0.34, blue:0.69)
     static let wine = Color(red:0.51, green:0.08, blue:0.20)
     static let banner = LinearGradient(colors:[navy, action], startPoint:.leading, endPoint:.trailing)
+    static let arrival = Animation.timingCurve(0.23,1,0.32,1,duration:0.25)
 }
 
 extension View {
@@ -40,7 +41,7 @@ extension View {
     }
 }
 
-private struct SchoolTitle: View {
+struct SchoolTitle: View {
     let title: String
 
     var body: some View {
@@ -100,18 +101,24 @@ struct ServiceBanner: View {
     }
 }
 
+struct SchoolArcs: View {
+    var body: some View {
+        Canvas { context, size in
+            let scale = size.width / 148
+            for index in 0..<12 {
+                let inset = CGFloat(index) * 7 * scale
+                let bounds = CGRect(x:size.width - 128 * scale + inset, y:size.height * 0.42 - inset,
+                                    width:220 * scale, height:220 * scale)
+                context.stroke(Path(ellipseIn:bounds),with:.color(.white.opacity(0.12)),lineWidth:1)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
 struct BannerBackground: View {
     var body: some View {
         FRBStyle.banner.overlay(alignment:.trailing) {
-            // Fixed vector motif. No raster assets or continuous redraws.
-            Canvas { context, size in
-                for index in 0..<12 {
-                    let inset = CGFloat(index) * 7
-                    let bounds = CGRect(x:size.width - 128 + inset, y:size.height * 0.42 - inset,
-                                        width:220, height:220)
-                    context.stroke(Path(ellipseIn:bounds),with:.color(.white.opacity(0.12)),lineWidth:1)
-                }
-            }.frame(width:148).accessibilityHidden(true)
+            SchoolArcs().frame(width:148)
         }.clipShape(RoundedRectangle(cornerRadius:12))
     }
 }

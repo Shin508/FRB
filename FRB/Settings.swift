@@ -256,6 +256,7 @@ struct PrivacySettings: View {
         Form {
             Section("Sul dispositivo") {
                 Toggle("Aggiorna automaticamente le circolari", isOn: $autoCirculars)
+                Text("Con classe o sede nel profilo, FRB controlla prima le ultime 20 circolari e poi recupera i testi dell’anno su Wi-Fi mentre usi l’app.").font(.footnote)
                 Toggle("Mostra l’orario nel widget e con Siri", isOn: $shareWeek).disabled(lock)
                 Text("Condivide giorno, ora e materia. L’orario può essere visibile sulla schermata di blocco. Il blocco di FRB sospende questa funzione.")
                     .font(.footnote)
@@ -267,7 +268,7 @@ struct PrivacySettings: View {
             Section("Intelligenza artificiale") {
                 AIChoice()
                 if aiEnabled {
-                    Text("Se autorizzi la consultazione, la chat usa la classe del profilo per cercare nelle circolari. Può consultare documenti, orario, attività, raccolte e gli elementi già visibili in Agenda. Non legge Gmail. Puoi sempre scegliere una singola circolare o allegare un file.")
+                    Text("Se autorizzi la consultazione, la chat usa classe e sede del profilo per cercare nelle circolari. Può consultare documenti, orario, attività, raccolte e gli elementi già visibili in Agenda. Non legge Gmail. Puoi sempre scegliere una singola circolare o allegare un file.")
                         .font(.footnote)
                 }
                 Toggle("Consulta i dati scolastici sul dispositivo", isOn: $context).disabled(!aiEnabled)
@@ -316,7 +317,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 2
+    nonisolated static let version = 3
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -326,6 +327,7 @@ struct PrivacyNotice: View {
                     .font(.headline).foregroundStyle(FRBStyle.blue)
                 Text("FRB non è un servizio ufficiale della scuola. Per iniziare basta un alias. Non serve un account online.")
                 Text("FRB aggiorna le circolari dal sito della scuola anche in background. Il sito riceve l’indirizzo IP e le pagine richieste. Puoi disattivare gli aggiornamenti automatici in Privacy e assistente.")
+                Text("Classe e sede sono facoltative. FRB le confronta sul dispositivo con i destinatari delle circolari. Con gli aggiornamenti automatici recupera anche i testi dell’anno su Wi-Fi mentre usi l’app, senza inviare il profilo.")
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Cosa resta sul dispositivo") {
@@ -350,7 +352,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 2 · 22 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 3 · 23 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")

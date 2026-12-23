@@ -8,13 +8,19 @@ struct ProfileDetails: Codable, Equatable {
     var firstName = ""
     var lastName = ""
     var schoolClass = ""
+    var site: SchoolSite?
     var photo: Data?
 
     var trimmed: Self {
         Self(firstName: firstName.trimmingCharacters(in: .whitespacesAndNewlines),
              lastName: lastName.trimmingCharacters(in: .whitespacesAndNewlines),
              schoolClass: schoolClass.trimmingCharacters(in: .whitespacesAndNewlines),
+             site: site,
              photo: photo)
+    }
+
+    var schoolLabel: String {
+        [trimmed.schoolClass, site?.rawValue ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var initials: String {
@@ -71,6 +77,11 @@ final class AccountSession: ObservableObject {
         guard case .active(let account) = state else { return "" }
         return account.details.schoolClass
     }
+    var site: SchoolSite? {
+        guard case .active(let account) = state else { return nil }
+        return account.details.site
+    }
+    var student: StudentClass? { StudentClass(schoolClass, site: site) }
     private let file: URL
 
     init(file: URL) {

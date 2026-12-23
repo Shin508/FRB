@@ -32,6 +32,30 @@ final class FRBTests: XCTestCase {
         XCTAssertThrowsError(try ProfileDetails(firstName: "A", schoolClass: String(repeating: "a", count: 25)).validated())
     }
 
+    @MainActor func testSiteMigrationAndEditing() throws {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:file) }
+        let legacy: [String:Any] = ["email":"", "tutorialStep":4,
+            "details":["firstName":"Ada","lastName":"","schoolClass":"3C"]]
+        try PropertyListSerialization.data(fromPropertyList:legacy,format:.binary,options:0).write(to:file)
+        let session = AccountSession(file:file)
+        guard case .active(let account) = session.state else { return XCTFail("Profilo precedente non letto") }
+        XCTAssertNil(account.details.site)
+        var details = account.details
+        for site in SchoolSite.allCases {
+            details.site = site
+            try session.update(details)
+            let reopened = AccountSession(file:file)
+            XCTAssertEqual(reopened.student?.site,site)
+            XCTAssertEqual(reopened.schoolClass,"3C")
+            guard case .active(let stored) = reopened.state else { return XCTFail() }
+            XCTAssertEqual(stored.tutorialStep,4)
+        }
+        details.site = nil
+        try session.update(details)
+        XCTAssertEqual(AccountSession(file:file).state,.active(account))
+    }
+
     @MainActor func testLeastPrivilegeForGmail() throws {
         XCTAssertEqual(GmailSession.scopes(allowSending: false), ["https://www.googleapis.com/auth/gmail.readonly"])
         XCTAssertTrue(GmailSession.scopes(allowSending: true).contains("https://www.googleapis.com/auth/gmail.send"))

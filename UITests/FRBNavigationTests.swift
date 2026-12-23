@@ -43,7 +43,21 @@ final class FRBNavigationTests:XCTestCase {
         email.tap()
         email.typeText("@example.org")
         enter("lastName", "Rossi")
+        app.buttons["account.next"].tap()
+        XCTAssertTrue(app.textFields["account.schoolClass"].waitForExistence(timeout:5))
         enter("schoolClass", "3B\n")
+        let site = app.buttons["account.site.paterno"]
+        XCTAssertTrue(site.waitForExistence(timeout:5))
+        if !site.isHittable { app.swipeUp() }
+        site.tap()
+        XCTAssertTrue(site.isSelected)
+        app.buttons["Indietro"].tap()
+        XCTAssertTrue(email.waitForExistence(timeout:5))
+        XCTAssertEqual(email.value as? String,"anna@example.org")
+        app.buttons["account.next"].tap()
+        XCTAssertTrue(site.waitForExistence(timeout:5))
+        XCTAssertTrue(site.isSelected)
+        XCTAssertEqual(app.textFields["account.schoolClass"].value as? String,"3B")
         app.buttons["saveAccount"].tap()
         func checkStep(_ index: Int, _ title: String) {
             let heading = app.staticTexts["tourTitle"]
@@ -82,17 +96,20 @@ final class FRBNavigationTests:XCTestCase {
         profile.tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         XCTAssertEqual(email.value as? String, "anna@example.org")
+        XCTAssertTrue(site.isSelected)
         enter("schoolClass", "S\n")
         app.buttons["saveAccount"].tap()
         XCTAssertTrue(profile.waitForExistence(timeout: 5))
         profile.tap()
         XCTAssertEqual(app.textFields["account.schoolClass"].value as? String, "3BS")
-        app.swipeUp()
+        if !app.buttons["Elimina profilo e dati"].isHittable { app.swipeUp() }
         app.buttons["Elimina profilo e dati"].tap()
         app.buttons["Elimina tutto"].tap()
         XCTAssertTrue(email.waitForExistence(timeout: 6))
         enter("firstName", "Luca")
-        enter("schoolClass", "\n")
+        app.buttons["account.next"].tap()
+        XCTAssertTrue(site.waitForExistence(timeout:5))
+        XCTAssertFalse(site.isSelected)
         app.buttons["saveAccount"].tap()
         checkStep(0, "La tua giornata")
     }
@@ -205,6 +222,21 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(app.buttons["Salva PDF in File"].waitForExistence(timeout:5))
         app.buttons["Apri anteprima PDF"].tap()
         XCTAssertTrue(app.navigationBars["Anteprima PDF"].waitForExistence(timeout:5))
+    }
+
+    func testPersonalArchiveWithoutChat() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-FRBCircularTest","-aiEnabled","NO","-stefyLocalContext","NO",
+                               "-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
+        app.tabBars.buttons["Circolari"].tap()
+        let filter = app.segmentedControls.buttons["La mia classe"]
+        XCTAssertTrue(filter.waitForExistence(timeout:5))
+        filter.tap()
+        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
+        app.segmentedControls.buttons["Tutte"].tap()
+        XCTAssertTrue(app.staticTexts["2 circolari in archivio"].waitForExistence(timeout:5))
     }
 
     func testCircularAnswerOffline() {
