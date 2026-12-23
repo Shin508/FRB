@@ -50,8 +50,22 @@ struct StudentClass: Equatable, Sendable {
     private static let targets = try! NSRegularExpression(pattern:
         #"\b(i\.?\s?t\.?\s?i\.?\s?s?|ipsia|ipsasr|liceo|informatica|inf|elettronica|elettrotecnica)\b"#)
     // Una città citata come meta di una visita non identifica il plesso dei destinatari.
-    private static let campuses = try! NSRegularExpression(pattern:
-        #"(?:\b(?:sed[ei]|pless[oi])\b(?:[ \t«»“”"’'–-]*(?:di|del|dell|i\.?t\.?i\.?s\.?|ipsia|ipsasr|liceo|efesto|s\.? asero)\b)*[ \t«»“”"’'–:-]*|\b(?:studenti|alunni|classi|[1-5][ª°º^]?\s?[a-z]|ipsia|ipsasr|itis|liceo)\s+(?:di\s+)?|(?:^|[\n;:–-])\s*)((?:belpasso|biancavilla|paterno)\b(?:[ \t]*(?:,|/|e|–|-)[ \t]*(?:di )?(?:belpasso|biancavilla|paterno)\b)*)"#)
+    // Ammette le varianti storiche di Efesto e Asero, scartando le intestazioni con luogo e data.
+    private static let campuses = try! NSRegularExpression(pattern: #"""
+        (?x)
+        (?:
+            \b(?:sed[ei]|pless[oi]|i\.?p\.?(?:s\.?i\.?a|s\.?a\.?s\.?r|a\.?a))\b
+            (?:[\h.,:«»“”"’'–-]*
+                (?:di|del|dell|centrale|scolastic[aoie]|corso\h+ida|i\.?t\.?i\.?s|
+                   i\.?p\.?(?:s\.?i\.?a|s\.?a\.?s\.?r|a\.?a)|liceo|efesto|s(?:anto|[.’'])?\h*asero)\b
+            ){0,6}[\h.,:«»“”"’'–-]*
+          | \b(?:studenti|alunni|classi|[1-5][ª°º^]?\h?[a-z]|itis|liceo)\h+(?:di\h+)?
+          | [;:–-]\h*
+          | (?:^|\n)\h*(?!(?:belpasso|biancavilla|paterno)\h*,?\h*(?:li\h*)?\d{1,2}(?:[./-]\d|\h+[a-z]{3,}))
+        )
+        ((?:belpasso|biancavilla|paterno)\b
+         (?:\h*(?:,|/|e|–|-)\h*(?:di\h+)?(?:belpasso|biancavilla|paterno)\b)*)
+        """#)
     private static let exclusion = try! NSRegularExpression(pattern:
         #"(?i)\b(?:tranne|eccetto|esclus[aeio]|ad eccezione (?:di|del(?:la|le)?))\b"#)
 
