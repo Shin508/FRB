@@ -103,9 +103,9 @@ struct CircularSearch {
         self.pinned = pinned
         let requestedSite = SchoolSite.mentioned(in:raw)
         let profile = StudentClass(schoolClass,site:requestedSite ?? site)
-        let explicit = StudentClass(raw,profile:profile)
+        let explicit = StudentClass(raw,profile:profile,allowTrackOnly:false)
         self.student = explicit ?? profile
-        self.asksForClass = explicit != nil || ItalianText.matches(q,#"\b(?:(?:mia|nostra) (?:classe|sede)|(?:mio|nostro) plesso|ci riguard\w*|per noi|mi riguard\w*)\b"#)
+        self.asksForClass = explicit != nil || ItalianText.matches(q,#"\b(?:(?:mia|nostra) (?:classe|sede)|(?:mio|nostro) (?:plesso|indirizzo)|ci riguard\w*|per noi|mi riguard\w*)\b"#)
         self.wantsBrief = ItalianText.matches(q,#"\b(?:sintesi|riassum\w*|riassunto|in breve|modo semplice|messaggio (?:alla|per la) classe)\b"#)
         self.number = ref
         self.day = event.day
@@ -114,8 +114,8 @@ struct CircularSearch {
         self.intent = Self.scheduleIntent(q) ?? (inferred?.concernsSchedule == true ? inferred : nil)
         let words = ItalianText.keywords(cleaned).filter { !$0.allSatisfy(\.isNumber) }
         self.terms = words
-        let filters = self.asksForClass ? ["classe","classi","nostra","noi","riguardano","interessano","pertinenti","indirizzate","destinate","nuove","nuovi","sede","plesso","mio","nostro"] : []
-        let classTerms: [String] = explicit.map { [$0.code.lowercased(),"prima","seconda","terza","quarta","quinta","informatica","inf","elettronica","itis","liceo","ipsia"] } ?? []
+        let filters = self.asksForClass ? ["classe","classi","nostra","noi","riguardano","interessano","pertinenti","indirizzate","destinate","nuove","nuovi","sede","plesso","mio","nostro","indirizzo"] : []
+        let classTerms: [String] = explicit.map { [$0.code.lowercased(),"prima","seconda","terza","quarta","quinta","ram","ramo","informatica","inf","telecomunicazioni","elettronica","elettrotecnica","eln","elt","el","itis","liceo","scientifico","ls","ipsia","ipsasr"] } ?? []
         self.topic = words.subtracting(filters).subtracting(classTerms).subtracting(["dettagli","argomento","pubblicata","pubblicate","oggi","giorno","mese"])
             .subtracting(SchoolTime.weekdays.map(ItalianText.fold))
             .subtracting(["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"])
@@ -285,7 +285,7 @@ struct CircularSearch {
 
     private func timeAnswer(_ hit: Hit) -> String? {
         guard intent == .earlyExit, let day, let minutes = hit.exit else { return nil }
-        let who = student.map { ($0.hasClass ? " per la " : " per la sede di ") + $0.label } ?? ""
+        let who = student.map { " per " + $0.recipient } ?? ""
         return "Per il \(day.label) la circolare indica l’uscita alle \(SchoolTime.clock(minutes))\(who). Verifica classe e sede."
     }
 
@@ -355,7 +355,7 @@ struct CircularSearch {
             }
             if datedHits > 1 { parts.append("Verifica prima la comunicazione più recente e le eventuali rettifiche.") }
         } else if asksForClass && student == nil && !pinned && number == nil {
-            parts.append("Aggiungi classe o sede al profilo. Per ora cerco in tutte le classi.")
+            parts.append("Aggiungi classe, indirizzo o sede al profilo. Per ora cerco in tutte le classi.")
         } else if asksForClass, let student, !pinned, number == nil, hits.isEmpty {
             parts.append("Non ho trovato circolari con destinatari riconoscibili per \(student.label)\(when). Controlla anche gli avvisi generali e gli allegati.")
         } else if hits.isEmpty {
@@ -371,7 +371,7 @@ struct CircularSearch {
             var audience = ""
             if let student, !schedule {
                 switch student.audience(of:item) {
-                case .included: audience = (student.hasClass ? "\nPer la " : "\nPer la sede di ") + student.label
+                case .included: audience = "\nPer " + student.recipient
                 case .excluded: audience = "\nDestinata ad altre classi o sedi"
                 case .uncertain, .unspecified: audience = "\nDestinatari da verificare"
                 }

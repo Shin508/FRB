@@ -138,6 +138,69 @@ final class SchoolAssistantTests: XCTestCase {
         XCTAssertNil(StudentClass(""))
     }
 
+    func testStudyTracksInProfilesAndCirculars() throws {
+        let inputs: [(StudyTrack, [String])] = [
+            (.informatica, ["3C RAM Informatica","terza C ramo informatica","3CINF","3C INFO","III C INF.","3C Informatica e Telecomunicazioni"]),
+            (.elettronica, ["3C RAM ELETTRONICA","III C Eln","3C El","3C Elettronica ed Elettrotecnica","3C Elettrotecnica"]),
+            (.liceo, ["3C RAM Liceo","3C LS","Terza C Liceo Scientifico","3C Liceo"])
+        ]
+        for (track,variants) in inputs {
+            for value in variants {
+                let student = try XCTUnwrap(StudentClass(value,site:.belpasso))
+                XCTAssertEqual(student.label,"3C · \(track.rawValue) · Belpasso",value)
+                XCTAssertEqual(student.audience("Alle classi terze ITIS"),track == .liceo ? .excluded : .included,value)
+                XCTAssertEqual(student.audience("Avviso 3C sede di Belpasso"),.included)
+                XCTAssertEqual(student.audience("3C sede di Biancavilla"),.excluded)
+                for (other,_) in inputs {
+                    XCTAssertEqual(student.audience("Alla 3C \(other.rawValue)"),track == other ? .included : .excluded,value)
+                }
+            }
+        }
+        XCTAssertEqual(StudentClass("3C Liceo")?.audience("Classi terze Liceo Scientifico – sede di Belpasso"),.included)
+        XCTAssertEqual(StudentClass("3C")?.audience("3C Informatica"),.uncertain)
+        XCTAssertEqual(StudentClass("3C ITIS")?.audience("3C Elettronica"),.uncertain)
+        XCTAssertNil(StudentClass("3C Elettronica e Informatica")?.track)
+        let track = try XCTUnwrap(StudentClass("RAM Informatica"))
+        XCTAssertEqual(track.filterTitle,"Il mio indirizzo")
+        XCTAssertEqual(track.audience("Indirizzo Informatica"),.included)
+        XCTAssertEqual(track.audience("3C Informatica"),.uncertain)
+        XCTAssertEqual(track.audience("Nuova casella di posta elettronica"),.unspecified)
+        XCTAssertEqual(track.audience("Prenotazione laboratorio di Informatica"),.unspecified)
+    }
+
+    func testMixedTracksAndChangingProfileAcrossTheArchive() async throws {
+        let computer = try XCTUnwrap(StudentClass("3C Informatica",site:.belpasso))
+        let electronics = try XCTUnwrap(StudentClass("3C Elettronica",site:.belpasso))
+        let science = try XCTUnwrap(StudentClass("3C Liceo",site:.belpasso))
+        XCTAssertEqual(computer.audience("Informatica – 3C; Elettronica – 4B"),.included)
+        XCTAssertEqual(electronics.audience("Informatica\n3C\nElettronica\n4B"),.excluded)
+        let samples = try [
+            record("94 – Rinvio Consiglio della classe 3C ELETTRONICA – sede di Belpasso","",id:"1"),
+            record("95 – Uscita","Classi 3B e 3C Inf, 4A Eln",id:"2"),
+            record("96 – Gita","3C Elettronica e 4A Informatica",id:"3"),
+            record("97 – Laboratori","3C Liceo\n4B Informatica",id:"4"),
+            record("98 – Assemblea","Triennio Liceo e ITIS Elettronica",id:"5"),
+            record("99 – Incontro","Tutte le classi tranne la 3C Informatica",id:"6"),
+            record("100 – Avviso","Indirizzo Informatica",id:"7")
+        ]
+        let a = try await CircularSync.classify(samples,for:computer)
+        let b = try await CircularSync.classify(samples,for:electronics)
+        let c = try await CircularSync.classify(samples,for:science)
+        XCTAssertEqual(a,[false,true,false,false,false,false,true])
+        XCTAssertEqual(b,[true,false,true,false,true,true,false])
+        XCTAssertEqual(c,[false,false,false,true,true,true,false])
+        let byTrack = CircularSearch("Quali circolari riguardano il mio indirizzo?",now:now,schoolClass:"RAM Informatica")
+        let result = try await byTrack.answer(records:samples)
+        XCTAssertEqual(result.sources,["https://scuola.example/7"],result.text)
+        let explicit = CircularSearch("Circolari per la 3C RAM Liceo",now:now,schoolClass:"3C Informatica")
+        XCTAssertEqual(explicit.student?.track,.liceo)
+        let timing = try record("101 – Uscita anticipata del 12 marzo","3C Eln ore 10:30\n3C Inf ore 11:45")
+        let schedule = CircularSearch("Domani a che ora usciamo?",now:now,schoolClass:"3C RAM Informatica")
+        let answer = try await schedule.answer(records:[timing])
+        XCTAssertTrue(answer.text.contains("11:45 per la 3C · Informatica"),answer.text)
+        XCTAssertFalse(answer.text.contains("10:30"),answer.text)
+    }
+
     func testCampusesAndDestinations() throws {
         let student = try XCTUnwrap(StudentClass("3C",site:.paterno))
         for text in ["Plesso di PATERNO", "Sede IPSASR «S. Asero» di Paternò", "Sedi di Belpasso e Paternò",

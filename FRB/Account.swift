@@ -31,10 +31,10 @@ struct ProfileDetails: Codable, Equatable {
     func validated() throws -> Self {
         let clean = trimmed
         guard !clean.firstName.isEmpty else { throw FRBError("Scegli un nome o un alias.") }
-        guard clean.firstName.count <= 80, clean.lastName.count <= 80, clean.schoolClass.count <= 24,
+        guard clean.firstName.count <= 80, clean.lastName.count <= 80, clean.schoolClass.count <= 64,
               [clean.firstName, clean.lastName, clean.schoolClass].allSatisfy({
                   $0.utf8.count <= 512 && $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
-              }) else { throw FRBError("Usa una sola riga, fino a 80 caratteri per nome e cognome e 24 per la classe.") }
+              }) else { throw FRBError("Usa una sola riga, fino a 80 caratteri per nome e cognome e 64 per classe e indirizzo.") }
         return clean
     }
 }

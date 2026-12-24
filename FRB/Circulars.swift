@@ -471,12 +471,13 @@ private struct CircularArchive: View {
     @State var page = 1
     @State private var linkError = ""
     @State private var confirmDownload = false
-    @State private var personal = false
+    @State private var personal = true
     @EnvironmentObject private var session: AccountSession
     var body: some View {
         let student = session.student
         let filtered = personal && student != nil
-        let archive = filtered ? saved.filter { sync.included.contains($0.source) } : saved
+        let included = sync.student == student ? sync.included : []
+        let archive = filtered ? saved.filter { included.contains($0.source) } : saved
         let matches = matchingBulletins(archive,search:search)
         let pages = max(1,(matches.count + 19)/20)
         let current = min(page,pages)
@@ -485,7 +486,7 @@ private struct CircularArchive: View {
                 if let student {
                     Picker("Destinatari",selection:$personal) {
                         Text("Tutte").tag(false)
-                        Text(student.hasClass ? "La mia classe" : "La mia sede").tag(true)
+                        Text(student.filterTitle).tag(true)
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
@@ -523,7 +524,7 @@ private struct CircularArchive: View {
                 }
                 if matches.isEmpty && !saved.isEmpty && !(filtered && sync.indexing) {
                     ContentUnavailableView("Nessuna circolare trovata",systemImage:"doc.text.magnifyingglass",
-                                           description:Text(filtered ? "Controlla classe e sede nel profilo o passa a Tutte." : "Prova il numero esatto o una parola del titolo."))
+                                           description:Text(filtered ? "Controlla classe, indirizzo e sede nel profilo o passa a Tutte." : "Prova il numero esatto o una parola del titolo."))
                 }
                 if pages > 1 {
                     HStack {
@@ -546,7 +547,7 @@ private struct CircularArchive: View {
             .scrollContentBackground(.hidden).background(FRBStyle.canvas)
             .onChange(of:search) { _,_ in page = 1; reader.scrollTo("archiveTop",anchor:.top) }
             .onChange(of:personal) { _,_ in page = 1 }
-            .onChange(of:student) { _,target in page = 1; if target == nil { personal = false } }
+            .onChange(of:student) { _,_ in page = 1; personal = true }
             .onChange(of:current) { _,_ in reader.scrollTo("archiveTop",anchor:.top) }
         }
         .confirmationDialog("Scaricare i testi dell’anno scolastico?",isPresented:$confirmDownload,titleVisibility:.visible) {

@@ -27,16 +27,62 @@ enum ClassAudience: Equatable {
     }
 }
 
+enum StudyTrack: String, CaseIterable, Sendable {
+    case informatica = "Informatica"
+    case elettronica = "Elettronica"
+    case liceo = "Liceo"
+    case itis = "ITIS"
+    case ipsia = "IPSIA"
+    case ipsasr = "IPSASR"
+
+    var institute: Self {
+        switch self {
+        case .informatica, .elettronica: .itis
+        default: self
+        }
+    }
+
+    // Sigle usate nei titoli dell’archivio, comprese le forme unite alla sezione.
+    private static let names = try! NSRegularExpression(pattern: #"""
+        (?x)
+        (?:\b|(?<=\b[1-5][a-z]))
+        (?<!posta\h)(?<!firma\h)(?<!ingegneria\h)(?<!laboratorio\hdi\h)(?<!laboratorio\hd['’])
+        (informatica|inf|(?<=\b[1-5][a-z]\h?)info|elettronica|elettrotecnica|elettr|eln|elt|el|liceo|lic|ls|
+         i\.?\h?t\.?\h?i(?:\.?\h?s)?|i\.?p\.?s\.?i\.?a|i\.?p\.?s\.?a\.?s\.?r|i\.?p\.?a\.?a)\b
+        """#)
+
+    static func mentioned(in folded: String) -> Set<Self> {
+        var result = Set<Self>()
+        for match in SchoolDay.captures(names,in:folded) {
+            switch match[1].replacingOccurrences(of:".",with:"") {
+            case "inf","info","informatica": result.insert(.informatica)
+            case "el","eln","elt","elettr","elettronica","elettrotecnica": result.insert(.elettronica)
+            case "liceo","lic","ls": result.insert(.liceo)
+            case "ipsia": result.insert(.ipsia)
+            case "ipsasr","ipaa": result.insert(.ipsasr)
+            default: result.insert(.itis)
+            }
+        }
+        if result.contains(.informatica) || result.contains(.elettronica) { result.remove(.itis) }
+        return result
+    }
+}
+
 /// Confronta solo gli attributi scolastici riconosciuti, senza salvare un secondo profilo.
 struct StudentClass: Equatable, Sendable {
     private let grade: Int?
-    private let course: String?
-    private let school: String?
+    let track: StudyTrack?
     let site: SchoolSite?
     let code: String
     var hasClass: Bool { !code.isEmpty }
+    var filterTitle: String {
+        hasClass ? "La mia classe" : (track != nil ? "Il mio indirizzo" : "La mia sede")
+    }
     var label: String {
-        [code, site?.rawValue ?? ""].filter { !$0.isEmpty }.joined(separator:" · ")
+        [code, track?.rawValue ?? "", site?.rawValue ?? ""].filter { !$0.isEmpty }.joined(separator:" · ")
+    }
+    var recipient: String {
+        (hasClass ? "la " : (track != nil ? "l’indirizzo " : "la sede di ")) + label
     }
 
     private static let names = ["prima","seconda","terza","quarta","quinta"]
@@ -44,11 +90,9 @@ struct StudentClass: Equatable, Sendable {
     // Nei titoli tutti maiuscoli «IIS», «IN» e «IL» sono molto più spesso sigle o parole.
     private static let ambiguous: Set<String> = ["IL","IN","IO","IT","IIS","VI","II","III","IV"]
     private static let classes = try! NSRegularExpression(pattern:
-        #"\b([1-5]|(?i:prima|seconda|terza|quarta|quinta)|III|II|IV|I|V)[ª°º^]?\s*([A-Za-z])\b"#)
+        #"\b([1-5]|(?i:prima|seconda|terza|quarta|quinta)|III|II|IV|I|V)[ª°º^]?\h*(?i:sez(?:ione)?\.?\h*)?([A-Za-z])(?:\b|(?=(?i:inf|info|eln|elt|el|lic|ls|informatica|elettronica|liceo)\b))"#)
     private static let years = try! NSRegularExpression(pattern:
         #"\b(?:class[ei]\s+(prima|seconda|terza|quarta|quinta|[1-5])[ª°º]?|(prime|seconde|terze|quarte|quinte)|((?:primo |secondo )?biennio|triennio)(?!\s+20\d\d))\b"#)
-    private static let targets = try! NSRegularExpression(pattern:
-        #"\b(i\.?\s?t\.?\s?i\.?\s?s?|ipsia|ipsasr|liceo|informatica|inf|elettronica|elettrotecnica)\b"#)
     // Una città citata come meta di una visita non identifica il plesso dei destinatari.
     // Ammette le varianti storiche di Efesto e Asero, scartando le intestazioni con luogo e data.
     private static let campuses = try! NSRegularExpression(pattern: #"""
@@ -69,45 +113,32 @@ struct StudentClass: Equatable, Sendable {
     private static let exclusion = try! NSRegularExpression(pattern:
         #"(?i)\b(?:tranne|eccetto|esclus[aeio]|ad eccezione (?:di|del(?:la|le)?))\b"#)
 
-    private static func identifiers(_ text: String) -> [String] {
-        SchoolDay.captures(classes,in:text).compactMap { match in
-            let word = match[1]
+    private static func identifiers(_ text: String) -> [(code: String, range: Range<String.Index>)] {
+        classes.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap { match in
+            guard let range = Range(match.range,in:text),
+                  let yearRange = Range(match.range(at:1),in:text),
+                  let sectionRange = Range(match.range(at:2),in:text) else { return nil }
+            let word = String(text[yearRange])
+            let section = String(text[sectionRange])
             let numeral = roman.firstIndex(of:word)
-            if numeral != nil && (match[2] != match[2].uppercased() || ambiguous.contains(match[0])) { return nil }
+            if numeral != nil && (section != section.uppercased() || ambiguous.contains(String(text[range]))) { return nil }
             let index = names.firstIndex(of:word.lowercased()) ?? numeral
             guard let year = Int(word) ?? index.map({ $0 + 1 }) else { return nil }
             // Evita «3 e 4 marzo» e «prima di ...» come sezioni.
-            if ["e","a"].contains(match[2]) && match[0].contains(" ") { return nil }
-            return "\(year)" + match[2].uppercased()
+            if ["e","a"].contains(section) && text[range].contains(" ") { return nil }
+            return ("\(year)" + section.uppercased(),range)
         }
     }
 
-    private struct Tracks {
-        var schools = Set<String>()
-        var courses = Set<String>()
-
-        init(_ text: String) {
-            for match in SchoolDay.captures(StudentClass.targets,in:text) {
-                switch match[0] {
-                case "liceo","ipsia","ipsasr": schools.insert(match[0])
-                case "inf","informatica","elettronica","elettrotecnica":
-                    courses.insert(match[0] == "inf" ? "informatica" : match[0])
-                    schools.insert("itis")
-                default: schools.insert("itis")
-                }
-            }
-        }
-    }
-
-    init?(_ raw: String, site: SchoolSite? = nil, profile: StudentClass? = nil) {
-        let id = Self.identifiers(raw).first ?? ""
-        guard !id.isEmpty || site != nil else { return nil }
+    init?(_ raw: String, site: SchoolSite? = nil, profile: StudentClass? = nil, allowTrackOnly: Bool = true) {
+        let id = Self.identifiers(raw).first?.code ?? ""
+        let tracks = StudyTrack.mentioned(in:ItalianText.fold(raw))
+        let explicit = tracks.count == 1 ? tracks.first : nil
+        guard !id.isEmpty || site != nil || (allowTrackOnly && explicit != nil) else { return nil }
         code = id
         grade = Int(id.prefix(1))
-        let tracks = Tracks(ItalianText.fold(raw))
-        let same = profile?.code == id && (tracks.schools.isEmpty || tracks.schools.first == profile?.school)
-        course = tracks.courses.first ?? (same ? profile?.course : nil)
-        school = tracks.schools.first ?? (same ? profile?.school : nil)
+        let same = profile?.code == id && (tracks.isEmpty || explicit?.institute == profile?.track?.institute)
+        track = same && (tracks.isEmpty || explicit == .itis) ? profile?.track : explicit
         self.site = site ?? SchoolSite.mentioned(in:raw) ?? (same ? profile?.site : nil)
     }
 
@@ -133,19 +164,55 @@ struct StudentClass: Equatable, Sendable {
                 if let year = Int(name) ?? Self.names.firstIndex(of:name).map({ $0 + 1 }) { grades.insert(year) }
             }
         }
-        let tracks = Tracks(text)
+        var tracks = StudyTrack.mentioned(in:text)
         let sites = Self.sites(in:text)
         if let site, !sites.isEmpty && !sites.contains(site) { return .excluded }
-        if grade == nil && (!ids.isEmpty || !grades.isEmpty) { return .uncertain }
-        if !ids.isEmpty && !ids.contains(code) { return .excluded }
+        if grade != nil && !ids.isEmpty && !ids.contains(where:{ $0.code == code }) { return .excluded }
         if let grade, ids.isEmpty && !grades.isEmpty && !grades.contains(grade) { return .excluded }
-        if let school, !tracks.schools.isEmpty && !tracks.schools.contains(school) { return .excluded }
-        if let course, !tracks.courses.isEmpty && !tracks.courses.contains(course) && tracks.schools.count == 1 { return .excluded }
-        if site == nil && !sites.isEmpty { return .uncertain }
-        if (school == nil && !tracks.schools.isEmpty && sites.isEmpty) || (course == nil && !tracks.courses.isEmpty) { return .uncertain }
+
+        // Mantieni insieme le sezioni e il rispettivo indirizzo, anche con intestazioni di riga.
+        if tracks.count > 1, ids.count > 1, hasClass {
+            tracks = tracksForClass(in:raw)
+            if tracks.isEmpty { return .uncertain }
+        }
+        if let track, !tracks.isEmpty, !tracks.contains(track), !tracks.contains(track.institute) {
+            if tracks.contains(where:{ $0.institute == track }) { return .uncertain }
+            return .excluded
+        }
+        if grade == nil && (!ids.isEmpty || !grades.isEmpty) { return .uncertain }
+        if site == nil && !sites.isEmpty {
+            guard let track, tracks.contains(track) || tracks.contains(track.institute),
+                  [.itis,.liceo].contains(track.institute), sites.contains(.belpasso) else { return .uncertain }
+        }
+        if track == nil && !tracks.isEmpty && (sites.isEmpty || !tracks.isDisjoint(with:[.informatica,.elettronica,.liceo,.itis])) {
+            return .uncertain
+        }
         let everyone = ItalianText.matches(text,#"\b(?:tutte le (?:classi|sedi)|tutti (?:gli studenti|gli alunni|i plessi))\b"#)
-        if !ids.isEmpty || !grades.isEmpty || !tracks.schools.isEmpty || !sites.isEmpty || everyone { return .included }
+        if !ids.isEmpty || !grades.isEmpty || !tracks.isEmpty || !sites.isEmpty || everyone { return .included }
         return .unspecified
+    }
+
+    private func tracksForClass(in raw: String) -> Set<StudyTrack> {
+        var own = Set<StudyTrack>()
+        var heading = Set<StudyTrack>()
+        for line in raw.split(whereSeparator:{ $0.isNewline || $0 == ";" }) {
+            let row = String(line)
+            let ids = Self.identifiers(row)
+            let prefix = row[..<(ids.first?.range.lowerBound ?? row.endIndex)]
+            let named = StudyTrack.mentioned(in:ItalianText.fold(String(prefix)))
+            if !named.isEmpty { heading = named }
+            // In «3B e 3C Informatica, 4A Elettronica» l’indirizzo segue l’ultima sezione del gruppo.
+            var next = Set<StudyTrack>()
+            var end = row.endIndex
+            for entry in ids.reversed() {
+                let part = String(row[entry.range.lowerBound..<end])
+                let suffix = StudyTrack.mentioned(in:ItalianText.fold(part))
+                if !suffix.isEmpty { next = suffix }
+                if entry.code == code { own.formUnion(next.isEmpty ? heading : next) }
+                end = entry.range.lowerBound
+            }
+        }
+        return own
     }
 
     func audience(_ text: String) -> ClassAudience {
@@ -185,6 +252,11 @@ struct StudentClass: Equatable, Sendable {
     }
 
     func label(for audience: ClassAudience) -> String {
+        if !hasClass, track != nil {
+            if audience == .included { return "Per il tuo indirizzo" }
+            if audience == .excluded { return "Altri destinatari" }
+            return audience.label
+        }
         if !hasClass {
             if audience == .included { return "Per la tua sede" }
             if audience == .excluded { return "Altre sedi" }

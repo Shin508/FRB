@@ -8,7 +8,7 @@ struct SchoolView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    ServiceBanner(symbol:"building.columns",title:"Servizi scolastici",detail:"Francesco Redi · Area personale")
+                    ServiceBanner(symbol:"book.fill",title:"Servizi scolastici",detail:"Francesco Redi · Area personale")
                     LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum:305),spacing:16)],spacing:12) {
                         tile(.agenda,"calendar.badge.clock","Appuntamenti e promemoria") { AgendaView() }
                         tile(.tasks,"checklist","Compiti, verifiche e scadenze") { StudyPlan() }

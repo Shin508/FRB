@@ -378,13 +378,13 @@ struct AssistantView: View {
                         Label("Circolari · " + student.label,systemImage:"person.2")
                             .font(.footnote).foregroundStyle(FRBStyle.heading)
                     } else {
-                        Text("Per filtrare le circolari, aggiungi classe o sede al profilo.")
+                        Text("Per filtrare le circolari, aggiungi classe, indirizzo o sede al profilo.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
-            let recipients = includeContext && aiEnabled && session.student?.hasClass == false
-                ? "Quali circolari riguardano la mia sede?" : "Quali circolari riguardano la mia classe?"
+            let target = includeContext && aiEnabled ? session.student?.filterTitle.lowercased() : nil
+            let recipients = "Quali circolari riguardano " + (target ?? "la mia classe") + "?"
             let prompts = bulletin != nil ? [suggestion, "Cosa devo fare ed entro quando?"] :
                 includeContext && aiEnabled ? ["Domani a che ora usciamo?", recipients, suggestion, "Quali sono le prossime scadenze?"] :
                 ["Ricordami domani alle 8 di portare il modulo", "Aggiungi un compito di matematica"]

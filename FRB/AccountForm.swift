@@ -316,16 +316,46 @@ struct AccountForm: View {
     }
 
     private var schoolFields: some View {
-        VStack(alignment:.leading,spacing:12) {
+        let student = StudentClass(details.schoolClass)
+        return VStack(alignment:.leading,spacing:12) {
             Text("Classe e indirizzo").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
-            field("Classe facoltativa", symbol:"graduationcap", prompt:"Es. 3C Informatica", value:$details.schoolClass, id:.schoolClass, next:nil)
-            if let student = StudentClass(details.schoolClass) {
-                Label("Classe riconosciuta · " + student.code,systemImage:"checkmark.circle.fill")
+            field("Classe e indirizzo facoltativi", symbol:"graduationcap", prompt:"Es. 3C Informatica", value:$details.schoolClass, id:.schoolClass, next:nil)
+            if let student {
+                Label("Filtro circolari · " + student.label,systemImage:"checkmark.circle.fill")
                     .font(.subheadline.weight(.medium)).foregroundStyle(FRBStyle.success)
                     .accessibilityIdentifier("account.recognized")
+                if student.track == nil {
+                    Text("Aggiungi l’indirizzo per distinguere le classi con la stessa sezione.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             } else {
-                Text("Scrivi anno e sezione, ad esempio 3C. Aggiungi l’indirizzo per distinguere i corsi.")
+                Text("Scrivi la classe, per esempio 3C o terza C. Puoi digitare anche l’indirizzo o sceglierlo qui sotto.")
                     .font(.footnote).foregroundStyle(details.trimmed.schoolClass.isEmpty ? Color.secondary : FRBStyle.missing)
+            }
+            if student != nil || details.trimmed.schoolClass.isEmpty {
+                Menu {
+                    ForEach(StudyTrack.allCases,id:\.self) { option in
+                        Button {
+                            focus = nil
+                            if details.site == nil { details.site = student?.site }
+                            details.schoolClass = [student?.code ?? "", option.rawValue]
+                                .filter { !$0.isEmpty }.joined(separator:" ")
+                        } label: {
+                            if student?.track == option { Label(option.rawValue,systemImage:"checkmark") }
+                            else { Text(option.rawValue) }
+                        }
+                    }
+                    if student?.track != nil {
+                        Button("Rimuovi indirizzo") {
+                            if details.site == nil { details.site = student?.site }
+                            details.schoolClass = student?.code ?? ""
+                        }
+                    }
+                } label: {
+                    Label(student?.track == nil ? "Scegli indirizzo" : "Cambia indirizzo",systemImage:"book.closed")
+                        .font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                }
+                .accessibilityIdentifier("account.track")
             }
             SiteSelection(site:$details.site)
             Label("FRB controlla le ultime 20 circolari e poi le precedenti. Con gli aggiornamenti automatici scarica i testi dell’anno su Wi-Fi.",
@@ -437,7 +467,7 @@ private struct SiteSelection: View {
                         withAnimation(still ? nil : FRBStyle.arrival) { site = selected ? nil : option }
                     } label: {
                         HStack(spacing:14) {
-                            Image(systemName:"building.columns").frame(width:22).foregroundStyle(FRBStyle.blue)
+                            Image(systemName:"mappin.and.ellipse").frame(width:22).foregroundStyle(FRBStyle.blue)
                             Text(option.rawValue).font(.body.weight(selected ? .semibold : .regular))
                                 .foregroundStyle(FRBStyle.heading)
                             Spacer()

@@ -241,10 +241,31 @@ struct Dashboard: View {
 }
 
 private struct LatestCirculars: View {
+    @EnvironmentObject private var session: AccountSession
+    @EnvironmentObject private var sync: CircularSync
+
+    var body: some View {
+        if let student = session.student {
+            Text(student.label).font(.subheadline.weight(.medium)).foregroundStyle(FRBStyle.blue)
+            if sync.student != student || sync.included.isEmpty {
+                if sync.indexing || sync.busy { ProgressView("Controllo delle circolari…") }
+                else { Text("Nessuna corrispondenza. In Circolari apri Tutte per vedere l’archivio.").foregroundStyle(.secondary) }
+            } else {
+                LatestRows(sources:Array(sync.included))
+            }
+        } else {
+            LatestRows()
+        }
+    }
+}
+
+private struct LatestRows: View {
     @Query private var rows: [SavedBulletin]
 
-    init() {
-        _rows = Query(SavedBulletin.archive(limit:2))
+    init(sources: [String]? = nil) {
+        var request = SavedBulletin.archive(limit:2)
+        if let sources { request.predicate = #Predicate<SavedBulletin> { sources.contains($0.source) } }
+        _rows = Query(request)
     }
 
     var body: some View {

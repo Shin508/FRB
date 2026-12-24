@@ -36,17 +36,34 @@ import AppIntents
 extension Notification.Name {
     static let lockFRB = Notification.Name("FRBLock")
 }
+
+enum WelcomeStyle {
+    case first, returning
+
+    static func opening(shown: Bool, notice: Int, state: AccountSession.State) -> Self {
+        !shown && notice == 0 && state == .registration ? .first : .returning
+    }
+
+    // Millisecondi prima del movimento, del titolo e della dissolvenza finale.
+    func timing(still: Bool) -> (start: Int, reveal: Int, hold: Int) {
+        switch (self, still) {
+        case (.first, false): (200, 500, 1500)
+        case (.returning, false): (100, 250, 550)
+        case (.first, true): (150, 150, 700)
+        case (.returning, true): (100, 150, 300)
+        }
+    }
+}
+
 struct AppGate: View {
     @EnvironmentObject private var session: AccountSession
     @Environment(\.scenePhase) var phase
     @AppStorage("lock") var lock = false
     @AppStorage("privacyNotice") private var notice = 0
     @AppStorage("welcomeShown") private var welcomeShown = false
-    static func needsWelcome(shown: Bool, notice: Int, state: AccountSession.State) -> Bool {
-        !shown && notice == 0 && state == .registration
-    }
+    @State private var welcomePending = true
     private var showingBrand: Bool {
-        !FRBApp.testing && Self.needsWelcome(shown:welcomeShown,notice:notice,state:session.state)
+        welcomePending && (!FRBApp.testing || ProcessInfo.processInfo.arguments.contains("-FRBWelcomeTest"))
     }
     @State private var pendingRoute: URL?
     @State var unlocked = false
@@ -100,13 +117,19 @@ struct AppGate: View {
         .allowsHitTesting(!showingBrand)
         .overlay {
             if showingBrand {
-                WelcomeAnimation { welcomeShown = true }
-                .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
-                .transition(.opacity)
+                WelcomeWindow(animation: WelcomeAnimation(
+                    style: .opening(shown:welcomeShown,notice:notice,state:session.state), phase:phase
+                ) {
+                    welcomePending = false
+                    welcomeShown = true
+                })
+                .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .onChange(of:phase) { _,new in
             if new == .background {
+                // Face ID e i pannelli di sistema passano per inactive senza uscire dall’app.
+                welcomePending = true
                 unlocked = false
                 PushDelegate.scheduleIfNeeded()
             }
@@ -166,18 +189,61 @@ private struct ProfileCirculars: ViewModifier {
     }
 }
 
+// Sopra anche ai fogli rimasti aperti. La finestra dell’app conserva focus e navigazione.
+private struct WelcomeWindow: UIViewRepresentable {
+    let animation: WelcomeAnimation
+
+    final class Anchor: UIView {
+        var cover: UIWindow?
+        var animation: WelcomeAnimation? {
+            didSet {
+                if let host = cover?.rootViewController as? UIHostingController<WelcomeAnimation>, let animation {
+                    host.rootView = animation
+                } else { attach() }
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+        }
+
+        private func attach() {
+            guard let scene = window?.windowScene, let animation else {
+                cover?.isHidden = true
+                cover = nil
+                return
+            }
+            guard cover?.windowScene !== scene else { return }
+            let overlay = UIWindow(windowScene:scene)
+            overlay.windowLevel = .normal + 1
+            let host = UIHostingController(rootView:animation)
+            host.view.backgroundColor = .clear
+            overlay.rootViewController = host
+            overlay.isHidden = false
+            cover = overlay
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ view: Anchor, context: Context) { view.animation = animation }
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.animation = nil }
+}
+
 private struct WelcomeAnimation: View {
-    @Environment(\.scenePhase) private var phase
+    let style: WelcomeStyle
+    let phase: ScenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var opened = false
     @State private var revealed = false
+    @State private var fading = false
     let finish: () -> Void
 
     private var still: Bool { reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     var body: some View {
         GeometryReader { proxy in
-            let compact = proxy.size.height < 410
+            let compact = proxy.size.height < 410 || style == .returning
             let lift: CGFloat = compact ? 38 : 54
             let width = min(proxy.size.width, 620)
             ZStack {
@@ -207,7 +273,7 @@ private struct WelcomeAnimation: View {
                                 .animation(FRBStyle.arrival.delay(Double(i) * 0.06),value:revealed)
                         }
                     }
-                    .scaleEffect(opened && compact && !still ? 0.83 : 1)
+                    .scaleEffect(compact && (opened || still) ? 0.83 : 1)
                     .offset(y:opened && !still ? -lift : 0)
 
                 VStack(spacing:16) {
@@ -229,18 +295,25 @@ private struct WelcomeAnimation: View {
                 .opacity(revealed ? 1 : 0)
             }
         }
+        .ignoresSafeArea()
+        .opacity(fading ? 0 : 1)
+        .accessibilityHidden(true)
         .task(id:phase) {
-            guard phase == .active else { opened = false; revealed = false; return }
+            guard phase == .active else { opened = false; revealed = false; fading = false; return }
+            let timing = style.timing(still:still)
             do {
-                try await Task.sleep(for:.milliseconds(150))
-                withAnimation(still ? .easeOut(duration:0.2) : .timingCurve(0.77,0,0.175,1,duration:0.5)) {
+                try await Task.sleep(for:.milliseconds(timing.start))
+                let duration = style == .first ? 0.5 : 0.3
+                withAnimation(still ? .easeOut(duration:0.2) : .timingCurve(0.77,0,0.175,1,duration:duration)) {
                     opened = true
                 }
-                try await Task.sleep(for:.milliseconds(still ? 150 : 390))
+                try await Task.sleep(for:.milliseconds(timing.reveal))
                 withAnimation(FRBStyle.arrival) { revealed = true }
-                try await Task.sleep(for:.milliseconds(still ? 500 : 800))
+                try await Task.sleep(for:.milliseconds(timing.hold))
+                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.2)) { fading = true }
+                try await Task.sleep(for:.milliseconds(200))
                 try Task.checkCancellation()
-                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.2)) { finish() }
+                finish()
             } catch { return }
         }
     }
@@ -334,7 +407,8 @@ struct RootTabs: View {
             if FRBApp.testing && ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") {
                 let today = SchoolDay(date:.now)
                 let day = SchoolDay(date:SchoolTime.calendar.date(byAdding:.day,value:1,to:today.date)!)
-                for (id,group,time) in [(42,"triennio ITIS","11:15"),(43,"biennio ITIS","10:10")] {
+                for (id,group,time) in [(42,"triennio ITIS","11:15"),(43,"biennio ITIS","10:10"),
+                                        (44,"3C Elettronica","10:35"),(45,"3C Liceo","12:05")] {
                     let sample = Bulletin(url:URL(string:"https://scuola.example/circolare/\(id)")!,
                         title:"\(id) – Orario delle lezioni",published:today.iso,description:"",
                         body:"Il \(day.label) le classi del \(group) usciranno alle ore \(time).",revision:"",attachments:[])

@@ -5,13 +5,21 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
-    @MainActor func testWelcomeIsOnlyForANewInstallation() throws {
+    @MainActor func testWelcomeUsesLongVersionOnlyOnFirstOpening() throws {
         let account = try LocalAccount(email:"",details:ProfileDetails(firstName:"Test"))
-        XCTAssertTrue(AppGate.needsWelcome(shown:false,notice:0,state:.registration))
-        XCTAssertFalse(AppGate.needsWelcome(shown:true,notice:0,state:.registration))
-        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:1,state:.registration))
-        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:0,state:.active(account)))
-        XCTAssertFalse(AppGate.needsWelcome(shown:false,notice:0,state:.unavailable))
+        XCTAssertEqual(WelcomeStyle.opening(shown:false,notice:0,state:.registration),.first)
+        XCTAssertEqual(WelcomeStyle.opening(shown:true,notice:0,state:.registration),.returning)
+        XCTAssertEqual(WelcomeStyle.opening(shown:false,notice:1,state:.registration),.returning)
+        XCTAssertEqual(WelcomeStyle.opening(shown:false,notice:0,state:.active(account)),.returning)
+        XCTAssertEqual(WelcomeStyle.opening(shown:true,notice:3,state:.active(account)),.returning)
+        XCTAssertEqual(WelcomeStyle.opening(shown:false,notice:0,state:.unavailable),.returning)
+        for still in [true,false] {
+            let first = WelcomeStyle.first.timing(still:still)
+            let next = WelcomeStyle.returning.timing(still:still)
+            XCTAssertGreaterThan(first.start + first.reveal + first.hold, still ? 800 : 1340)
+            XCTAssertGreaterThan(first.hold,next.hold)
+            XCTAssertGreaterThan(next.hold,0)
+        }
     }
 
     func testAccountValidation() throws {
@@ -29,7 +37,8 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(minimal.details.initials, "A")
         XCTAssertThrowsError(try LocalAccount(email: "", details: ProfileDetails(firstName: "  ")))
         XCTAssertThrowsError(try ProfileDetails(firstName: "A\nB").validated())
-        XCTAssertThrowsError(try ProfileDetails(firstName: "A", schoolClass: String(repeating: "a", count: 25)).validated())
+        XCTAssertNoThrow(try ProfileDetails(firstName:"A",schoolClass:"Terza C Informatica e Telecomunicazioni").validated())
+        XCTAssertThrowsError(try ProfileDetails(firstName: "A", schoolClass: String(repeating: "a", count: 65)).validated())
     }
 
     @MainActor func testSiteMigrationAndEditing() throws {
@@ -51,6 +60,10 @@ final class FRBTests: XCTestCase {
             guard case .active(let stored) = reopened.state else { return XCTFail() }
             XCTAssertEqual(stored.tutorialStep,4)
         }
+        details.schoolClass = "III C RAM Elettronica"
+        try session.update(details)
+        XCTAssertEqual(AccountSession(file:file).student?.label,"3C · Elettronica · Paternò")
+        details.schoolClass = "3C"
         details.site = nil
         try session.update(details)
         XCTAssertEqual(AccountSession(file:file).state,.active(account))

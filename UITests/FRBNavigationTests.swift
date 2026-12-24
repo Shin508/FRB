@@ -1,6 +1,45 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    func testWelcomeReturnsToTheOpenProfile() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-FRBWelcomeTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        let profile = app.buttons["openProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        let field = app.textFields["account.schoolClass"]
+        XCTAssertTrue(field.waitForExistence(timeout:8))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for:.runningBackground,timeout:5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(field.waitForExistence(timeout:12))
+        XCTAssertEqual(field.value as? String,"3A")
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(profile.waitForExistence(timeout:8))
+    }
+
+    func testProfileRecognizesAndChangesStudyTrack() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-FRBCircularTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        let profile = app.buttons["openProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        profile.tap()
+        let menu = app.buttons["account.track"]
+        XCTAssertTrue(menu.waitForExistence(timeout:8))
+        if !menu.isHittable { app.swipeUp() }
+        let recognized = app.descendants(matching:.any)["account.recognized"].firstMatch
+        XCTAssertTrue(recognized.label.contains("3C · Informatica"))
+        menu.tap()
+        app.buttons["Elettronica"].tap()
+        XCTAssertTrue(recognized.label.contains("3C · Elettronica"))
+        app.buttons["saveAccount"].tap()
+        openTab("Circolari",title:"Circolari",in:app)
+        XCTAssertTrue(app.staticTexts["3C · Elettronica"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["2 risultati"].waitForExistence(timeout:8))
+    }
+
     func testCropProfilePhoto() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest", "-FRBCropTest", "-AppleLanguages", "(it)", "-AppleLocale", "it_IT"]
@@ -246,10 +285,13 @@ final class FRBNavigationTests:XCTestCase {
         openTab("Circolari",title:"Circolari",in:app)
         let filter = app.segmentedControls.buttons["La mia classe"]
         XCTAssertTrue(filter.waitForExistence(timeout:15))
-        filter.tap()
+        XCTAssertTrue(filter.isSelected)
+        XCTAssertTrue(app.staticTexts["3C · Informatica"].waitForExistence(timeout:5))
         XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
         app.segmentedControls.buttons["Tutte"].tap()
-        XCTAssertTrue(app.staticTexts["2 circolari in archivio"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["4 circolari in archivio"].waitForExistence(timeout:5))
+        filter.tap()
+        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
     }
 
     func testCircularAnswerOffline() {
