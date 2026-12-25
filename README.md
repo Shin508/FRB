@@ -20,7 +20,7 @@ Riferimenti per la verifica con l’istituto — [GDPR, in particolare artt. 2, 
 
 ## Stato della consegna
 
-Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions) compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
+Il pacchetto contiene un progetto Xcode apribile, sei widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions) compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
 
 ### Verifiche eseguite il 6 dicembre 2026
 
@@ -37,6 +37,23 @@ Il pacchetto contiene un progetto Xcode apribile, il widget, le suite XCTest e X
 2. Seleziona lo schema condiviso FRB e un simulatore iPhone. Usa Product → Test per le suite e Product → Run per aprire l’app.
 3. Alla prima apertura il benvenuto con logo, archi blu, nome della scuola e tricolore dura circa 2,4 secondi. Agli avvii successivi e al rientro dallo sfondo dura circa 1,1 secondi, con il marchio più piccolo. Con Riduci movimento o risparmio energetico resta una dissolvenza. Dopo il benvenuto crea il profilo e segui la guida o scegli **Salta**. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
 4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
+
+## Widget su iPhone
+
+1. In **Scuola → Impostazioni → Widget e Siri** attiva solo le sezioni che vuoi rendere visibili. Le nuove voci sono spente all’inizio. Il vecchio interruttore dell’orario mantiene la sua impostazione.
+2. Tieni premuto uno spazio vuoto sulla Home, apri la galleria dei widget e cerca **Francesco Redi**. Puoi aggiungere più widget, anche di dimensioni diverse. Sono disponibili i formati piccolo, medio e grande e il rettangolo per la schermata di blocco.
+3. Tocca una sezione per aprirla. Una voce disattivata porta alle impostazioni. Il tema segue Aspetto di FRB quando iOS consente i colori originali. Con la tinta di sistema e sulla schermata di blocco il widget si adatta ai colori di iOS.
+
+| Widget | Cosa mostra |
+| --- | --- |
+| Raccolte di classe | Raccolte aperte per scadenza, con il numero di partecipanti a posto. |
+| Ultime circolari | Ultime pubblicazioni in archivio. Per limitare i risultati attiva **Solo per il mio profilo**. Tocca un titolo per aprire la circolare. |
+| Circolari e raccolte | Due aree toccabili. Attiva entrambe le voci per vederle insieme. |
+| Agenda | Eventi dei calendari visibili e promemoria incompleti collegati da Scuola → Agenda. |
+| Attività | Compiti e verifiche da finire, in ordine di scadenza. |
+| Prossime lezioni | Primo giorno con lezioni a partire da domani. L’opzione abilita anche la lettura delle lezioni con Siri. |
+
+FRB aggiorna la copia locale quando cambiano i dati nell’app. Il controllo RSS in background aggiorna anche le circolari senza filtro. Per aggiornare il filtro del profilo o rileggere i dati e i permessi Apple riapri FRB. WidgetKit decide i tempi di visualizzazione. Se la copia non è disponibile dopo la rifirma, controlla che l’IPA mantenga l’estensione e lo stesso App Group autorizzato per entrambi i target.
 
 ## Profilo locale
 
@@ -174,7 +191,7 @@ Per il collaudo esegui `bash scripts/test-ios.sh` su macOS. GitHub Actions usa m
 
 - **SwiftData** conserva attività, orario, conversazione persistente, documenti deduplicati per SHA-256, riepiloghi e raccolte. Le raccolte permettono di scegliere quote, autorizzazioni o entrambe. I totali senza nome si sommano alle consegne nominali. Gli importi sono in centesimi e il resoconto è condivisibile. Lo stato «Non partecipa» permette di escludere un requisito. L’esportazione JSON non cifrata può includere su richiesta i documenti in Base64 (fino a 64 MB di file originali) ed è destinata a una posizione privata.
 - **EventKit** legge eventi e promemoria dopo autorizzazione. L’agenda mostra i prossimi 30 giorni dai calendari personali scrivibili, esclude festività in abbonamento, compleanni e inviti organizzati da altri. Per un evento senza organizzatore in un calendario condiviso, EventKit può omettere l’autore. L’editor propone calendari ed elenchi scrivibili e ricorda l’ultima destinazione. Gli eventi creati da FRB sono modificabili ed eliminabili nell’app. Modifiche e cancellazioni chiedono conferma. La sincronizzazione con iCloud o altri account calendario segue le impostazioni Apple del telefono. Il database scolastico resta locale.
-- **WidgetKit e App Intents** condividono solo giorno, orario e materia attraverso l’App Group se abiliti la funzione in Privacy e assistente. Il blocco del dispositivo in FRB rimuove l’orario dai dati condivisi del widget. L’interfaccia protegge il contenuto quando passa in secondo piano.
+- **Widget e Siri** usa un App Group per le anteprime delle sezioni autorizzate. Titoli, date, materie e conteggi possono essere visibili anche a dispositivo bloccato. Sono esclusi nominativi dei partecipanti, importi, note, allegati e posta. Il blocco di FRB rimuove la copia condivisa e sospende gli aggiornamenti. Cancellare l’archivio disattiva anche la condivisione.
 - **Conservazione**. «Solo sessione» conserva la conversazione in memoria. Le modalità a 7 e 30 giorni eliminano le righe scadute al ritorno in primo piano, all’apertura dell’assistente, al cambio della preferenza e prima dell’esportazione. L’utente può cancellare la conversazione, il profilo AI e l’archivio scolastico locale. La cancellazione dell’archivio riguarda i dati di FRB. Gli elementi creati nelle app Apple seguono il ciclo di vita del calendario o elenco scelto. L’esportazione JSON è destinata alla consultazione e alla portabilità. Il ripristino automatico da quel formato non è implementato.
 - **Backup del servizio**. Usa la funzione di backup SQLite o arresta il processo prima di copiare l’intero volume, inclusi eventuali file WAL. Per un ripristino ferma il processo, ripristina volume e segreti, quindi riavvia una sola istanza.
 

@@ -5,6 +5,101 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    @MainActor func testWidgetsOnlyShareOpenItemsAndAggregateProgress() throws {
+        let open = CollectionBook("Teatro",source:"privato")
+        open.notes = "privato"
+        open.due = Date(timeIntervalSince1970:5000)
+        open.kind = .form
+        let first = Participant("privato")
+        first.form = DeliveryStatus.received.rawValue
+        let second = Participant("privato")
+        open.people = [first,second]
+        let undated = CollectionBook("Museo",source:"")
+        let closed = CollectionBook("Chiusa",source:"")
+        closed.closed = true
+        let rows = WidgetSharing.books([undated,closed,open])
+        XCTAssertEqual(rows.map(\.title),["Teatro","Museo"])
+        XCTAssertEqual(rows.first?.completed,1)
+        XCTAssertEqual(rows.first?.total,2)
+        XCTAssertFalse(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self).contains("privato"))
+        second.form = DeliveryStatus.exempt.rawValue
+        XCTAssertTrue(WidgetSharing.books([open]).isEmpty)
+
+        let tasks = (1...8).map { Assignment("Compito \($0)",due:Date(timeIntervalSince1970:Double($0))) }
+        tasks[0].done = true
+        tasks[1].notes = "privato"
+        tasks[1].subject = "Storia"
+        let pending = WidgetSharing.tasks(Array(tasks.reversed()))
+        XCTAssertEqual(pending.count,5)
+        XCTAssertEqual(pending.first?.title,"Compito 2")
+        XCTAssertEqual(pending.first?.detail,"Storia")
+        XCTAssertFalse(String(decoding:try JSONEncoder().encode(pending),as:UTF8.self).contains("privato"))
+    }
+
+    func testWidgetReplacesLegacyWeekAndRemovesDisabledSections() throws {
+        let name = "test.widget." + UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { store.removePersistentDomain(forName:name) }
+        store.set(Data([0]),forKey:"week")
+        var state = WidgetSnapshot(theme:"Scuro")
+        state.week = [WeekLesson(day:2,minutes:480,subject:"Italiano")]
+        XCTAssertTrue(WidgetData.replace(state,in:store))
+        XCTAssertNil(store.object(forKey:"week"))
+        XCTAssertEqual(WidgetData.read(from:store),state)
+        XCTAssertFalse(WidgetData.replace(state,in:store))
+        XCTAssertNil(state.items(for:.agenda,at:.now))
+        state.agenda = []
+        state.week = nil
+        XCTAssertTrue(WidgetData.replace(state,in:store))
+        XCTAssertNil(WidgetData.read(from:store)?.week)
+        XCTAssertEqual(WidgetData.read(from:store)?.agenda,[])
+        XCTAssertTrue(WidgetData.replace(nil,in:store))
+        XCTAssertNil(WidgetData.read(from:store))
+        XCTAssertFalse(WidgetData.replace(state,in:nil))
+    }
+
+    func testWidgetTimelineDropsPastEventsAndKeepsReminders() throws {
+        let start = WidgetData.calendar.startOfDay(for:.now)
+        let event = WidgetItem(title:"Evento",date:start.addingTimeInterval(600),end:start.addingTimeInterval(1200))
+        let reminder = WidgetItem(title:"Promemoria",date:start.addingTimeInterval(600),reminder:true)
+        var state = WidgetSnapshot()
+        state.agenda = [event,reminder]
+        let dates = state.timelineDates(from:start,for:.agenda)
+        XCTAssertEqual(dates.count,4)
+        XCTAssertEqual(dates[1],event.date)
+        XCTAssertEqual(dates[2],event.end)
+        XCTAssertEqual(dates.last,WidgetData.calendar.date(byAdding:.day,value:1,to:start))
+        XCTAssertEqual(state.items(for:.agenda,at:try XCTUnwrap(event.end)),[reminder])
+        XCTAssertEqual(event.destination(in:.agenda).host,"agenda")
+        XCTAssertEqual(reminder.destination(in:.agenda).host,"promemoria")
+    }
+
+    func testWidgetTimetableAcrossWeekendAndDaylightSaving() throws {
+        let c = WidgetData.calendar
+        let friday = try XCTUnwrap(c.date(from:DateComponents(year:2026,month:3,day:27,hour:15)))
+        let week = [WeekLesson(day:2,minutes:540,subject:"Storia"),WeekLesson(day:2,minutes:480,subject:"Fisica")]
+        let (date, rows) = try XCTUnwrap(WidgetData.next(friday,week:week))
+        XCTAssertEqual(c.component(.day,from:date),30)
+        XCTAssertEqual(c.component(.hour,from:date),0)
+        XCTAssertEqual(rows.map(\.subject),["Fisica","Storia"])
+        XCTAssertNil(WidgetData.next(friday,week:[]))
+    }
+
+    @MainActor func testWidgetCircularLinksOnlyResolveSharedSources() throws {
+        let source = try XCTUnwrap(URL(string:"https://scuola.example/avviso?a=1&b=2"))
+        let item = Bulletin(url:source,title:"42 – Museo",published:"2026-03-28",description:"privato",
+                            body:"privato",revision:"",attachments:[])
+        var state = WidgetSnapshot()
+        state.circulars = WidgetSharing.circulars([try SavedBulletin(item)])
+        let row = try XCTUnwrap(state.circulars?.first)
+        XCTAssertEqual(row.detail,"28 marzo 2026")
+        XCTAssertFalse(String(decoding:try JSONEncoder().encode(state),as:UTF8.self).contains("privato"))
+        let url = row.destination(in:.circulars)
+        XCTAssertEqual(state.circularSource(for:url),source.absoluteString)
+        XCTAssertNil(state.circularSource(for:WidgetSection.books.url))
+        XCTAssertNil(WidgetSnapshot().circularSource(for:url))
+    }
+
     @MainActor func testWelcomeUsesLongVersionOnlyOnFirstOpening() throws {
         let account = try LocalAccount(email:"",details:ProfileDetails(firstName:"Test"))
         XCTAssertEqual(WelcomeStyle.opening(shown:false,notice:0,state:.registration),.first)

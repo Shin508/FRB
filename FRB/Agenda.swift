@@ -33,6 +33,7 @@ extension SchoolTime {
     var owned: Set<String> { Set(UserDefaults.standard.stringArray(forKey:"ownedEvents") ?? []) }
     func remember(_ id: String) { UserDefaults.standard.set(Array(owned.union([id])),forKey:"ownedEvents") }
     private var revision = 0
+    private var reloadID = 0
 
     func connected(_ kind: NativeKind) -> Bool {
         let type: EKEntityType = kind == .event ? .event : .reminder
@@ -62,6 +63,8 @@ extension SchoolTime {
         UserDefaults.standard.set(true, forKey: "agenda." + kind.rawValue)
     }
     func reload() async {
+        reloadID += 1
+        let request = reloadID
         let current = revision
         let today = SchoolTime.calendar.startOfDay(for:.now)
         if connected(.event) {
@@ -77,7 +80,7 @@ extension SchoolTime {
             let results: [EKReminder] = await withCheckedContinuation { continuation in
                 store.fetchReminders(matching:predicate) { results in continuation.resume(returning:results ?? []) }
             }
-            if current == revision && connected(.reminder) { reminders = results }
+            if request == reloadID && current == revision && connected(.reminder) { reminders = results }
         } else { reminders = [] }
     }
 }
@@ -137,7 +140,6 @@ struct AgendaView: View {
         }.navigationTitle("Agenda").toolbar { Button("Aggiungi",systemImage:"plus") { new = true } }
         .sheet(isPresented:$new) { NavigationStack { NativeEditor(kind:kind,title:"",date:.now,notes:"") } }
         .task { await agenda.reload() }
-        .onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in Task { await agenda.reload() } }
     }
     func eventRow(_ event:EKEvent) -> some View {
         VStack(alignment:.leading) { Text(event.title ?? "Evento"); Text(event.startDate.formatted()).font(.caption).foregroundStyle(.secondary) }

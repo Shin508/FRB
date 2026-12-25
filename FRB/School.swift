@@ -1,6 +1,21 @@
 import SwiftUI
 import SwiftData
 
+enum SchoolRoute: String, Hashable {
+    case agenda, promemoria, attivita, raccolte, orario, widget
+
+    @MainActor @ViewBuilder var destination: some View {
+        switch self {
+        case .agenda: AgendaView()
+        case .promemoria: AgendaView(kind:.reminder)
+        case .attivita: StudyPlan()
+        case .raccolte: BooksView()
+        case .orario: Timetable()
+        case .widget: WidgetSettings()
+        }
+    }
+}
+
 struct SchoolView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.tourStep) private var tour

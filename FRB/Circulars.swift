@@ -190,6 +190,7 @@ final class SchoolRSS: NSObject, XMLParserDelegate {
                     }
                 }
                 try db.save()
+                if !fresh.isEmpty { WidgetSharing.refreshCirculars(db) }
                 await notify(fresh)
                 guard current == generation else { return }
                 if UIApplication.shared.applicationState == .active {

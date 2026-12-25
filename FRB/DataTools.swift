@@ -3,7 +3,6 @@ import SwiftData
 import UniformTypeIdentifiers
 import UserNotifications
 import BackgroundTasks
-import WidgetKit
 
 struct DataExport: FileDocument {
     static var readableContentTypes:[UTType] { [.json] }
@@ -95,8 +94,7 @@ enum LocalData {
             try db.delete(model:SchoolFile.self)
             try db.delete(model:ChatLine.self)
         }
-        WidgetData.defaults?.removeObject(forKey: "week")
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetSharing.erase()
         try Vault.remove("stefy-ai-profile")
         NotificationCenter.default.post(name: .stefyMemoryErased, object: nil)
     }

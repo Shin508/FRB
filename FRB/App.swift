@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 import LocalAuthentication
-import WidgetKit
+import EventKit
 import AppIntents
 
 @main struct FRBApp: App {
@@ -100,11 +100,9 @@ struct AppGate: View {
             if phase != .active { Color(uiColor:.systemBackground).ignoresSafeArea() }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .onAppear {
-            if !UserDefaults.standard.bool(forKey: "shareWeek"), WidgetData.defaults?.data(forKey: "week") != nil {
-                WidgetData.defaults?.removeObject(forKey: "week")
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+        .onChange(of:session.state,initial:true) { _, state in
+            if case .active = state, !lock, notice == PrivacyNotice.version { return }
+            WidgetSharing.publish(nil)
         }
         .onReceive(NotificationCenter.default.publisher(for: .lockFRB)) { _ in
             unlocked = false
@@ -135,7 +133,7 @@ struct AppGate: View {
             }
         }
         .onChange(of:lock) { _,value in
-            if value { WidgetData.defaults?.removeObject(forKey:"week"); WidgetCenter.shared.reloadAllTimelines() }
+            if value { WidgetSharing.publish(nil) }
         }
     }
 
@@ -281,12 +279,8 @@ private struct WelcomeAnimation: View {
                         .font(.system(size:compact ? 30 : 36,weight:.bold))
                         .lineLimit(1).minimumScaleFactor(0.55).foregroundStyle(.white)
                         .padding(.horizontal,24)
-                    HStack(spacing:0) {
-                        Color(red:0,green:0.60,blue:0.31)
-                        Color.white
-                        FRBStyle.wine
-                    }
-                    .frame(width:84,height:4).clipShape(Capsule())
+                    SchoolTricolor()
+                    .frame(width:84,height:4)
                     .opacity(revealed ? 1 : 0)
                     .scaleEffect(x:revealed || still ? 1 : 0.92,y:1)
                     .animation(FRBStyle.arrival.delay(0.08),value:revealed)
@@ -325,7 +319,7 @@ struct RootTabs: View {
     @State private var targets = TourTargets()
     @State private var selectedTab = 0
     private var tab: Int { tour?.tab ?? selectedTab }
-    @State private var schoolPath: [String] = []
+    @State private var schoolPath: [SchoolRoute] = []
     @AppStorage("openGmail") private var openGmail = false
     @AppStorage("openCircular") var open = ""
     @AppStorage("openAssistant") var assistant = false
@@ -339,7 +333,6 @@ struct RootTabs: View {
     @Query var books:[CollectionBook]
     @AppStorage("studyAlerts") var studyAlerts = false
     @AppStorage("advance") var advance = 30
-    @AppStorage("lock") var privateMode = false
 
     init(pendingRoute: Binding<URL?>, tour: TourStep?) {
         _pendingRoute = pendingRoute
@@ -354,8 +347,6 @@ struct RootTabs: View {
             return StudyAlert(id:book.alertID,title:book.title,date:date)
         }
     }
-    @AppStorage("shareWeek") private var shareWeek = false
-    var snapshot: [WeekLesson] { privateMode || !shareWeek ? [] : lessons.map { WeekLesson(day:$0.day,minutes:$0.start,subject:$0.subject) } }
     var body: some View {
         if let tour {
             tabs
@@ -374,13 +365,20 @@ struct RootTabs: View {
             NavigationStack { Dashboard() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house.fill") }.tag(0)
             NavigationStack { CircularsView() }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text.fill") }.tag(1)
             NavigationStack { GmailView() }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope.fill") }.tag(2)
-            NavigationStack(path:$schoolPath) { SchoolView().navigationDestination(for:String.self) { _ in AgendaView() } }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
+            NavigationStack(path:$schoolPath) {
+                SchoolView().navigationDestination(for:SchoolRoute.self) { $0.destination.id($0) }
+            }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
             NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right.fill") }.tag(4)
         }.tint(FRBStyle.blue)
     }
 
     private var interactiveTabs: some View {
         tabs
+        .background { WidgetPublisher(lessons:lessons,tasks:tasks,books:books) }
+        .onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in
+            guard phase == .active, !FRBApp.testing else { return }
+            Task { await agenda.reload() }
+        }
         .onChange(of:open,initial:true) { _,value in if !value.isEmpty { selectedTab = 1 } }
         .onChange(of:assistant,initial:true) { _,value in if value { selectedTab = 4; assistant = false } }
         .onChange(of:includeContext) { _,enabled in
@@ -395,13 +393,14 @@ struct RootTabs: View {
         } }
         .onChange(of:pendingRoute,initial:true) { _,url in
             guard let url else { return }
-            if url.host == "agenda" { schoolPath = ["agenda"]; selectedTab = 3 }
-            else { selectedTab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0 }
-            pendingRoute = nil
-        }.onChange(of:snapshot,initial:true) { _,value in
-            if let shared = WidgetData.defaults, let data = try? JSONEncoder().encode(value), shared.data(forKey:"week") != data {
-                shared.set(data,forKey:"week"); WidgetCenter.shared.reloadTimelines(ofKind:"StefyWeek")
+            if let route = SchoolRoute(rawValue:url.host ?? "") {
+                schoolPath = [route]
+                selectedTab = 3
+            } else {
+                if url.host == "circolari", let source = WidgetData.read()?.circularSource(for:url) { open = source }
+                selectedTab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0
             }
+            pendingRoute = nil
         }.task(id:phase) {
             #if DEBUG
             if FRBApp.testing && ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") {
@@ -535,7 +534,8 @@ struct ReadLessons:AppIntent {
     static var title:LocalizedStringResource = "Leggi le prossime lezioni"
     static var authenticationPolicy:IntentAuthenticationPolicy = .requiresAuthentication
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard UserDefaults.standard.bool(forKey:"shareWeek"), !UserDefaults.standard.bool(forKey:"lock"),let (date,lessons) = WidgetData.next(.now) else {
+        guard UserDefaults.standard.bool(forKey:"shareWeek"), !UserDefaults.standard.bool(forKey:"lock"),
+              let week = WidgetData.read()?.week, let (date,lessons) = WidgetData.next(.now,week:week) else {
             return .result(dialog:"Apri Francesco Redi per consultare o configurare l’orario.")
         }
         let day = SchoolTime.weekdays[SchoolTime.calendar.component(.weekday,from:date)-1]

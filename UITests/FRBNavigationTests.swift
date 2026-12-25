@@ -1,6 +1,20 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    func testWidgetLinksOpenSchoolSections() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:15))
+        for (host, title) in [("widget","Widget e Siri"),("raccolte","Raccolte"),("circolari","Circolari"),
+                              ("attivita","Attività"),("orario","Orario"),("promemoria","Agenda")] {
+            app.open(URL(string:"stefy://" + host)!)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:10),host)
+        }
+        XCTAssertTrue(app.segmentedControls.buttons["Promemoria"].isSelected)
+        app.open(URL(string:"stefy://agenda")!)
+        XCTAssertTrue(app.segmentedControls.buttons["Evento"].waitForExistence(timeout:10))
+        XCTAssertTrue(app.segmentedControls.buttons["Evento"].isSelected)
+    }
+
     func testWelcomeReturnsToTheOpenProfile() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest","-FRBWelcomeTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]

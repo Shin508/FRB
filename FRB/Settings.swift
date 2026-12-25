@@ -33,6 +33,7 @@ struct SettingsView:View {
                     ForEach(["Automatico","Chiaro","Scuro"],id:\.self) { Text($0) }
                 } label: { SettingsLabel("Aspetto","circle.lefthalf.filled") }
                 NavigationLink { DashboardSettings() } label: { SettingsLabel("Personalizza Oggi","house.fill") }
+                NavigationLink { WidgetSettings() } label: { SettingsLabel("Widget e Siri","rectangle.grid.2x2.fill") }
                 NavigationLink { NotificationSettings() } label: { SettingsLabel("Notifiche","bell.fill") }
             }
             Section("Dati e servizi") {
@@ -239,13 +240,61 @@ private struct SideloadNotificationSetup: View {
     }
 }
 
+struct WidgetSettings: View {
+    @EnvironmentObject private var agenda: Agenda
+    @EnvironmentObject private var account: AccountSession
+    @AppStorage("lock") private var locked = false
+    @AppStorage("widgetBooks") private var books = false
+    @AppStorage("widgetCirculars") private var circulars = false
+    @AppStorage("widgetPersonal") private var personal = false
+    @AppStorage("widgetAgenda") private var appointments = false
+    @AppStorage("widgetTasks") private var tasks = false
+    @AppStorage("shareWeek") private var week = false
+
+    var body: some View {
+        Form {
+            Section {
+                if locked {
+                    Label("Il blocco di FRB sospende i widget e Siri. Puoi gestirlo in Privacy e assistente.",systemImage:"lock.fill")
+                } else if WidgetData.defaults == nil {
+                    Label("Gruppo condiviso non disponibile. La firma deve includere lo stesso App Group per FRB e per i widget.",systemImage:"exclamationmark.triangle")
+                }
+                Text("Attiva le sezioni che vuoi vedere. Sulla schermata Home tieni premuto uno spazio vuoto, scegli Aggiungi widget e cerca Francesco Redi.")
+            }
+            Section {
+                Toggle(isOn:$books) { SettingsLabel("Raccolte di classe","person.2.fill") }
+                Toggle(isOn:$circulars) { SettingsLabel("Ultime circolari","doc.text.fill") }
+                if circulars, let student = account.student {
+                    Toggle("Solo per il mio profilo",isOn:$personal)
+                    if personal { Text(student.label).font(.footnote).foregroundStyle(.secondary) }
+                }
+            } header: { Text("Vita di classe") } footer: {
+                Text("Per il widget Circolari e raccolte attiva entrambe le voci. Delle raccolte si vedono titolo, scadenza, tipo e conteggi, senza nominativi né importi.")
+            }.disabled(locked)
+            Section {
+                Toggle(isOn:$appointments) { SettingsLabel("Agenda","calendar.badge.clock") }
+                if appointments && !agenda.connected(.event) && !agenda.connected(.reminder) {
+                    NavigationLink("Collega Calendario o Promemoria") { AgendaView() }
+                }
+                Toggle(isOn:$tasks) { SettingsLabel("Attività","checklist") }
+                Toggle(isOn:$week) { SettingsLabel("Orario e Siri","clock.fill") }
+            } header: { Text("La giornata") } footer: {
+                Text("Agenda usa gli appuntamenti e i promemoria visibili in FRB. Siri legge solo giorno, ora e materia delle prossime lezioni.")
+            }.disabled(locked)
+            Section("Visibilità") {
+                Text("Titoli, materie e orari delle sezioni attive possono apparire anche sulla schermata di blocco. Le note restano nell’app. Se disattivi una voce, FRB elimina la copia condivisa e chiede a iOS di aggiornare i widget.")
+                    .font(.footnote)
+            }
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Widget e Siri")
+    }
+}
+
 struct PrivacySettings: View {
     @EnvironmentObject private var agenda: Agenda
     @AppStorage("lock") var lock = false
     @AppStorage("stefyLocalContext") var context = false
     @AppStorage("retain") var retain = 0
     @AppStorage("autoCirculars") private var autoCirculars = true
-    @AppStorage("shareWeek") private var shareWeek = false
     @AppStorage("aiEnabled") private var aiEnabled = false
     @AppStorage("stefyRecall") var recall = false
     @State var profile = ""
@@ -257,9 +306,7 @@ struct PrivacySettings: View {
             Section("Sul dispositivo") {
                 Toggle("Aggiorna automaticamente le circolari", isOn: $autoCirculars)
                 Text("Con classe, indirizzo o sede nel profilo, FRB controlla prima le ultime 20 circolari e poi recupera i testi dell’anno su Wi-Fi mentre usi l’app.").font(.footnote)
-                Toggle("Mostra l’orario nel widget e con Siri", isOn: $shareWeek).disabled(lock)
-                Text("Condivide giorno, ora e materia. L’orario può essere visibile sulla schermata di blocco. Il blocco di FRB sospende questa funzione.")
-                    .font(.footnote)
+                NavigationLink("Widget e Siri") { WidgetSettings() }
                 if agenda.connected(.event) || agenda.connected(.reminder) {
                     Button("Scollega Calendario e Promemoria") { agenda.disconnectAll() }
                 }
@@ -317,7 +364,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 3
+    nonisolated static let version = 4
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -331,6 +378,7 @@ struct PrivacyNotice: View {
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Cosa resta sul dispositivo") {
+                Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi.")
                 Text("Profilo, foto ritagliata, orario, attività, raccolte, documenti e circolari servono a organizzare la scuola. Restano fino alla cancellazione e possono rientrare nei backup di iOS. Le credenziali sono nel Portachiavi.")
                 Text("Usa sigle o totali nelle raccolte. Evita dati sensibili o di compagni e docenti se non sei autorizzato. Elimina i dati quando non servono più.")
                 Text("Il profilo locale non verifica la tua identità. Per proteggere i dati attiva il blocco con il codice del dispositivo o la biometria di iOS.")
@@ -352,7 +400,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 3 · 23 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 4 · 25 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")
