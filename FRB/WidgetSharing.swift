@@ -6,11 +6,21 @@ import WidgetKit
 @MainActor
 enum WidgetSharing {
     static let switches = ["shareWeek", "widgetBooks", "widgetCirculars", "widgetPersonal", "widgetAgenda", "widgetTasks"]
+    static let reload = Notification.Name("FRBReloadWidgets")
 
-    static func publish(_ snapshot: WidgetSnapshot?) {
+    static func publish(_ snapshot: WidgetSnapshot?, force: Bool = false) {
         guard !FRBApp.testing else { return }
         let locked = UserDefaults.standard.bool(forKey:"lock")
-        if WidgetData.replace(locked ? nil : snapshot) {
+        guard let id = WidgetData.groupID else { return }
+        let legacy = UserDefaults(suiteName:id).map { WidgetData.removeLegacyCopies(from:$0) } ?? false
+        do {
+            let changed = try WidgetData.replace(locked ? nil : snapshot)
+            UserDefaults.standard.removeObject(forKey:"widgetWriteFailed")
+            if changed || legacy || force { WidgetCenter.shared.reloadAllTimelines() }
+        } catch {
+            // Una copia precedente può contenere dati non più autorizzati.
+            _ = try? WidgetData.replace(nil)
+            UserDefaults.standard.set(true,forKey:"widgetWriteFailed")
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
@@ -113,7 +123,7 @@ struct WidgetPublisher: View {
                 let matches = filtered && account.student == sync.student ? Array(sync.included) : []
                 WidgetCirculars(snapshot:snapshot, sources:filtered ? matches : nil)
             } else {
-                Color.clear.onChange(of:snapshot,initial:true) { _, value in WidgetSharing.publish(value) }
+                WidgetWriter(snapshot:snapshot)
             }
         }
     }
@@ -137,6 +147,18 @@ private struct WidgetCirculars: View {
     var body: some View {
         var value = snapshot
         value.circulars = WidgetSharing.circulars(rows)
-        return Color.clear.onChange(of:value,initial:true) { _, next in WidgetSharing.publish(next) }
+        return WidgetWriter(snapshot:value)
+    }
+}
+
+private struct WidgetWriter: View {
+    let snapshot: WidgetSnapshot
+
+    var body: some View {
+        Color.clear
+            .onChange(of:snapshot,initial:true) { _, value in WidgetSharing.publish(value) }
+            .onReceive(NotificationCenter.default.publisher(for:WidgetSharing.reload)) { _ in
+                WidgetSharing.publish(snapshot,force:true)
+            }
     }
 }

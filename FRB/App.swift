@@ -44,14 +44,13 @@ enum WelcomeStyle {
         !shown && notice == 0 && state == .registration ? .first : .returning
     }
 
-    // Millisecondi prima del movimento, del titolo e della dissolvenza finale.
-    func timing(still: Bool) -> (start: Int, reveal: Int, hold: Int) {
-        switch (self, still) {
-        case (.first, false): (200, 500, 1500)
-        case (.returning, false): (100, 250, 550)
-        case (.first, true): (150, 150, 700)
-        case (.returning, true): (100, 150, 300)
-        }
+    // Riduci movimento cambia gli effetti, a parità di durata totale.
+    func timing(still: Bool) -> (start: Int, reveal: Int, hold: Int, fade: Int) {
+        let total = self == .first ? 4000 : 2800
+        let start = self == .first ? 300 : 180
+        let reveal = still ? 250 : (self == .first ? 850 : 600)
+        let fade = still ? 250 : 400
+        return (start, reveal, total - start - reveal - fade, fade)
     }
 }
 
@@ -297,15 +296,15 @@ private struct WelcomeAnimation: View {
             let timing = style.timing(still:still)
             do {
                 try await Task.sleep(for:.milliseconds(timing.start))
-                let duration = style == .first ? 0.5 : 0.3
+                let duration = Double(timing.reveal) / 1000
                 withAnimation(still ? .easeOut(duration:0.2) : .timingCurve(0.77,0,0.175,1,duration:duration)) {
                     opened = true
                 }
                 try await Task.sleep(for:.milliseconds(timing.reveal))
-                withAnimation(FRBStyle.arrival) { revealed = true }
+                withAnimation(still ? .easeOut(duration:0.25) : .easeOut(duration:0.5)) { revealed = true }
                 try await Task.sleep(for:.milliseconds(timing.hold))
-                withAnimation(.timingCurve(0.23,1,0.32,1,duration:0.2)) { fading = true }
-                try await Task.sleep(for:.milliseconds(200))
+                withAnimation(.timingCurve(0.23,1,0.32,1,duration:Double(timing.fade) / 1000)) { fading = true }
+                try await Task.sleep(for:.milliseconds(timing.fade))
                 try Task.checkCancellation()
                 finish()
             } catch { return }
@@ -397,7 +396,9 @@ struct RootTabs: View {
                 schoolPath = [route]
                 selectedTab = 3
             } else {
-                if url.host == "circolari", let source = WidgetData.read()?.circularSource(for:url) { open = source }
+                if url.host == "circolari", let source = (WidgetData.read() ?? WidgetSnapshot()).circularSource(for:url) {
+                    open = source
+                }
                 selectedTab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0
             }
             pendingRoute = nil

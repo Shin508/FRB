@@ -42,28 +42,6 @@ enum Vault {
     }
 }
 
-// Credentials never follow redirects to a different origin.
-final class NoRedirect: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-enum HTTP {
-    static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    static func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-            throw Status(code: (response as? HTTPURLResponse)?.statusCode ?? 0)
-        }
-        return data
-    }
-    struct Status: LocalizedError {
-        let code: Int
-        var errorDescription: String? { "Il servizio ha risposto con il codice HTTP \(code)." }
-    }
-}
-
 enum Server {
     static func request(_ path: String) throws -> URLRequest {
         let base = UserDefaults.standard.string(forKey:"backend") ?? ""

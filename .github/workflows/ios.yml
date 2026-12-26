@@ -37,6 +37,20 @@ jobs:
           mkdir -p build/unsigned/Payload
           ditto build/device/Build/Products/Release-iphoneos/FRB.app build/unsigned/Payload/FRB.app
           cd build/unsigned
+          # Rendi il gruppo visibile ai programmi di rifirma anche senza un team in CI.
+          app=Payload/FRB.app
+          widget="$app/PlugIns/FRBWidget.appex"
+          group=$(plutil -extract FRBAppGroup raw "$app/Info.plist")
+          test "$group" = "$(plutil -extract FRBAppGroup raw "$widget/Info.plist")"
+          [[ "$group" == group.?* ]]
+          cp ../../Widget/Widget.entitlements groups.plist
+          /usr/libexec/PlistBuddy -c "Set :com.apple.security.application-groups:0 $group" groups.plist
+          for bundle in "$widget" "$app"; do
+            codesign --force --sign - --timestamp=none --entitlements groups.plist "$bundle"
+            codesign --verify --strict "$bundle"
+            codesign --display --entitlements - --xml "$bundle" > signed.plist
+            test "$group" = "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' signed.plist)"
+          done
           ditto -c -k --keepParent Payload FRB-da-firmare.ipa
       - uses: actions/upload-artifact@v4
         with:

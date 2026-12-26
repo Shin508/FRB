@@ -3,15 +3,17 @@ import WidgetKit
 
 struct SchoolPanel {
     let section: WidgetSection
+    let publicFeed: Bool
     let items: [WidgetItem]
     let message: String
     let url: URL
 
-    init(_ section: WidgetSection, snapshot: WidgetSnapshot, at date: Date) {
+    init(_ section: WidgetSection, snapshot: WidgetSnapshot, at date: Date, publicFeed: Bool = false) {
         self.section = section
+        self.publicFeed = publicFeed
         guard let rows = snapshot.items(for:section, at:date) else {
             items = []
-            message = "Tocca per attivare"
+            message = WidgetData.groupID == nil ? "Verifica la firma" : "Tocca per attivare"
             url = WidgetSection.settings
             return
         }
@@ -19,7 +21,9 @@ struct SchoolPanel {
         url = section.url
         switch section {
         case .books: message = "Nessuna raccolta aperta"
-        case .circulars: message = snapshot.filtered ? "Nessun avviso per il profilo" : "Aggiorna le circolari"
+        case .circulars:
+            if publicFeed { message = "Sito non disponibile" }
+            else { message = snapshot.filtered ? "Nessun avviso per il profilo" : "Aggiorna le circolari" }
         case .tasks: message = "Nessuna attività da finire"
         case .week: message = "Aggiungi le tue lezioni"
         case .agenda: message = snapshot.agendaConnected ? "Nessun impegno" : "Collega la tua agenda"
@@ -39,22 +43,66 @@ struct SchoolEntry: TimelineEntry {
 private struct SchoolProvider: TimelineProvider {
     let section: WidgetSection
     let combined: Bool
+    let publicFeed: Bool
 
     private func entry(_ data: WidgetSnapshot, at date: Date) -> SchoolEntry {
-        SchoolEntry(date:date, theme:data.theme, primary:SchoolPanel(section,snapshot:data,at:date),
+        SchoolEntry(date:date, theme:data.theme, primary:SchoolPanel(section,snapshot:data,at:date,publicFeed:publicFeed),
                     secondary:combined ? SchoolPanel(.books,snapshot:data,at:date) : nil)
     }
 
     func placeholder(in context: Context) -> SchoolEntry { sample() }
 
     func getSnapshot(in context: Context, completion: @escaping (SchoolEntry) -> Void) {
-        completion(context.isPreview ? sample() : entry(WidgetData.read() ?? WidgetSnapshot(),at:.now))
+        if context.isPreview { completion(sample()) }
+        else if publicFeed { completion(entry(publicSnapshot(),at:.now)) }
+        else { completion(entry(WidgetData.read() ?? WidgetSnapshot(),at:.now)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SchoolEntry>) -> Void) {
-        let data = WidgetData.read() ?? WidgetSnapshot()
+        if publicFeed {
+            Task {
+                let now = Date.now
+                let cached = PublicCache.read()
+                if now.timeIntervalSince(cached?.date ?? .distantPast) >= 1200,
+                   let articles = try? await SchoolRSS.latest() {
+                    let rows = articles.prefix(WidgetSnapshot.limit).map {
+                        WidgetItem(title:String($0.title.prefix(160)),detail:$0.published,source:$0.url.absoluteString,publicFeed:true)
+                    }
+                    PublicCache(date:now,items:rows).save()
+                }
+                let value = entry(publicSnapshot(),at:now)
+                completion(Timeline(entries:[value],policy:.after(now.addingTimeInterval(1800))))
+            }
+            return
+        }
+        let data = WidgetData.read(confirm:true) ?? WidgetSnapshot()
         let dates = data.timelineDates(from:.now, for:combined ? .books : section)
         completion(Timeline(entries:dates.map { entry(data,at:$0) },policy:.atEnd))
+    }
+
+    private struct PublicCache: Codable {
+        let date: Date
+        let items: [WidgetItem]
+        private static let key = "FRB.publicRSS"
+
+        static func read() -> Self? {
+            guard let data = UserDefaults.standard.data(forKey:key) else { return nil }
+            return try? JSONDecoder().decode(Self.self,from:data)
+        }
+
+        func save() {
+            if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data,forKey:Self.key) }
+        }
+    }
+
+    private func publicSnapshot() -> WidgetSnapshot {
+        var data = WidgetSnapshot(theme:WidgetData.read()?.theme ?? "Automatico")
+        if let cache = PublicCache.read(), Date.now.timeIntervalSince(cache.date) < 86400 {
+            data.circulars = cache.items
+        } else {
+            data.circulars = []
+        }
+        return data
     }
 
     // Le anteprime della galleria usano solo esempi, anche se la condivisione è attiva.
@@ -90,8 +138,8 @@ private struct SchoolProvider: TimelineProvider {
 }
 
 @MainActor private func configuration(_ section: WidgetSection, kind: String, name: LocalizedStringKey,
-                           description: LocalizedStringKey, combined: Bool = false) -> some WidgetConfiguration {
-    StaticConfiguration(kind:kind,provider:SchoolProvider(section:section,combined:combined)) {
+                           description: LocalizedStringKey, combined: Bool = false, publicFeed: Bool = false) -> some WidgetConfiguration {
+    StaticConfiguration(kind:kind,provider:SchoolProvider(section:section,combined:combined,publicFeed:publicFeed)) {
         SchoolCard(entry:$0)
     }
     .configurationDisplayName(name)
@@ -137,11 +185,19 @@ private struct LessonsWidget: Widget {
     }
 }
 
+private struct PublicCircularsWidget: Widget {
+    var body: some WidgetConfiguration {
+        configuration(.circulars,kind:"FRBPublicFeed",name:"Circolari dal sito",
+                      description:"Legge il sito della scuola anche senza gruppo condiviso. Mostra gli avvisi pubblici senza filtro.",publicFeed:true)
+    }
+}
+
 private struct DayWidgets: WidgetBundle {
     var body: some Widget {
         AgendaWidget()
         TasksWidget()
         LessonsWidget()
+        PublicCircularsWidget()
     }
 }
 

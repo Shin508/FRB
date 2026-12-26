@@ -20,7 +20,7 @@ Riferimenti per la verifica con l’istituto — [GDPR, in particolare artt. 2, 
 
 ## Stato della consegna
 
-Il pacchetto contiene un progetto Xcode apribile, sei widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions) compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
+Il pacchetto contiene un progetto Xcode apribile, sette widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions) compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
 
 ### Verifiche eseguite il 6 dicembre 2026
 
@@ -35,7 +35,7 @@ Il pacchetto contiene un progetto Xcode apribile, sei widget, le suite XCTest e 
 
 1. Estrai lo ZIP e apri FRB.xcodeproj su un Mac con Xcode 16 o successivo e un runtime simulatore iOS 17 o successivo. Xcode 26 con SDK iOS 26 abilita anche il codice per le superfici Liquid Glass.
 2. Seleziona lo schema condiviso FRB e un simulatore iPhone. Usa Product → Test per le suite e Product → Run per aprire l’app.
-3. Alla prima apertura il benvenuto con logo, archi blu, nome della scuola e tricolore dura circa 2,4 secondi. Agli avvii successivi e al rientro dallo sfondo dura circa 1,1 secondi, con il marchio più piccolo. Con Riduci movimento o risparmio energetico resta una dissolvenza. Dopo il benvenuto crea il profilo e segui la guida o scegli **Salta**. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
+3. Alla prima apertura il benvenuto con logo, archi blu, nome della scuola e tricolore dura 4 secondi. Agli avvii successivi e al rientro dallo sfondo dura circa 2,8 secondi, con il marchio più piccolo. Con Riduci movimento o risparmio energetico resta una dissolvenza della stessa durata complessiva. Dopo il benvenuto crea il profilo e segui la guida o scegli **Salta**. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
 4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
 
 ## Widget su iPhone
@@ -52,6 +52,13 @@ Il pacchetto contiene un progetto Xcode apribile, sei widget, le suite XCTest e 
 | Agenda | Eventi dei calendari visibili e promemoria incompleti collegati da Scuola → Agenda. |
 | Attività | Compiti e verifiche da finire, in ordine di scadenza. |
 | Prossime lezioni | Primo giorno con lezioni a partire da domani. L’opzione abilita anche la lettura delle lezioni con Siri. |
+| Circolari dal sito | Legge il feed pubblico direttamente dalla scuola, anche quando manca il gruppo condiviso. Funziona senza il filtro del profilo e resta attivo con il blocco di FRB. Per interrompere le richieste rimuovi il widget. |
+
+### Sincronizzazione dopo la rifirma
+
+Installa la versione 2.1 mantenendo l’estensione **FRBWidget** e il gruppo condiviso. Apri FRB, prosegui dopo l’informativa, attiva le sezioni in **Widget e Siri** e aggiungi i widget alla Home. Il widget delle lezioni già presente continua a mostrare l’orario. Per le circolari scegli una nuova voce nella galleria.
+
+**Sincronizza ora** rilegge l’agenda e aggiorna le circolari se attive, quindi chiede il ricaricamento dei widget. La data di lettura compare dopo che l’estensione ha letto la copia corrente. Una firma che rimuove il gruppo impedisce lo scambio dei dati personali. Se non riesci a mantenerlo, usa **Circolari dal sito**. Il widget conserva i titoli pubblici con data e collegamento, riprova dopo circa mezz’ora e mostra la copia precedente per un massimo di un giorno in caso di errore.
 
 FRB aggiorna la copia locale quando cambiano i dati nell’app. Il controllo RSS in background aggiorna anche le circolari senza filtro. Per aggiornare il filtro del profilo o rileggere i dati e i permessi Apple riapri FRB. WidgetKit decide i tempi di visualizzazione. Se la copia non è disponibile dopo la rifirma, controlla che l’IPA mantenga l’estensione e lo stesso App Group autorizzato per entrambi i target.
 
@@ -103,7 +110,7 @@ Per fermare entrambi i controlli esegui **disattivaFRB** nell’editor Google. P
 
 1. In Xcode → Settings → Accounts accedi al tuo account Apple sul Mac di build. Per il pacchetto con push e widget servono un team abilitato alle relative capability e profili validi per entrambi i target. Per una build di sviluppo registra l’iPhone sul team.
 2. Imposta un bundle ID univoco e un App Group in Config/Signing.xcconfig. Registra il gruppo nel portale Developer. Il bundle del widget deriva da quello dell’app con il suffisso .widget.
-3. In Signing & Capabilities seleziona il medesimo team su FRB e FRBWidget. Verifica Push Notifications sull’app e App Groups su entrambi. L’App Group deve corrispondere al valore di STEFY_APP_GROUP. Le chiavi private e i profili restano sul Mac.
+3. In Signing & Capabilities seleziona il medesimo team su FRB e FRBWidget. Verifica Push Notifications sull’app e App Groups su entrambi. L’App Group deve corrispondere al valore di STEFY_APP_GROUP. Dopo la rifirma FRB riconosce anche le varianti con suffisso indicate in ALTAppGroups e il gruppo associato al nuovo identificatore dell’app, se autorizzati da iOS. Le chiavi private e i profili restano sul Mac.
 4. Dalla radice del progetto, esegui il comando seguente con il Team ID effettivo. Il comando esegue prima i test sul simulatore, archivia per iphoneos ed esporta con Config/ExportOptions.plist.
 
 ```bash
@@ -114,7 +121,7 @@ Il percorso previsto è build/export/FRB.ipa. L’esportazione predefinita usa i
 
 Il workflow .github/workflows/ios.yml può essere avviato manualmente su un repository autorizzato con un runner macOS. Il contenuto di questa cartella, compreso .github, deve trovarsi alla radice del repository. Il workflow esegue i test e compila per iPhone, poi raccoglie il prodotto in una IPA da rifirmare.
 
-Per AltStore o Sideloadly, l’IPA da rifirmare richiede una firma valida per il dispositivo. Verifica dopo la rifirma che l’estensione sia presente e che App Group, bundle ID e ambiente APNs coincidano con quelli concessi dai profili. La disponibilità delle funzioni dipende dalle capability effettivamente autorizzate. Il nome file dell’IPA da solo non garantisce installabilità o funzionamento delle push.
+Il workflow compila senza credenziali Apple e applica una firma ad hoc a estensione e app per rendere visibile la richiesta dell’App Group durante la rifirma. Per AltStore o Sideloadly, l’IPA da rifirmare richiede una firma valida per il dispositivo. Verifica dopo la rifirma che l’estensione sia presente e che App Group, bundle ID e ambiente APNs coincidano con quelli concessi dai profili. La disponibilità delle funzioni dipende dalle capability effettivamente autorizzate. Il nome file dell’IPA da solo non garantisce installabilità o funzionamento delle push.
 
 Guida Apple alla distribuzione sui dispositivi di sviluppo. [Apple Developer](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)
 

@@ -41,21 +41,53 @@ final class FRBTests: XCTestCase {
         let store = try XCTUnwrap(UserDefaults(suiteName:name))
         defer { store.removePersistentDomain(forName:name) }
         store.set(Data([0]),forKey:"week")
+        store.set(Data([0]),forKey:"FRB.widget.v1")
+        XCTAssertTrue(WidgetData.removeLegacyCopies(from:store))
+        XCTAssertNil(store.object(forKey:"week"))
+        XCTAssertNil(store.object(forKey:"FRB.widget.v1"))
+        let folder = URL.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
         var state = WidgetSnapshot(theme:"Scuro")
         state.week = [WeekLesson(day:2,minutes:480,subject:"Italiano")]
-        XCTAssertTrue(WidgetData.replace(state,in:store))
-        XCTAssertNil(store.object(forKey:"week"))
-        XCTAssertEqual(WidgetData.read(from:store),state)
-        XCTAssertFalse(WidgetData.replace(state,in:store))
+        XCTAssertTrue(try WidgetData.replace(state,in:folder))
+        XCTAssertEqual(WidgetData.read(from:folder),state)
+        XCTAssertNil(WidgetData.lastRead(in:folder))
+        XCTAssertEqual(WidgetData.read(from:folder,confirm:true),state)
+        XCTAssertNotNil(WidgetData.lastRead(in:folder))
+        XCTAssertFalse(try WidgetData.replace(state,in:folder))
         XCTAssertNil(state.items(for:.agenda,at:.now))
         state.agenda = []
         state.week = nil
-        XCTAssertTrue(WidgetData.replace(state,in:store))
-        XCTAssertNil(WidgetData.read(from:store)?.week)
-        XCTAssertEqual(WidgetData.read(from:store)?.agenda,[])
-        XCTAssertTrue(WidgetData.replace(nil,in:store))
-        XCTAssertNil(WidgetData.read(from:store))
-        XCTAssertFalse(WidgetData.replace(state,in:nil))
+        XCTAssertTrue(try WidgetData.replace(state,in:folder))
+        XCTAssertNil(WidgetData.lastRead(in:folder))
+        XCTAssertNil(WidgetData.read(from:folder)?.week)
+        XCTAssertEqual(WidgetData.read(from:folder)?.agenda,[])
+        XCTAssertTrue(try WidgetData.replace(nil,in:folder))
+        XCTAssertNil(WidgetData.read(from:folder))
+        XCTAssertFalse(try WidgetData.replace(state,in:nil))
+    }
+
+    func testWidgetGroupAfterResigning() {
+        let base = "group.it.example.school"
+        let signed = base + ".TEAM"
+        XCTAssertEqual(WidgetData.groupCandidates(original:base,remapped:["group.other",signed,signed],
+                                                   appID:"it.example.school.TEAM"),[base,signed])
+        XCTAssertEqual(WidgetData.groupCandidates(original:base,remapped:[],appID:"it.new.school"),
+                       [base,"group.it.new.school"])
+        XCTAssertTrue(WidgetData.groupCandidates(original:"",remapped:[signed],appID:nil).isEmpty)
+    }
+
+    func testIndependentWidgetOnlyOpensPublicSchoolArticles() {
+        let link = "https://www.isfrancescoredi.edu.it/circolare/42-museo/"
+        let item = WidgetItem(title:"Museo",source:link,publicFeed:true)
+        let empty = WidgetSnapshot()
+        XCTAssertEqual(empty.circularSource(for:item.destination(in:.circulars)),link)
+        for invalid in ["https://example.org/circolare/42/",link+"allegato/",link+"?a=1",
+                        "http://www.isfrancescoredi.edu.it/circolare/42/","https://www.isfrancescoredi.edu.it/"] {
+            let other = WidgetItem(title:"Test",source:invalid,publicFeed:true)
+            XCTAssertNil(empty.circularSource(for:other.destination(in:.circulars)))
+        }
     }
 
     func testWidgetTimelineDropsPastEventsAndKeepsReminders() throws {
@@ -111,7 +143,8 @@ final class FRBTests: XCTestCase {
         for still in [true,false] {
             let first = WelcomeStyle.first.timing(still:still)
             let next = WelcomeStyle.returning.timing(still:still)
-            XCTAssertGreaterThan(first.start + first.reveal + first.hold, still ? 800 : 1340)
+            XCTAssertEqual(first.start + first.reveal + first.hold + first.fade,4000)
+            XCTAssertEqual(next.start + next.reveal + next.hold + next.fade,2800)
             XCTAssertGreaterThan(first.hold,next.hold)
             XCTAssertGreaterThan(next.hold,0)
         }

@@ -3,44 +3,12 @@ import SwiftData
 import Foundation
 import UserNotifications
 
-// Public feed is sufficient for discovery on a phone without a paired monitor.
-final class SchoolRSS: NSObject, XMLParserDelegate {
-    var items: [Bulletin] = []
-    private var fields: [String:String]?
-    private var element = ""
-    private let formatter:DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier:"en_US_POSIX"); f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"; return f
-    }()
-    private let day:DateFormatter = {
-        let value = DateFormatter()
-        value.locale = Locale(identifier:"en_US_POSIX")
-        value.timeZone = SchoolTime.calendar.timeZone
-        value.dateFormat = "yyyy-MM-dd"
-        return value
-    }()
-    func parser(_ parser:XMLParser,didStartElement elementName:String,namespaceURI:String?,qualifiedName:String?,attributes:[String:String] = [:]) {
-        if elementName == "item" { fields = [:] }
-        element = elementName
-    }
-    func parser(_ parser:XMLParser,foundCharacters string:String) { fields?[element,default:""] += string }
-    func parser(_ parser:XMLParser,foundCDATA data:Data) { fields?[element,default:""] += String(decoding:data,as:UTF8.self) }
-    func parser(_ parser:XMLParser,didEndElement elementName:String,namespaceURI:String?,qualifiedName:String?) {
-        element = ""
-        guard elementName == "item",let f = fields else { return }
-        fields = nil
-        guard let u = URL(string:(f["link"] ?? "").trimmingCharacters(in:.whitespacesAndNewlines)),
-              u.scheme == "https",u.host == "www.isfrancescoredi.edu.it",let title = f["title"],
-              let date = formatter.date(from:(f["pubDate"] ?? "").trimmingCharacters(in:.whitespacesAndNewlines)) else { return }
-        let desc = (f["description"] ?? "").replacingOccurrences(of:"<[^>]+>",with:"",options:.regularExpression)
-        items.append(Bulletin(url:u,title:title,published:day.string(from:date),description:desc,body:"",revision:"",attachments:[]))
-    }
+extension SchoolRSS {
     static func fetch() async throws -> [Bulletin] {
-        let req = URLRequest(url:URL(string:"https://www.isfrancescoredi.edu.it/circolare/feed/")!)
-        let data = try await HTTP.send(req)
-        let reader = SchoolRSS(), parser = XMLParser(data:data)
-        parser.delegate = reader
-        guard parser.parse(),!reader.items.isEmpty else { throw FRBError("Feed della scuola non leggibile.") }
-        return reader.items
+        let items = try await latest()
+        return items.map {
+            Bulletin(url:$0.url,title:$0.title,published:$0.published,description:$0.description,body:"",revision:"",attachments:[])
+        }
     }
 }
 

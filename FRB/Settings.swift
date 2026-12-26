@@ -243,6 +243,11 @@ private struct SideloadNotificationSetup: View {
 struct WidgetSettings: View {
     @EnvironmentObject private var agenda: Agenda
     @EnvironmentObject private var account: AccountSession
+    @EnvironmentObject private var sync: CircularSync
+    @Environment(\.modelContext) private var db
+    @AppStorage("widgetWriteFailed") private var failed = false
+    @State private var refreshing = false
+    @State private var requested = false
     @AppStorage("lock") private var locked = false
     @AppStorage("widgetBooks") private var books = false
     @AppStorage("widgetCirculars") private var circulars = false
@@ -250,17 +255,29 @@ struct WidgetSettings: View {
     @AppStorage("widgetAgenda") private var appointments = false
     @AppStorage("widgetTasks") private var tasks = false
     @AppStorage("shareWeek") private var week = false
+    private static let hasExtension: Bool = {
+        guard let plugins = Bundle.main.builtInPlugInsURL,
+              let bundles = try? FileManager.default.contentsOfDirectory(at:plugins,includingPropertiesForKeys:nil) else { return false }
+        return bundles.contains { url in
+            let extensionInfo = Bundle(url:url)?.object(forInfoDictionaryKey:"NSExtension") as? [String:Any]
+            return extensionInfo?["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+        }
+    }()
 
     var body: some View {
         Form {
             Section {
-                if locked {
+                if !Self.hasExtension {
+                    Label("Estensione widget assente. Durante la rifirma mantieni FRBWidget e aggiorna l’app.",systemImage:"exclamationmark.triangle")
+                } else if locked {
                     Label("Il blocco di FRB sospende i widget e Siri. Puoi gestirlo in Privacy e assistente.",systemImage:"lock.fill")
-                } else if WidgetData.defaults == nil {
-                    Label("Gruppo condiviso non disponibile. La firma deve includere lo stesso App Group per FRB e per i widget.",systemImage:"exclamationmark.triangle")
+                } else if WidgetData.groupID == nil {
+                    Label("Gruppo condiviso assente. Per i dati personali conserva l’estensione e lo stesso App Group durante la firma. Puoi usare Circolari dal sito anche senza gruppo.",systemImage:"exclamationmark.triangle")
+                } else {
+                    syncStatus
                 }
                 Text("Attiva le sezioni che vuoi vedere. Sulla schermata Home tieni premuto uno spazio vuoto, scegli Aggiungi widget e cerca Francesco Redi.")
-            }
+            } header: { Text("Sincronizzazione") }
             Section {
                 Toggle(isOn:$books) { SettingsLabel("Raccolte di classe","person.2.fill") }
                 Toggle(isOn:$circulars) { SettingsLabel("Ultime circolari","doc.text.fill") }
@@ -282,10 +299,41 @@ struct WidgetSettings: View {
                 Text("Agenda usa gli appuntamenti e i promemoria visibili in FRB. Siri legge solo giorno, ora e materia delle prossime lezioni.")
             }.disabled(locked)
             Section("Visibilità") {
+                Text("Circolari dal sito è un widget indipendente. Quando lo aggiungi, legge gli avvisi pubblici dal sito della scuola anche con il blocco di FRB. Per interrompere la lettura rimuovilo dalla schermata.").font(.footnote)
                 Text("Titoli, materie e orari delle sezioni attive possono apparire anche sulla schermata di blocco. Le note restano nell’app. Se disattivi una voce, FRB elimina la copia condivisa e chiede a iOS di aggiornare i widget.")
                     .font(.footnote)
             }
         }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Widget e Siri")
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        if failed {
+            Label("Scrittura non riuscita. Riprova con il dispositivo sbloccato.",systemImage:"exclamationmark.triangle")
+        } else {
+            TimelineView(.periodic(from:.now,by:5)) { _ in
+                if let date = WidgetData.lastRead() {
+                    Label("Ultima lettura del widget \(date.formatted(date:.abbreviated,time:.shortened))",
+                          systemImage:"checkmark.circle.fill").foregroundStyle(FRBStyle.success)
+                } else {
+                    Label("In attesa di lettura. Aggiungi un widget di FRB alla Home.",systemImage:"clock")
+                }
+            }.font(.subheadline)
+        }
+        Button {
+            refreshing = true
+            Task {
+                if appointments { await agenda.reload() }
+                if circulars { await sync.refresh(db) }
+                NotificationCenter.default.post(name:WidgetSharing.reload,object:nil)
+                refreshing = false
+                requested = true
+            }
+        } label: {
+            Label(refreshing ? "Aggiornamento…" : "Sincronizza ora",systemImage:"arrow.triangle.2.circlepath")
+        }.disabled(refreshing)
+        if requested {
+            Text("Aggiornamento richiesto a iOS. Se la lettura non arriva, verifica la firma dell’estensione e il gruppo condiviso.").font(.footnote)
+        }
     }
 }
 
@@ -378,7 +426,7 @@ struct PrivacyNotice: View {
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Cosa resta sul dispositivo") {
-                Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi.")
+                Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi. Il widget facoltativo Circolari dal sito legge solo il feed pubblico, anche con il blocco attivo. Il sito riceve la richiesta e l’indirizzo IP.")
                 Text("Profilo, foto ritagliata, orario, attività, raccolte, documenti e circolari servono a organizzare la scuola. Restano fino alla cancellazione e possono rientrare nei backup di iOS. Le credenziali sono nel Portachiavi.")
                 Text("Usa sigle o totali nelle raccolte. Evita dati sensibili o di compagni e docenti se non sei autorizzato. Elimina i dati quando non servono più.")
                 Text("Il profilo locale non verifica la tua identità. Per proteggere i dati attiva il blocco con il codice del dispositivo o la biometria di iOS.")
@@ -400,7 +448,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 4 · 25 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 4 · 26 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")

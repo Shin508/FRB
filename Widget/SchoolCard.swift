@@ -71,6 +71,7 @@ struct SchoolCard: View {
 
     private var title: String {
         if entry.secondary != nil { return small ? "Classe" : "Circolari e raccolte" }
+        if entry.primary.publicFeed { return small ? "Dal sito" : "Circolari dal sito" }
         if entry.primary.section == .week, let day = entry.primary.items.first?.date {
             return WidgetData.calendar.weekdaySymbols[WidgetData.calendar.component(.weekday,from:day)-1].capitalized
         }
