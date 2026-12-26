@@ -12,6 +12,13 @@ import AppIntents
         false
         #endif
     }
+    #if DEBUG
+    // Archivio e domande relative devono condividere lo stesso giorno anche a mezzanotte.
+    static let circularTestDate: Date? = {
+        guard testing, ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") else { return nil }
+        return SchoolTime.calendar.date(from:DateComponents(year:2027,month:3,day:11,hour:12))
+    }()
+    #endif
     @UIApplicationDelegateAdaptor(PushDelegate.self) var delegate
     @StateObject private var account = AccountSession.start()
     @StateObject var agenda = Agenda()
@@ -404,8 +411,8 @@ struct RootTabs: View {
             pendingRoute = nil
         }.task(id:phase) {
             #if DEBUG
-            if FRBApp.testing && ProcessInfo.processInfo.arguments.contains("-FRBCircularTest") {
-                let today = SchoolDay(date:.now)
+            if let reference = FRBApp.circularTestDate {
+                let today = SchoolDay(date:reference)
                 let day = SchoolDay(date:SchoolTime.calendar.date(byAdding:.day,value:1,to:today.date)!)
                 for (id,group,time) in [(42,"triennio ITIS","11:15"),(43,"biennio ITIS","10:10"),
                                         (44,"3C Elettronica","10:35"),(45,"3C Liceo","12:05")] {

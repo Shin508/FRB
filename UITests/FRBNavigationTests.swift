@@ -320,8 +320,9 @@ final class FRBNavigationTests:XCTestCase {
         input.typeText("Domani a che ora usciamo?")
         app.buttons["Invia"].tap()
         let source = app.descendants(matching:.any)["chatCircularSource"].firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout:6))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '11:15 per la 3C'")).firstMatch.exists)
+        guard source.waitForExistence(timeout:15) else { return XCTFail("Manca la fonte della circolare") }
+        let expected = NSPredicate(format:"label CONTAINS '12 marzo 2027' AND label CONTAINS '11:15 per la 3C'")
+        XCTAssertTrue(app.staticTexts.containing(expected).firstMatch.exists)
         source.tap()
         XCTAssertTrue(app.navigationBars["Circolare salvata"].waitForExistence(timeout:5))
     }

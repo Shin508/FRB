@@ -549,7 +549,12 @@ struct AssistantView: View {
         let priorSource = previous.last?.sourceLinks?.first
         let profileClass = includeContext ? session.schoolClass : ""
         let site = includeContext ? session.site : nil
-        let search = CircularSearch(lookup,pinned:pinned != nil,schoolClass:profileClass,site:site)
+        #if DEBUG
+        let reference = FRBApp.circularTestDate ?? Date.now
+        #else
+        let reference = Date.now
+        #endif
+        let search = CircularSearch(lookup,now:reference,pinned:pinned != nil,schoolClass:profileClass,site:site)
         var selected = pinned
         if selected == nil, followUp, search.number == nil, search.day == nil, let priorSource,
            search.topic.isSubset(of:["ora","entro","scadenze","classi","spiegamela","a","ha","aveva"]),
@@ -578,7 +583,7 @@ struct AssistantView: View {
             return result
         }
         if let selected {
-            let query = CircularSearch(question,pinned:true,schoolClass:profileClass,site:site)
+            let query = CircularSearch(question,now:reference,pinned:true,schoolClass:profileClass,site:site)
             return try await query.answer(records:[try JSONEncoder().encode(selected)],limit:limit)
         }
         if scope.circulars || search.number != nil || search.asksForClass || !scope.relevant {
