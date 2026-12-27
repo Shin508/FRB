@@ -237,7 +237,7 @@ def deploy():
 
 
 def owner():
-    print("Usa solo il tuo account FRB già verificato e in attesa di approvazione.")
+    print("Usa solo il tuo account FRB con email verificata, studente attivo o con domanda in attesa.")
     print("Confronta l'UID con quello visibile in Firebase Authentication.")
     uid=input("UID Firebase del proprietario: ").strip()
     email=input("Email verificata del proprietario: ").strip()
@@ -246,6 +246,39 @@ def owner():
             "Operazione annullata.")
     node("owner",{"FRB_OWNER_UID":uid,"FRB_OWNER_EMAIL":email},capture=True,seconds=75)
     print("Proprietario verificato. Aggiorna lo stato nell'app.")
+
+
+def restart_worker():
+    validate_adc()
+    print("Riavvio il gestore con la nuova procedura per gli studenti.")
+    PAUSE.touch()
+    for _ in range(15):
+        if not STATUS.exists() or "Gestore fermato" in STATUS.read_text(encoding="utf-8"):
+            break
+        time.sleep(1)
+    schedule()
+
+
+def pending_owner():
+    # An operator must identify the request locally. Never accept a role or an identity from the phone.
+    result=node("owner-candidate",capture=True,optional=True,seconds=60)
+    require(result is not None, "Serve una sola domanda pendente con email verificata e nessun proprietario. Controlla lo stato.")
+    account=json.loads(result)
+    uid=account.get("uid","")
+    email=account.get("email","")
+    require(re.fullmatch("[a-zA-Z0-9_-]{6,128}",uid) and re.fullmatch(r"[^@\s]+@[^@\s]+",email)
+            and email.isprintable(),"Risposta di Authentication non valida.")
+    print("Unica richiesta verificata per",email)
+    print("Questo account diventerà l’amministratore di FRB. Controlla che l’email sia la tua.")
+    suffix=input("Inserisci gli ultimi 5 caratteri dell’UID da Authentication (Invio per annullare): ").strip()
+    require(suffix==uid[-5:],"UID diverso o operazione annullata. Nessuna promozione.")
+    confirmed=node("owner-pending",{"FRB_OWNER_UID":uid,"FRB_OWNER_EMAIL":email},
+                   capture=True,optional=True,seconds=75)
+    require(confirmed=="Owner verified","Impossibile verificare il proprietario. Controlla richieste e connessione.")
+    (DATA/"prima-attivazione.txt").write_text(
+        time.strftime("%Y-%m-%d %H:%M:%S")+" Amministratore verificato in Firestore e Authentication.\n",encoding="utf-8")
+    print("Ruolo amministratore verificato in Firestore e Authentication.")
+    restart_worker()
 
 
 def record(status):
@@ -262,15 +295,19 @@ def worker():
                 env=runtime_env(),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NO_WINDOW)
             def monitor(pipe):
+                automatic = False
                 for raw in pipe:
-                    if raw.startswith(b"FRB worker started"):
+                    if raw.startswith(b"FRB worker started. Student auto-activation."):
+                        automatic = True
+                        record("Gestore avviato. Accesso studenti automatico.")
+                    elif raw.startswith(b"FRB worker started"):
                         record("Gestore avviato. Authentication e Firestore raggiunti.")
                     elif raw.startswith(b"FRB cannot reach"):
                         record("Connessione fallita. Controlla rete e accesso Google.")
                     elif raw.startswith(b"FRB request interrupted"):
                         record("Richiesta interrotta. Controlla rete e permessi.")
                     elif raw.startswith(b"FRB worker online"):
-                        record("Gestore collegato a Firestore.")
+                        record("Gestore collegato a Firestore. Accesso studenti automatico." if automatic else "Gestore collegato a Firestore.")
             reader=threading.Thread(target=monitor,args=(child.stdout,),daemon=True)
             reader.start()
             while child.poll() is None and not PAUSE.exists():
@@ -375,13 +412,16 @@ def package_ipa():
 
 
 def menu():
-    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,"8":package_ipa,"9":resume,"10":manual}
+    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,
+             "8":package_ipa,"9":resume,"10":manual,"11":pending_owner,"12":restart_worker}
     print("\nFRB | Account su questo PC tramite Firebase\n")
     print("1   Configura e avvia\n2   Verifica stato\n3   Attiva il proprietario")
     print("4   Avvia o riprendi\n5   Ferma\n6   Aggiorna regole e indici\n7   Rinnova accesso Google")
     print("8   Prepara IPA privata per Firebase")
     print("9   Riprendi da accesso Google, regole e avvio")
     print("10  Avvio manuale in questa finestra")
+    print("11  Rendi amministratore l’unico richiedente e riavvia il gestore")
+    print("12  Riavvia il gestore aggiornato")
     print("0   Esci")
     selected=input("\nScelta: ").strip()
     if selected in options:

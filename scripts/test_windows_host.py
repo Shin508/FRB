@@ -138,6 +138,41 @@ class WindowsTests(unittest.TestCase):
                 node.assert_called_once_with("worker",seconds=None)
                 self.assertFalse(pause.exists())
 
+    def test_only_confirmed_unique_owner_restarts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            profile={"email":"owner@example.invalid","uid":"test-owner123"}
+            with (patch.object(host,"DATA",Path(temp)),patch.object(host,"restart_worker") as restart,
+                  patch.object(host,"node",side_effect=[json.dumps(profile),"Owner verified"]) as node,
+                  patch("builtins.input",return_value="er123")):
+                host.pending_owner()
+                restart.assert_called_once()
+                self.assertEqual(node.call_args.args,("owner-pending",{
+                    "FRB_OWNER_EMAIL":profile["email"],"FRB_OWNER_UID":profile["uid"]}))
+                status=Path(temp,"prima-attivazione.txt").read_text(encoding="utf-8")
+                self.assertNotIn(profile["email"],status)
+                self.assertNotIn(profile["uid"],status)
+
+    def test_cancel_wrong_ambiguous_or_changed_request(self):
+        profile=json.dumps({"email":"owner@example.invalid","uid":"test-owner123"})
+        for suffix, results in [("",[profile]),("other",[profile]),("er123",[None]),("er123",[profile,None])]:
+            with (patch.object(host,"restart_worker") as restart,patch.object(host,"node",side_effect=results) as node,
+                  patch("builtins.input",return_value=suffix)):
+                with self.assertRaises(host.Problem):
+                    host.pending_owner()
+                restart.assert_not_called()
+                self.assertEqual(node.call_count,len(results))
+
+    def test_restart_after_stop(self):
+        with tempfile.TemporaryDirectory() as temp:
+            status=Path(temp,"stato.txt")
+            status.write_text("Gestore collegato a Firestore.")
+            with (patch.object(host,"validate_adc"),patch.object(host,"PAUSE",Path(temp,"fermo")),
+                  patch.object(host,"STATUS",status),patch.object(host,"schedule") as start,
+                  patch.object(host.time,"sleep",side_effect=lambda _:status.write_text("Gestore fermato"))):
+                host.restart_worker()
+                self.assertTrue(host.PAUSE.exists())
+                start.assert_called_once()
+
     def test_wait_for_identity_propagation(self):
         with patch.object(host,"google",side_effect=[None,host.SA]), patch.object(host.time,"sleep") as pause:
             host.wait_for_identity()
