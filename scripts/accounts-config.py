@@ -6,12 +6,12 @@ import re
 from urllib.parse import urlsplit
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("endpoint", help="HTTPS root of the FRB account API (without /v1)")
+parser.add_argument("endpoint", help="firestore for the Windows worker, or the HTTPS root of the FRB API (without /v1)")
 parser.add_argument("--attest", action="store_true")
 parser.add_argument("--messaging", action="store_true")
 args = parser.parse_args()
 endpoint = urlsplit(args.endpoint)
-if (not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d+)?(?:/[\w./-]*)?", args.endpoint)
+if args.endpoint != "firestore" and (not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d+)?(?:/[\w./-]*)?", args.endpoint)
         or not endpoint.hostname or "//" in endpoint.path or endpoint.path.endswith("/v1")):
     parser.error("Provide the dedicated HTTPS base URL without parameters or /v1")
 config = Path(__file__).resolve().parents[1] / "Config"

@@ -79,7 +79,7 @@ export function accounts({db, auth, messaging}) {
     // Tombstone remains until Auth and all dependent records are gone.
     await doc.ref.delete({lastUpdateTime:doc.updateTime})
   }
-  async function handle(token, command, input={}) {
+  async function handle(token, command, input={}, context={}) {
     const uid = id(token.uid)
     check(token.email && token.email_verified === true,403)
     const me = profile(uid)
@@ -92,6 +92,8 @@ export function accounts({db, auth, messaging}) {
       check(!user?.revoked || token.auth_time > user.revoked,401)
       check(!user || user.state !== 'deleted',401)
       check(!user || user.email === token.email,403)
+      if (context.deadline) check(Date.now() < context.deadline,408)
+      context.permit = {version:user?.version || 0,config:settings.revision || ''}
       const active = current(token,user)
       const admin = active && user.role === 'admin'
       const paused = !!settings.maintenance && !admin
@@ -193,7 +195,9 @@ export function accounts({db, auth, messaging}) {
         administrator(token,user)
         check(typeof input.maintenance === 'boolean' && typeof input.boards === 'boolean' && input.operation)
         if ((await tx.get(ref('auditLogs',key))).exists) return {}
-        tx.set(config,{revision:randomUUID(),maintenance:input.maintenance,boards:input.boards,updated:now()})
+        const change = randomUUID()
+        tx.set(config,{revision:change,maintenance:input.maintenance,boards:input.boards,updated:now()})
+        tx.set(ref('frbMeta','config'),{revision:change})
         log(tx,key,uid,uid,command,user.role,user.role)
         return {}
       }

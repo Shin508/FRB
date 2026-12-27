@@ -1,7 +1,66 @@
 rules_version = '2';
+// frbJobs/{uid} is a single short-lived, authenticated request and response slot.
+// Client writes a queued nonce, command, bounded JSON body, server time and token claims.
+// Only Admin SDK can claim the job and replace it with a result, status and grant version.
+// signals/{uid} and frbMeta/config contain only opaque revision strings.
+// users/{uid} and appConfig/settings bind results to the current grant and configuration.
+// All domain data, requests for approval, device records, classes and audit logs are private.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Solo il servizio FRB tramite IAM. Nemmeno un ID token admin accede direttamente.
+    function isAuthenticated() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    function sameSession(d) {
+      return d.email == request.auth.token.email && d.authTime == request.auth.token.auth_time;
+    }
+    function validRequest(d) {
+      return d.keys().hasOnly(['phase','nonce','command','body','created','email','authTime','role','version'])
+        && d.phase == 'queued' && d.created == request.time
+        && d.nonce is string && d.nonce.matches('^[a-f0-9]{32}$')
+        && d.body is string && d.body.size() <= 16384
+        && d.command in ['state','apply','revoke','decision','remove','read','export',
+          'device','rename','directory','history','flags','board','publish']
+        && d.authTime is int && d.email is string && sameSession(d)
+        && d.role is string && d.role == request.auth.token.get('frbRole','none')
+        && d.version is int && d.version == request.auth.token.get('frbVersion',0)
+        && (!(d.command in ['decision','directory','history','flags']) || d.role == 'admin');
+    }
+    function matchesUser(uid,d) {
+      let path = /databases/$(database)/documents/users/$(uid);
+      return (!exists(path) && d.version == 0)
+        || (exists(path) && get(path).data.version == d.version
+          && get(path).data.get('revoked',0) < request.auth.token.auth_time
+          && get(path).data.email == request.auth.token.email);
+    }
+    function matchesConfig(d) {
+      let path = /databases/$(database)/documents/appConfig/settings;
+      return (!exists(path) && d.config == '')
+        || (exists(path) && get(path).data.get('revision','') == d.config);
+    }
+    function readable(uid,d) {
+      return sameSession(d) && request.time < d.created + duration.value(90,'s')
+        && (d.phase in ['queued','working']
+          || (d.phase == 'done' && ((d.version == -1 && d.result == '{}')
+            || (matchesUser(uid,d) && matchesConfig(d)))));
+    }
+    match /frbJobs/{uid} {
+      allow create: if isOwner(uid) && validRequest(request.resource.data);
+      allow update: if isOwner(uid) && validRequest(request.resource.data)
+        && request.resource.data.nonce != resource.data.nonce
+        && (resource.data.phase == 'done' || request.time > resource.data.created + duration.value(30,'s'));
+      allow get: if isOwner(uid) && (resource == null || readable(uid,resource.data));
+      allow list, delete: if false;
+    }
+    match /signals/{uid} {
+      allow get: if isOwner(uid) && (resource == null || resource.data.keys().hasOnly(['revision']));
+    }
+    match /frbMeta/config {
+      allow get: if isAuthenticated() && (resource == null || resource.data.keys().hasOnly(['revision']));
+    }
     match /{document=**} {
       allow read, write: if false;
     }

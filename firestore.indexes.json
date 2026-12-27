@@ -43,6 +43,21 @@
           "queryScope": "COLLECTION"
         }
       ]
+    },
+    {
+      "collectionGroup": "frbJobs",
+      "fieldPath": "body",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "frbJobs",
+      "fieldPath": "result",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "frbJobs",
+      "fieldPath": "email",
+      "indexes": []
     }
   ]
 }

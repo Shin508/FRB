@@ -5,6 +5,7 @@ import {getAppCheck} from 'firebase-admin/app-check'
 import {getFirestore} from 'firebase-admin/firestore'
 import {getMessaging} from 'firebase-admin/messaging'
 import {accounts} from './service.js'
+import {relay} from './relay.js'
 import {Denied,check} from './policy.js'
 
 const env = process.env
@@ -31,6 +32,27 @@ if (process.argv[2] === 'cleanup') {
   }
   process.exit(0)
 }
+async function verifyConnection() {
+  await db.doc('appConfig/settings').get()
+  await auth.getUser('frb-connectivity-check').catch(e=>{
+    if (e.code !== 'auth/user-not-found') throw e
+  })
+}
+if (['worker','check'].includes(process.argv[2])) {
+  try {
+    await verifyConnection()
+    console.log('FRB Auth and Firestore reachable')
+  } catch {
+    console.error('FRB cannot reach Auth or Firestore. Check credentials, project, permissions and network.')
+    process.exit(1)
+  }
+  if (process.argv[2] === 'check') process.exit(0)
+  const stop = relay({db,auth,service}).start()
+  console.log('FRB worker started. No inbound port.')
+  const shutdown = async ()=>{ await stop(); await db.terminate(); process.exit(0) }
+  process.once('SIGINT',shutdown)
+  process.once('SIGTERM',shutdown)
+} else {
 const counters = new Map()
 setInterval(()=>counters.clear(),60000).unref()
 function limit(key, ceiling) {
@@ -74,3 +96,4 @@ http.createServer(async(req,res)=>{
     res.end('{}')
   }
 }).listen(Number(env.PORT||8787),'127.0.0.1',()=>console.log('FRB accounts listening on loopback'))
+}

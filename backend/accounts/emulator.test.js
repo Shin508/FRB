@@ -5,11 +5,12 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {randomUUID} from 'node:crypto'
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing'
-import {doc,getDoc,setDoc} from 'firebase/firestore'
+import {doc,getDoc,setDoc,serverTimestamp,updateDoc,deleteDoc} from 'firebase/firestore'
 import {initializeApp,deleteApp} from 'firebase-admin/app'
 import {getAuth} from 'firebase-admin/auth'
 import {getFirestore} from 'firebase-admin/firestore'
 import {accounts} from './service.js'
+import {relay} from './relay.js'
 
 const projectId='demo-frb'
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080')
@@ -52,6 +53,37 @@ test('Auth email verification, password recovery, claims, request lifecycle and 
   credentials.password=randomUUID()+'Aa2'
   await call('resetPassword',{oobCode:await oob('PASSWORD_RESET'),newPassword:credentials.password})
   const token=await login()
+  // Use the same REST commit, server transform and Auth token as the iPhone app.
+  const worker=relay({db,auth,service})
+  const stop=worker.start()
+  try {
+    const idToken=(await call('signInWithPassword',credentials)).idToken
+    const signed=await auth.verifyIdToken(idToken)
+    const root='projects/demo-frb/databases/(default)/documents'
+    const slot='/frbJobs/'+signed.uid
+    const api='http://127.0.0.1:8080/v1/'+root
+    const headers={Authorization:'Bearer '+idToken,'Content-Type':'application/json'}
+    const nonce=randomUUID().replaceAll('-','')
+    const fields={phase:{stringValue:'queued'},command:{stringValue:'state'},body:{stringValue:'{}'},
+      nonce:{stringValue:nonce},email:{stringValue:signed.email},authTime:{integerValue:String(signed.auth_time)},
+      role:{stringValue:'none'},version:{integerValue:'0'}}
+    const write={update:{name:root+slot,fields},updateTransforms:[{fieldPath:'created',setToServerValue:'REQUEST_TIME'}]}
+    const res=await fetch(api+':commit',{method:'POST',headers,body:JSON.stringify({writes:[write]})})
+    assert.equal(res.status,200)
+    let reply
+    for(let i=0;i<60;i++){
+      const answer=await fetch(api+slot,{headers})
+      assert.equal(answer.status,200)
+      reply=(await answer.json()).fields
+      if(reply.phase.stringValue==='done')break
+      await new Promise(resolve=>setTimeout(resolve,150))
+    }
+    assert.equal(reply.nonce.stringValue,nonce)
+    assert.equal(reply.code.integerValue,'200')
+    assert.equal(JSON.parse(reply.result.stringValue).admin,false)
+    assert.equal(reply.body,undefined)
+    assert.equal((await fetch(api+slot,{headers:{}})).status,403)
+  } finally { await stop() }
   await service.handle(token,'apply',form)
   await assert.rejects(service.handle(token,'directory'))
   const owner=await auth.createUser({email:randomUUID()+'@example.org',emailVerified:true})
@@ -114,4 +146,40 @@ test('Auth email verification, password recovery, claims, request lifecycle and 
   await decision('delete',7,{confirm:true})
   assert.equal((await db.doc('users/'+token.uid).get()).exists,false)
   await assert.rejects(auth.getUser(token.uid))
+})
+
+test('Private relay rejects forged roles, timestamps, updates and cross-user reads',async()=>{
+  const uid='relaytest'
+  const claims={email:'test@example.invalid',email_verified:true,auth_time:100,
+    firebase:{sign_in_provider:'password',identities:{}}}
+  const own=env.authenticatedContext(uid,claims).firestore()
+  const ref=doc(own,'frbJobs/'+uid)
+  const other=doc(env.authenticatedContext('other',claims).firestore(),'frbJobs/'+uid)
+  const job={nonce:'b'.repeat(32),role:'none',version:0,authTime:100,email:claims.email,
+    phase:'queued',command:'state',body:'{}',created:serverTimestamp()}
+  for(const forged of [{role:'admin'},{version:1},{command:'decision'},{extra:true},{created:new Date(1)},
+    {command:'owner'},{phase:'done'},{body:[]},{body:'a'.repeat(16385)},{authTime:101},{email:'x'}])
+    await assertFails(setDoc(ref,{...job,...forged}))
+  await assertFails(setDoc(other,job))
+  const unverified=env.authenticatedContext(uid,{...claims,email_verified:false}).firestore()
+  await assertFails(setDoc(doc(unverified,'frbJobs/'+uid),job))
+  await setDoc(ref,job)
+  await assertFails(updateDoc(ref,{phase:'done'}))
+  await assertFails(setDoc(ref,{...job,nonce:'c'.repeat(32)}))
+  await assertFails(deleteDoc(ref))
+  await assertFails(getDoc(other))
+  const entry=db.doc('frbJobs/'+uid)
+  const user=db.doc('users/'+uid)
+  const config=(await db.doc('appConfig/settings').get()).get('revision') || ''
+  await user.set({version:1,email:claims.email})
+  await entry.set({created:new Date(),version:1,config,phase:'done',email:claims.email,
+    authTime:100,result:'{"ok":true}',code:200,nonce:job.nonce})
+  assert.equal((await getDoc(ref)).data().code,200)
+  await assertFails(getDoc(other))
+  await user.update({version:2})
+  await assertFails(getDoc(ref))
+  await entry.update({version:2,created:new Date(Date.now()-120000)})
+  await assertFails(getDoc(ref))
+  await entry.delete()
+  await user.delete()
 })

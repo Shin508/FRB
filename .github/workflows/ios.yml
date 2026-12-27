@@ -5,6 +5,14 @@ on:
     branches:
       - main
       - master
+    paths-ignore:
+      - 'backend/**'
+      - 'firestore.*'
+      - 'firebase.json'
+      - 'README.md'
+      - 'scripts/*host*.py'
+      - 'FRB-Host.cmd'
+      - '.github/workflows/firebase.yml'
 permissions:
   contents: read
 jobs:
