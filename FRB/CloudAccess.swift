@@ -186,7 +186,7 @@ struct CloudAccess:View {
             }
             Button("Torna ad Accedi") { account.draft=RegistrationData(); changePage(.login) }
         case .school:
-            ServiceBanner(symbol:"building.columns",title:"La tua scuola",detail:"Passaggio 2 di 2 · La verifica dell’email invia la richiesta.")
+            ServiceBanner(symbol:"building.columns",title:"La tua scuola",detail:"Passaggio 2 di 2 · Scegli il ruolo e completa i dati.")
             schoolFields
             action("Crea account",disabled:!account.draft.valid || !matches) {
                 account.run { try await account.login(address,password,create:true) }
@@ -227,7 +227,7 @@ struct CloudAccess:View {
     @ViewBuilder private var authenticated:some View {
         if !account.verified {
             ServiceBanner(symbol:"envelope.badge",title:"Verifica la tua email",detail:account.address)
-            Text("Apri il link ricevuto, poi torna qui per inviare la richiesta.")
+            Text("Apri il link ricevuto e torna qui per completare la registrazione.")
             action("Ho verificato l’email") { account.run { try await account.verify() } }
             Button("Invia un altro link") {
                 account.run {
@@ -249,10 +249,10 @@ struct CloudAccess:View {
             ServiceBanner(symbol:"network",title:"Controllo dell’account",detail:"Serve una connessione per verificare l’accesso.")
             refresh
         } else if account.user == nil || editing {
-            ServiceBanner(symbol:"doc.text",title:"Richiesta di registrazione",detail:account.address)
+            ServiceBanner(symbol:"doc.text",title:"Completa la registrazione",detail:account.address)
             names
             schoolFields
-            action("Invia richiesta",disabled:!account.draft.valid) {
+            action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",disabled:!account.draft.valid) {
                 account.run { try await account.change("apply",account.draft.payload); editing=false }
             }
         } else if let user = account.user {
@@ -289,6 +289,10 @@ struct CloudAccess:View {
             Picker("Ruolo richiesto",selection:$account.draft.role) {
                 ForEach(SchoolRole.publicChoices,id:\.self) { Text($0.label).tag($0) }
             }.pickerStyle(.inline)
+            Text(account.draft.role == .student
+                 ? "Dopo la verifica dell’email puoi accedere subito come studente."
+                 : "Dopo la verifica dell’email il ruolo richiede l’approvazione dell’amministratore.")
+                .font(.footnote).foregroundStyle(.secondary)
             Picker("Sede",selection:$account.draft.site) {
                 Text(account.draft.role == .teacher ? "Facoltativa" : "Scegli una sede").tag("")
                 ForEach(SchoolSite.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }

@@ -5,11 +5,29 @@ const form = {first:'Ada',last:'Test',requested:'student',site:'Belpasso',sectio
 const group = 'Belpasso|3C|Informatica'
 const other = 'Paternò|3C|Informatica'
 const email = 'demo@example.invalid'
-const pending = application(form,email)
+// Old pending student documents must remain manageable by the administrator.
+const pending = {...application(form,email),role:'none',state:'pending',classes:[]}
 const approve = {version:1,action:'approve',classes:[group]}
 const user = decide(pending,approve)
 const token = {email,email_verified:true,frbRole:'student',frbVersion:2,auth_time:50}
 const announcement = {title:'Avviso',body:'Prova',kind:'notice',classId:group}
+test('Only students start active, in exactly the class validated by the server',()=>{
+  const student=application({...form,role:'teacher',classes:[other],material:true,state:'pending'},email)
+  assert.equal(student.state,'active')
+  assert.equal(student.version,1)
+  assert.equal(student.role,'student')
+  assert.deepEqual(student.classes,[group])
+  assert.equal(student.material,false)
+  for(const request of [{...form,requested:'representative'}, {...form,requested:'teacher',section:'',track:''}]){
+    const waiting=application({...request,state:'active',role:'student',classes:[group]},email)
+    assert.equal(waiting.state,'pending')
+    assert.equal(waiting.role,'none')
+    assert.deepEqual(waiting.classes,[])
+  }
+  for(const state of ['active','pending','suspended','deleted','approved'])
+    assert.throws(()=>application(form,email,{...student,state}),Denied)
+})
+
 test('Only verified, current identities authorize operations',()=>{
   assert.equal(current(token,user),true)
   for(const patch of [{email_verified:false},{email:'x'},{frbVersion:1},{frbRole:'admin'}])
@@ -25,7 +43,9 @@ test('Admin cannot be requested, assigned or suspended',()=>{
 })
 test('Server ignores fabricated privileges and private fields',()=>{
   const data = application({...form,role:'admin',state:'active',material:true,password:'ignored'},email)
-  assert.deepEqual(data,pending)
+  assert.deepEqual(data,application(form,email))
+  assert.equal(data.role,'student')
+  assert.equal(data.material,false)
   for(const patch of [{privacy:4},{site:''},{section:'9G'},{first:'\n'},{track:'??'},{track:['Informatica']},{section:['3C']},{site:['Belpasso']}])
     assert.throws(()=>application({...form,...patch},email),Denied)
 })

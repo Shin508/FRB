@@ -9,7 +9,7 @@ const id = value => { check(typeof value === 'string' && /^[\w-]{1,128}$/.test(v
 const rows = snap => snap.docs.map(d => ({...d.data(), id:d.id, created:d.get('created')?.toMillis() || 0}))
 const revision = (signal, settings) => (signal || '') + ':' + (settings || '')
 const titles = {
-  approve:'Account approvato', reject:'Richiesta rifiutata', correction:'Correzione richiesta',
+  activate:'Account studente attivo', approve:'Account approvato', reject:'Richiesta rifiutata', correction:'Correzione richiesta',
   assign:'Autorizzazioni aggiornate', restore:'Account riattivato', suspend:'Account sospeso',
   apply:'Nuova richiesta da verificare', publish:'Nuova comunicazione'
 }
@@ -27,6 +27,12 @@ export function accounts({db, auth, messaging}) {
   function notify(tx, uid, key, action, classId='') {
     tx.set(inbox(uid).doc(key), {title:titles[action], action, classId, read:false, created:now()})
     tx.set(ref('signals',uid), {revision:randomUUID()})
+  }
+  function membership(tx, uid, user) {
+    const groups = user.state === 'active' ? user.classes : []
+    tx.set(ref('classMemberships',uid),{classes:groups,updated:now()})
+    for (const group of groups)
+      tx.set(db.collection('classes').doc(group),{site:group.split('|')[0]},{merge:true})
   }
   async function push(uid) {
     if (!messaging) return
@@ -46,22 +52,53 @@ export function accounts({db, auth, messaging}) {
     if (record.customClaims?.frbRole === user.role && record.customClaims?.frbVersion === user.version) return
     await auth.setCustomUserClaims(uid,{...record.customClaims,frbRole:user.role,frbVersion:user.version})
   }
-  // The only owner is provisioned out of band after matching both the UID and verified email.
-  async function bootstrap(uid, email) {
+  // These two operations are available only to the local operator, never to the app.
+  const pending = db.collection('registrationRequests').where('state','==','pending').limit(2)
+  async function ownerCandidate() {
+    check(!(await owner.get()).exists,409)
+    const requests = await pending.get()
+    check(requests.size === 1,409)
+    const request = requests.docs[0]
+    const record = await auth.getUser(id(request.id))
+    check(!record.disabled && record.emailVerified && record.email && request.get('email') === record.email,403)
+    return {uid:request.id,email:record.email}
+  }
+  async function bootstrap(uid, email, {onlyPending=false}={}) {
     const record = await auth.getUser(id(uid))
     check(!record.disabled && record.emailVerified && email && record.email === email,403)
     await db.runTransaction(async tx => {
       const currentOwner = await tx.get(owner)
-      if (currentOwner.exists) { check(currentOwner.get('uid') === uid,409); return }
       const user = (await tx.get(profile(uid))).data()
-      check(user?.state === 'pending' && user.email === email,409)
+      check(user?.email === email,409)
+      if (currentOwner.exists) {
+        check(currentOwner.get('uid') === uid && user.role === 'admin' && user.state === 'active',409)
+        return
+      }
+      const request = ref('registrationRequests',uid)
+      const form = (await tx.get(request)).data()
+      check(form?.email === email && form.requested === user.requested,409)
+      if (onlyPending) {
+        const queue = await tx.get(pending)
+        check(queue.size === 1 && queue.docs[0].id === uid,409)
+      }
+      // A manual "approved" on an old profile never grants access by itself.
+      const legacy = form.state === 'pending' && user.role === 'none' &&
+        ['pending','approved'].includes(user.state)
+      const student = !onlyPending && form.state === 'active' && user.role === 'student' && user.state === 'active'
+      check((legacy || student) && Number.isSafeInteger(user.version),409)
+      const grant = {role:'admin', state:'active', version:user.version+1, reason:'', updated:now()}
       tx.create(owner,{uid})
-      tx.update(profile(uid),{role:'admin', state:'active', version:user.version+1, updated:now()})
-      tx.update(ref('registrationRequests',uid),{state:'active',updated:now()})
+      tx.update(profile(uid),grant)
+      tx.update(request,grant)
       notify(tx,uid,randomUUID(),'approve')
       log(tx,randomUUID(),uid,uid,'bootstrap',user.role,'admin')
     })
     await synchronize(uid)
+    const [fresh,profileDoc,ownerDoc] = await Promise.all([auth.getUser(uid),profile(uid).get(),owner.get()])
+    check(ownerDoc.get('uid') === uid && profileDoc.get('state') === 'active' &&
+      profileDoc.get('role') === 'admin' && fresh.customClaims?.frbRole === 'admin' &&
+      fresh.customClaims?.frbVersion === profileDoc.get('version') &&
+      !fresh.disabled && fresh.emailVerified && fresh.email === email,409)
   }
   async function purge(uid) {
     const doc = await profile(uid).get()
@@ -108,9 +145,16 @@ export function accounts({db, auth, messaging}) {
       if (command === 'apply') {
         check(!paused,503)
         const data = application(input,token.email,user)
-        const adminUID = (await tx.get(owner)).get('uid')
+        const automatic = data.role === 'student'
+        const adminUID = automatic ? null : (await tx.get(owner)).get('uid')
         tx.set(me,{...data,created:user?.created || now(),updated:now()})
         tx.set(ref('registrationRequests',uid),{...data,created:now(),updated:now()})
+        if (automatic) {
+          membership(tx,uid,data)
+          notify(tx,uid,key,'activate')
+          log(tx,key,uid,uid,'activate',user?.role,'student')
+          return {sync:uid}
+        }
         if (adminUID) notify(tx,adminUID,key,'apply')
         return {push:adminUID}
       }
@@ -140,8 +184,7 @@ export function accounts({db, auth, messaging}) {
           tx.set(ref('signals',target),{revision:randomUUID()})
         } else {
           tx.update(ref('registrationRequests',target),{state:next.state,reason:next.reason,updated:now()})
-          tx.set(ref('classMemberships',target),{classes:next.state==='active'?next.classes:[],updated:now()})
-          for (const group of next.classes) tx.set(db.collection('classes').doc(group),{site:group.split('|')[0]},{merge:true})
+          membership(tx,target,next)
           notify(tx,target,key,action)
         }
         tx.set(profile(target),{...next,updated:now()})
@@ -274,5 +317,5 @@ export function accounts({db, auth, messaging}) {
       },()=>finish(false)))
     }
   }
-  return {handle,bootstrap,watch,purge}
+  return {handle,bootstrap,ownerCandidate,watch,purge}
 }

@@ -25,16 +25,18 @@ export function application(input, email, previous) {
   check(!previous || ['rejected','correction'].includes(previous.state), 409)
   const {requested, site, section, track} = input
   check(roles.includes(requested) && input.privacy === 5 && !!email)
-  const student = requested !== 'teacher'
-  if (student) {
+  let group
+  if (requested !== 'teacher') {
     check([site, section, track].every(value => typeof value === 'string'))
-    classKey([site, section, track].join('|'))
+    group = classKey([site, section, track].join('|'))
   }
   else check(!section && !track && (!site || sites.includes(site)))
+  const student = requested === 'student'
   return {
     first: line(input.first), last: line(input.last), email, requested,
     site: site || '', section: section || '', track: track || '', privacy: 5,
-    role: 'none', state: 'pending', reason: '', classes: [], material: false,
+    role: student ? 'student' : 'none', state: student ? 'active' : 'pending',
+    reason: '', classes: student ? [group] : [], material: false,
     version: (previous?.version || 0) + 1
   }
 }

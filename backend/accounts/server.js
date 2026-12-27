@@ -18,10 +18,19 @@ if (demo) {
 initializeApp({projectId:env.GCLOUD_PROJECT})
 const auth = getAuth(), db = getFirestore()
 const service = accounts({db,auth,messaging:!demo && env.FRB_FCM === '1' ? getMessaging():null})
-if (process.argv[2] === 'owner') {
-  await service.bootstrap(env.FRB_OWNER_UID,env.FRB_OWNER_EMAIL)
-  console.log('Owner verified')
-  process.exit(0)
+if (['owner','owner-candidate','owner-pending'].includes(process.argv[2])) {
+  try {
+    if (process.argv[2] === 'owner-candidate') {
+      console.log(JSON.stringify(await service.ownerCandidate()))
+    } else {
+      await service.bootstrap(env.FRB_OWNER_UID,env.FRB_OWNER_EMAIL,{onlyPending:process.argv[2]==='owner-pending'})
+      console.log('Owner verified')
+    }
+    process.exit(0)
+  } catch (error) {
+    console.error(error instanceof Denied ? 'Account or request not eligible' : 'Owner check unavailable')
+    process.exit(1)
+  }
 }
 if (process.argv[2] === 'cleanup') {
   for await (const d of db.collection('users').where('state','==','deleted').stream()) await service.purge(d.id)
@@ -48,7 +57,7 @@ if (['worker','check'].includes(process.argv[2])) {
   }
   if (process.argv[2] === 'check') process.exit(0)
   const stop = relay({db,auth,service}).start()
-  console.log('FRB worker started. No inbound port.')
+  console.log('FRB worker started. Student auto-activation. No inbound port.')
   const shutdown = async ()=>{ await stop(); await db.terminate(); process.exit(0) }
   process.once('SIGINT',shutdown)
   process.once('SIGTERM',shutdown)
