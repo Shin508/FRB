@@ -41,6 +41,13 @@ extension SchoolTime {
             && EKEventStore.authorizationStatus(for: type) == .fullAccess
     }
 
+    func invalidate() {
+        revision += 1
+        reloadID += 1
+        events = []
+        reminders = []
+        store.reset()
+    }
     func disconnectAll() {
         revision += 1
         for kind in NativeKind.allCases {

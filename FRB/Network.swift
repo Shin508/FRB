@@ -154,6 +154,7 @@ enum Server {
         await update.value
     }
     @MainActor private static func syncSubscription(mail:Bool) async {
+        let owner = FRBSpace.domain
         let prefs = FRBSpace.defaults
         let endpointKey = mail ? "mailEndpoint" : "pushEnrollment"
         let tokenKey = mail ? "mailDeviceToken" : "circularDeviceToken"
@@ -165,6 +166,7 @@ enum Server {
         let address = mail ? prefs.string(forKey:"gmail.address") : nil
         let oldAddress = mail ? prefs.string(forKey:"mailAddress") : nil
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        guard owner == FRBSpace.domain else { return }
         let enabled = [.authorized, .provisional, .ephemeral].contains(status)
             && prefs.bool(forKey:mail ? "gmailRemote" : "circularRemote") && (!mail || address != nil)
         do {
@@ -174,6 +176,7 @@ enum Server {
             if let oldEndpoint,let oldToken,
                !enabled || oldEndpoint != endpoint || oldToken != currentToken || oldAddress != address {
                 try await subscription(oldEndpoint,token:oldToken,enabled:false,address:oldAddress)
+                guard owner == FRBSpace.domain else { return }
                 try Vault.remove(tokenKey)
                 prefs.removeObject(forKey:endpointKey)
                 prefs.removeObject(forKey:tokenKey)
@@ -183,6 +186,7 @@ enum Server {
             guard let currentToken else { throw FRBError("In attesa della registrazione con Apple.") }
             try Vault.put(currentToken, tokenKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
             try await subscription(endpoint,token:currentToken,enabled:true,address:address)
+            guard owner == FRBSpace.domain else { return }
             prefs.set(endpoint.absoluteString,forKey:endpointKey)
             prefs.removeObject(forKey:tokenKey)
             if mail { prefs.set(address,forKey:"mailAddress") }

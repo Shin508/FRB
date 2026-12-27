@@ -42,6 +42,7 @@ export function accounts({db, auth, messaging}) {
     const user = (await profile(uid).get()).data()
     if (!user || user.state === 'deleted') return
     const record = await auth.getUser(uid)
+    if (record.customClaims?.frbRole === user.role && record.customClaims?.frbVersion === user.version) return
     await auth.setCustomUserClaims(uid,{...record.customClaims,frbRole:user.role,frbVersion:user.version})
   }
   // The only owner is provisioned out of band after matching both the UID and verified email.
@@ -195,7 +196,10 @@ export function accounts({db, auth, messaging}) {
       }
       if (command === 'board') {
         check(settings.boards,403)
-        if (input.classId !== 'all' && !(user.site && input.classId === user.site) && !admin) audience(user,input.classId)
+        if (input.classId !== 'all' && !(user.site && input.classId === user.site)) {
+          if (admin) check(['Belpasso','Biancavilla','Paternò'].includes(input.classId),403)
+          else audience(user,input.classId)
+        }
         const list = await tx.get(db.collection('announcements').where('classId','==',input.classId)
           .orderBy('created','desc').limit(50))
         return {value:{items:rows(list).map(({author,...data})=>({...data,mine:author===uid}))}}
@@ -244,7 +248,10 @@ export function accounts({db, auth, messaging}) {
   // No personal payload on the invalidation channel. The next request verifies the token again.
   function watch(uid, revision, response) {
     const stops = []
+    let finished = false
     const finish = changed => {
+      if (finished) return
+      finished = true
       clearTimeout(timer)
       for (const stop of stops) stop()
       if (!response.destroyed && !response.writableEnded) response.end(JSON.stringify({changed}))

@@ -223,19 +223,19 @@ struct AccountForm: View {
             if CloudSettings.enabled {
                 NavigationLink("Gestisci account FRB") { AccountControls() }
             } else {
-            Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
-                focus = nil
-                confirmExit = true
-            }
-            .frame(minHeight: 44)
-            .confirmationDialog("Eliminare definitivamente profilo, documenti, chat e dati scolastici?", isPresented: $confirmExit, titleVisibility: .visible) {
-                Button("Elimina tutto", role: .destructive) {
-                    deleteProfile()
+                Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
+                    focus = nil
+                    confirmExit = true
                 }
-                Button("Annulla", role: .cancel) {}
-            } message: {
-                Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
-            }
+                .frame(minHeight: 44)
+                .confirmationDialog("Eliminare definitivamente profilo, documenti, chat e dati scolastici?", isPresented: $confirmExit, titleVisibility: .visible) {
+                    Button("Elimina tutto", role: .destructive) {
+                        deleteProfile()
+                    }
+                    Button("Annulla", role: .cancel) {}
+                } message: {
+                    Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
+                }
             }
         }.frame(maxWidth:.infinity)
     }

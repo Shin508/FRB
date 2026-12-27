@@ -1,6 +1,8 @@
 import {test,after} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
 import {randomUUID} from 'node:crypto'
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing'
 import {doc,getDoc,setDoc} from 'firebase/firestore'
@@ -63,6 +65,23 @@ test('Auth email verification, password recovery, claims, request lifecycle and 
   const operation=randomUUID()
   await decision('approve',3,{operation})
   await decision('approve',3,{operation})
+  const proc=spawn(process.execPath,['local.js'],{env:{...process.env,PORT:'8789'},stdio:['ignore','pipe','inherit']})
+  try {
+    await once(proc.stdout,'data',{signal:AbortSignal.timeout(15000)})
+    const request=(command,idToken,input={})=>fetch('http://127.0.0.1:8789/v1/'+command,{
+      method:'POST',headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},body:JSON.stringify(input)})
+    const valid=(await call('signInWithPassword',credentials)).idToken
+    assert.equal((await request('state','invalid')).status,401)
+    const snapshot=await request('state',valid)
+    assert.equal(snapshot.status,200)
+    const state=await snapshot.json()
+    assert.equal(state.user.state,'active')
+    assert.equal(state.admin,false)
+    assert.equal(state.maintenance,false)
+    assert.equal((await request('directory',valid)).status,403)
+    assert.equal((await request('decision',valid,{action:'delete',uid:admin.uid,operation:randomUUID()})).status,403)
+    assert.equal((await request('watch',valid,{revision:'different'})).status,200)
+  } finally { proc.kill() }
   const active=await login()
   assert.equal(active.frbRole,'student')
   await service.handle(admin,'flags',{operation:randomUUID(),boards:true,maintenance:false})
@@ -72,6 +91,11 @@ test('Auth email verification, password recovery, claims, request lifecycle and 
   await assert.rejects(service.handle(active,'board',{classId:'all'}))
   const rep=await login()
   assert.equal(rep.frbRole,'representative')
+  await service.handle(rep,'publish',{classId:'Belpasso|3C|Informatica',kind:'notice',title:'Prova',
+    body:'Avviso fittizio',operation:randomUUID()})
+  const board=await service.handle(rep,'board',{classId:'Belpasso|3C|Informatica'})
+  assert.equal(board.items[0].mine,true)
+  assert.equal(board.items[0].author,undefined)
   await decision('suspend',5)
   await assert.rejects(service.handle(rep,'board',{classId:'all'}))
   await decision('restore',6)

@@ -25,6 +25,32 @@ final class FRBTests: XCTestCase {
         XCTAssertFalse(draft.valid)
     }
 
+    @MainActor func testPrivateArchiveMigrationAndIsolation() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let marker = root.appendingPathComponent("owner")
+        let one = FRBSpace.key("one"), two = FRBSpace.key("two")
+        XCTAssertNil(try FRBSpace.owner(at:marker))
+        try FRBSpace.bind(one,at:marker)
+        XCTAssertThrowsError(try FRBSpace.bind(two,at:marker))
+        XCTAssertEqual(try FRBSpace.owner(at:marker),one)
+        let a = FRBSpace.storageDomain(bundle:"test",scope:one)
+        let b = FRBSpace.storageDomain(bundle:"test",scope:two)
+        XCTAssertEqual(FRBSpace.storageDomain(bundle:"test",scope:"legacy"),"test")
+        XCTAssertNotEqual(a,b)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName:a))
+        let other = try XCTUnwrap(UserDefaults(suiteName:b))
+        defer { prefs.removePersistentDomain(forName:a); other.removePersistentDomain(forName:b) }
+        prefs.set("mail@example.org",forKey:"gmail.address")
+        XCTAssertTrue(MailAccount.stored(in:other).isEmpty)
+        let first = try FRBSpace.container(legacy:false,directory:root.appendingPathComponent(a))
+        let second = try FRBSpace.container(legacy:false,directory:root.appendingPathComponent(b))
+        first.mainContext.insert(Lesson("Test",day:2,start:480,end:540))
+        try first.mainContext.save()
+        XCTAssertEqual(try first.mainContext.fetchCount(FetchDescriptor<Lesson>()),1)
+        XCTAssertEqual(try second.mainContext.fetchCount(FetchDescriptor<Lesson>()),0)
+    }
+
     func testAccountStorageKeysAreStableAndIsolated() {
         XCTAssertEqual(FRBSpace.key("one"),FRBSpace.key("one"))
         XCTAssertNotEqual(FRBSpace.key("one"),FRBSpace.key("two"))

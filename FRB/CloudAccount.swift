@@ -70,11 +70,13 @@ enum FRBSpace {
         let project = CloudSettings.emulator ? "demo-frb" : "frb-francesco-redi"
         return SHA256.hash(data:Data((project + "/" + uid).utf8)).map { String(format:"%02x",$0) }.joined()
     }
-    static var domain: String {
-        let bundle = Bundle.main.bundleIdentifier ?? "FRB"
-        guard CloudSettings.enabled else { return bundle }
+    static func storageDomain(bundle:String,scope:String?) -> String {
         let name = scope ?? "signed-out"
         return name == "legacy" ? bundle : bundle + ".profile." + name
+    }
+    static var domain: String {
+        let bundle = Bundle.main.bundleIdentifier ?? "FRB"
+        return CloudSettings.enabled ? storageDomain(bundle:bundle,scope:scope) : bundle
     }
     static var defaults: UserDefaults {
         let name = domain
@@ -85,19 +87,19 @@ enum FRBSpace {
         return URL.applicationSupportDirectory.appendingPathComponent(domain, isDirectory:true)
             .appendingPathComponent("FRBProfile.plist")
     }
-    static func owner() throws -> String? {
-        do { return try String(contentsOf:binding, encoding:.utf8) }
+    static func owner(at url:URL = binding) throws -> String? {
+        do { return try String(contentsOf:url, encoding:.utf8) }
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
-    static func bind(_ key:String) throws {
-        try FileManager.default.createDirectory(at:binding.deletingLastPathComponent(),withIntermediateDirectories:true)
-        try Data(key.utf8).write(to:binding,options:[.withoutOverwriting,.completeFileProtection])
+    static func bind(_ key:String, at url:URL = binding) throws {
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data(key.utf8).write(to:url,options:[.withoutOverwriting,.completeFileProtection])
     }
-    static func container(legacy:Bool) throws -> ModelContainer {
+    static func container(legacy:Bool, directory:URL? = nil) throws -> ModelContainer {
         let schema = Schema([SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,
                              Participant.self,SchoolFile.self,ChatLine.self])
         if legacy { return try ModelContainer(for:schema) }
-        let dir = profile.deletingLastPathComponent()
+        let dir = directory ?? profile.deletingLastPathComponent()
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         let config = ModelConfiguration(schema:schema,url:dir.appendingPathComponent("private.store"),cloudKitDatabase:.none)
         return try ModelContainer(for:schema,configurations:[config])
@@ -172,7 +174,7 @@ struct SchoolStatus: Decodable {
         default: throw FRBError("Sblocca il dispositivo e riprova. Il profilo non è stato modificato.")
         }
         FRBSpace.defaults.set(PrivacyNotice.version,forKey:"privacyNotice")
-        UserDefaults.standard.set(true,forKey:"frb.accountBound")
+        if !CloudSettings.emulator { UserDefaults.standard.set(true,forKey:"frb.accountBound") }
     }
 }
 
@@ -191,6 +193,7 @@ struct SchoolStatus: Decodable {
     @Published var ready = false
     @Published var draft = RegistrationData()
     private var epoch = UUID()
+    private var refreshID = UUID()
     private var watcher: Task<Void,Never>?
     private var lastAttempt = Date.distantPast
     private var failures = 0
@@ -219,6 +222,7 @@ struct SchoolStatus: Decodable {
     func start() async {
         defer { loading = false }
         do {
+            WidgetSharing.publish(nil,force:true)
             try CloudSettings.configure()
             ready = true
             guard !CloudSettings.formTest, let identity = Auth.auth().currentUser else { return }
@@ -257,7 +261,7 @@ struct SchoolStatus: Decodable {
         guard let identity = Auth.auth().currentUser else { return }
         try await identity.reload()
         guard identity.isEmailVerified else { throw FRBError("Apri il link ricevuto per email, poi riprova.") }
-        _ = try await identity.getIDTokenForcingRefresh(true)
+        _ = try await identity.getIDToken(forcingRefresh:true)
         verified = true
         try await refresh()
     }
@@ -298,12 +302,14 @@ struct SchoolStatus: Decodable {
     func refresh() async throws {
         guard verified, let identity = Auth.auth().currentUser else { return }
         let stamp = epoch
+        let ticket = UUID()
+        refreshID = ticket
         var latest:SchoolStatus = try await fetch("state")
         if latest.refresh {
-            _ = try await identity.getIDTokenForcingRefresh(true)
+            _ = try await identity.getIDToken(forcingRefresh:true)
             latest = try await fetch("state")
         }
-        guard stamp == epoch, !latest.refresh else { throw CancellationError() }
+        guard ticket == refreshID, stamp == epoch, !latest.refresh else { throw CancellationError() }
         offline = false
         status = latest
         if let user = latest.user, user.state == "active", !latest.paused {
@@ -314,8 +320,9 @@ struct SchoolStatus: Decodable {
                 if owner == nil && !CloudSettings.emulator &&
                     !UserDefaults.standard.bool(forKey:"frb.fresh."+key) {
                     let legacy = try FRBSpace.container(legacy:true)
-                    let hasArchive = try FileManager.default.fileExists(atPath:FRBSpace.legacyFile.path) ||
-                        LocalData.hasPrivateArchive(legacy.mainContext) || !MailAccount.stored(in:.standard).isEmpty
+                    let privateRecords = try LocalData.hasPrivateArchive(legacy.mainContext)
+                    let hasArchive = FileManager.default.fileExists(atPath:FRBSpace.legacyFile.path) ||
+                        privateRecords || !MailAccount.stored(in:.standard).isEmpty
                     migration = hasArchive
                 }
                 if !migration { try mount(user,key:key,legacy:owner == key) }
@@ -348,6 +355,7 @@ struct SchoolStatus: Decodable {
         migration = false
         openInbox = false
         if school != nil {
+            school?.agenda.invalidate()
             school = nil
             CircularSync.shared.invalidate()
             FRBSpace.select(nil)
@@ -377,7 +385,7 @@ struct SchoolStatus: Decodable {
         catch { self.error = "Sblocca il dispositivo e riprova la disconnessione." }
     }
     func logout() async {
-        if let currentToken { _ = try? await request("device",["token":currentToken,"remove":true]) }
+        if CloudSettings.messaging { await disableMessaging() }
         if school != nil && Server.wantsRemote {
             FRBSpace.defaults.set(false,forKey:"circularRemote")
             FRBSpace.defaults.set(false,forKey:"gmailRemote")
@@ -427,7 +435,7 @@ struct SchoolStatus: Decodable {
     }
     func failure(_ problem:Error) {
         if problem is CancellationError { return }
-        if (problem as NSError).domain == "FIRAuthErrorDomain" { signOut() }
+        if (problem as NSError).domain == "FIRAuthErrorDomain" { signOut(); return }
         offline = true
         error = "Impossibile aggiornare l’account. Riprova quando sei online."
     }

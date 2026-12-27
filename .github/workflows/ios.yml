@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version && swift scripts/configure-firebase.swift
+      - name: Controlla riferimenti Xcode generati
+        run: |
+          plutil -lint FRB.xcodeproj/project.pbxproj
+          git diff --unified=0 -- FRB.xcodeproj/project.pbxproj
       - name: Compila il binario per iPhone (unsigned)
         env:
           STEFY_PUSH_URL: ${{ vars.STEFY_PUSH_URL }}
