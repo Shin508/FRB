@@ -24,6 +24,8 @@ SA = ACCOUNT + "@" + PROJECT + ".iam.gserviceaccount.com"
 ROLE = "frbPcUsers"
 PERMS = {"firebaseauth.users.get", "firebaseauth.users.update", "firebaseauth.users.delete"}
 TASK = "FRB-Account-PC"
+CLI_VERSION = "16.0.1"
+CLI_HOME = DATA / ("firebase-cli-" + CLI_VERSION)
 PAUSE = DATA / "fermo"
 STATUS = DATA / "stato.txt"
 
@@ -205,13 +207,33 @@ def resume():
     schedule()
 
 
+def firebase_command():
+    # Keep the deployment tool separate from the server and the shared npx cache.
+    CLI_HOME.mkdir(parents=True,exist_ok=True)
+    entry=CLI_HOME/"node_modules"/"firebase-tools"/"lib"/"bin"/"firebase.js"
+    version_file=CLI_HOME/"node_modules"/"firebase-tools"/"package.json"
+    rc=CLI_HOME/"node_modules"/"rc"/"package.json"
+    command=[executable("node.exe"),str(entry)]
+    if not (entry.is_file() and version_file.is_file() and rc.is_file() and
+            json.loads(version_file.read_text(encoding="utf-8")).get("version")==CLI_VERSION and
+            run([*command,"--version"],optional=True,capture=True,seconds=35) is not None):
+        print("Installo gli strumenti Firebase nella cartella privata del gestore. Attendi il completamento.")
+        run([executable("npm.cmd"),"install","--prefix",str(CLI_HOME),"--cache",str(CLI_HOME/"cache"),
+             "--no-audit","--no-fund","--ignore-scripts","--no-save","--package-lock=false",
+             "--fetch-retries=2","firebase-tools@"+CLI_VERSION,"rc@1.2.8"],cwd=CLI_HOME)
+        require(entry.is_file() and rc.is_file(),"Installazione degli strumenti Firebase incompleta.")
+        run([*command,"--version"],seconds=35)
+    return command
+
+
 def deploy():
     print("Pubblico soltanto le regole e gli indici del progetto Firebase",PROJECT)
     print("Per le proposte facoltative Gemini e statistiche rispondi N.")
     print("Se Firebase propone di eliminare indici esistenti, rifiuta la rimozione.")
-    cmd=[executable("npx.cmd"),"-y","firebase-tools@latest"]
+    cmd=firebase_command()
     run([*cmd,"login","--no-localhost"] if os.environ.get("FRB_MANUAL_LOGIN")=="1" else [*cmd,"login"])
     run([*cmd,"deploy","--project",PROJECT,"--only","firestore:rules,firestore:indexes"])
+    record("Regole e indici pubblicati. Avvio del gestore da verificare.")
 
 
 def owner():
@@ -287,6 +309,17 @@ def task_xml(user, python, script):
 </Task>"""
 
 
+def manual():
+    validate_adc()
+    PAUSE.unlink(missing_ok=True)
+    print("Avvio in primo piano. Tieni aperta questa finestra. Per fermare usa Ctrl+C.")
+    try:
+        # Keep Node in the console so the operator sees connection and restart errors.
+        node("worker",seconds=None)
+    except KeyboardInterrupt:
+        print("Gestore interrotto.")
+
+
 def schedule():
     validate_adc()
     xml=DATA / "attivita.xml"
@@ -300,7 +333,12 @@ def schedule():
     if existing is None:
         require(not xml.is_symlink(),"File di attività non valido.")
         xml.write_text(text,encoding="utf-16")
-        run([sch,"/Create","/TN",TASK,"/XML",str(xml)])
+        if run([sch,"/Create","/TN",TASK,"/XML",str(xml)],optional=True) is None:
+            print("Windows non ha registrato l’avvio automatico per questo utente.")
+            if input("Per tenere acceso il gestore in questa finestra scrivi AVVIA: ").strip()=="AVVIA":
+                manual()
+                return
+            raise Problem("Attività non registrata. Per l’avvio manuale scegli 10.")
     else:
         require(str(Path(__file__).resolve()).casefold() in existing.replace("\x00","").casefold()
                 and " worker" in existing, "Esiste un'altra attività con lo stesso nome. Nessuna sovrascrittura.")
@@ -337,12 +375,13 @@ def package_ipa():
 
 
 def menu():
-    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,"8":package_ipa,"9":resume}
+    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,"8":package_ipa,"9":resume,"10":manual}
     print("\nFRB | Account su questo PC tramite Firebase\n")
     print("1   Configura e avvia\n2   Verifica stato\n3   Attiva il proprietario")
     print("4   Avvia o riprendi\n5   Ferma\n6   Aggiorna regole e indici\n7   Rinnova accesso Google")
     print("8   Prepara IPA privata per Firebase")
     print("9   Riprendi da accesso Google, regole e avvio")
+    print("10  Avvio manuale in questa finestra")
     print("0   Esci")
     selected=input("\nScelta: ").strip()
     if selected in options:
@@ -352,7 +391,7 @@ def menu():
 def stop():
     DATA.mkdir(parents=True,exist_ok=True)
     PAUSE.touch()
-    print("Arresto richiesto. Per riattivare usa Avvia o riprendi.")
+    print("Arresto dell’attività richiesto. Se usi la voce 10, premi Ctrl+C nella finestra di avvio manuale.")
 
 
 if __name__=="__main__":

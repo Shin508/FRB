@@ -98,6 +98,46 @@ class WindowsTests(unittest.TestCase):
                 host.resume()
                 self.assertEqual(calls,["auth","verified","deploy","start"])
 
+    def test_deploy_uses_private_cli_and_repairs_missing_rc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)
+            modules=path/"node_modules"
+            cli=modules/"firebase-tools"/"lib"/"bin"/"firebase.js"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            (modules/"firebase-tools"/"package.json").write_text(json.dumps({"version":host.CLI_VERSION}))
+            calls=[]
+            def run(args,**kwargs):
+                calls.append(args)
+                if args[0]=="npm.cmd":
+                    self.assertIn("firebase-tools@"+host.CLI_VERSION,args)
+                    self.assertIn("rc@1.2.8",args)
+                    self.assertIn(str(path/"cache"),args)
+                    (modules/"rc").mkdir()
+                    (modules/"rc"/"package.json").write_text("{}")
+                return ""
+            with (patch.object(host,"CLI_HOME",path),patch.object(host,"executable",side_effect=lambda name:name),
+                  patch.object(host,"run",side_effect=run),patch.object(host,"record")):
+                host.deploy()
+                self.assertEqual(calls[-1],["node.exe",str(cli),"deploy","--project",host.PROJECT,
+                                             "--only","firestore:rules,firestore:indexes"])
+                self.assertEqual(host.firebase_command(),["node.exe",str(cli)])
+                self.assertEqual(sum(cmd[0]=="npm.cmd" for cmd in calls),1)
+
+    def test_manual_launch_without_task_or_auth_bypass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pause=Path(temp,"stop")
+            pause.touch()
+            with (patch.object(host,"PAUSE",pause),patch.object(host,"node") as node,
+                  patch.object(host,"validate_adc",side_effect=[host.Problem("No login"),None])):
+                with self.assertRaises(host.Problem):
+                    host.manual()
+                self.assertTrue(pause.exists())
+                node.assert_not_called()
+                host.manual()
+                node.assert_called_once_with("worker",seconds=None)
+                self.assertFalse(pause.exists())
+
     def test_wait_for_identity_propagation(self):
         with patch.object(host,"google",side_effect=[None,host.SA]), patch.object(host.time,"sleep") as pause:
             host.wait_for_identity()
