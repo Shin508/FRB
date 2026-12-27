@@ -72,6 +72,32 @@ class WindowsTests(unittest.TestCase):
                 host.worker()
                 started.assert_called_once()
 
+    def test_impersonation_without_positional_account(self):
+        with patch.object(host,"google") as google, patch.object(host,"validate_adc") as validate:
+            host.authorize_worker()
+            google.assert_called_once_with("auth","application-default","login","--disable-quota-project",
+                    "--impersonate-service-account="+host.SA,capture=False)
+            validate.assert_called_once()
+
+    def test_resume_only_configured_identity_and_check_before_deploy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)
+            installed=path/"node_modules"/"firebase-admin"/"package.json"
+            installed.parent.mkdir(parents=True)
+            installed.touch()
+            calls=[]
+            with (patch.object(host,"GC",path),patch.object(host,"APP",path),patch.object(host,"ADC",path/"missing"),
+                  patch.object(host,"google",side_effect=["wrong",host.SA]),
+                  patch.object(host,"authorize_worker",side_effect=lambda:calls.append("auth")),
+                  patch.object(host,"verify_worker",side_effect=lambda:calls.append("verified")),
+                  patch.object(host,"deploy",side_effect=lambda:calls.append("deploy")),
+                  patch.object(host,"schedule",side_effect=lambda:calls.append("start"))):
+                with self.assertRaises(host.Problem):
+                    host.resume()
+                self.assertEqual(calls,[])
+                host.resume()
+                self.assertEqual(calls,["auth","verified","deploy","start"])
+
     def test_wait_for_identity_propagation(self):
         with patch.object(host,"google",side_effect=[None,host.SA]), patch.object(host.time,"sleep") as pause:
             host.wait_for_identity()

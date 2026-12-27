@@ -164,9 +164,21 @@ def provision():
                "--role="+role,"--condition=None")
     google("iam","service-accounts","add-iam-policy-binding",SA,"--member=user:"+who,
            "--role=roles/iam.serviceAccountTokenCreator","--condition=None")
-    print("Autorizza il servizio con lo stesso account nella finestra di Google.")
-    google("auth","application-default","login",who,"--disable-quota-project",
+    authorize_worker()
+    verify_worker()
+
+
+def authorize_worker():
+    # The impersonation flow requests only cloud-platform. A positional account
+    # makes gcloud 596 try to validate an OpenID token that this flow never requests.
+    print("Nella finestra di Google seleziona lo stesso proprietario del progetto",PROJECT)
+    google("auth","application-default","login","--disable-quota-project",
            "--impersonate-service-account="+SA,capture=False)
+    validate_adc()
+
+
+def verify_worker():
+    print("Verifico il collegamento del PC ad Authentication e Firestore.")
     validate_adc()
     for attempt in range(9):
         if node("check",capture=True,optional=True,seconds=50) is not None:
@@ -177,8 +189,25 @@ def provision():
     raise Problem("Accesso al progetto non ancora disponibile. Controlla i permessi Google e riprova.")
 
 
+def resume():
+    require(GC.is_dir() and (APP/"node_modules"/"firebase-admin"/"package.json").is_file(),
+            "Prima installa il gestore con la voce 1.")
+    require(google("iam","service-accounts","describe",SA,"--format=value(email)")==SA,
+            "Manca l’identità di FRB. Ripeti la configurazione con la voce 1.")
+    if ADC.exists():
+        validate_adc()
+        if node("check",capture=True,optional=True,seconds=50) is None:
+            authorize_worker()
+    else:
+        authorize_worker()
+    verify_worker()
+    deploy()
+    schedule()
+
+
 def deploy():
     print("Pubblico soltanto le regole e gli indici del progetto Firebase",PROJECT)
+    print("Per le proposte facoltative Gemini e statistiche rispondi N.")
     print("Se Firebase propone di eliminare indici esistenti, rifiuta la rimozione.")
     cmd=[executable("npx.cmd"),"-y","firebase-tools@latest"]
     run([*cmd,"login","--no-localhost"] if os.environ.get("FRB_MANUAL_LOGIN")=="1" else [*cmd,"login"])
@@ -308,11 +337,12 @@ def package_ipa():
 
 
 def menu():
-    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,"8":package_ipa}
+    options={"1":setup,"2":status,"3":owner,"4":schedule,"5":stop,"6":deploy,"7":provision,"8":package_ipa,"9":resume}
     print("\nFRB | Account su questo PC tramite Firebase\n")
     print("1   Configura e avvia\n2   Verifica stato\n3   Attiva il proprietario")
     print("4   Avvia o riprendi\n5   Ferma\n6   Aggiorna regole e indici\n7   Rinnova accesso Google")
     print("8   Prepara IPA privata per Firebase")
+    print("9   Riprendi da accesso Google, regole e avvio")
     print("0   Esci")
     selected=input("\nScelta: ").strip()
     if selected in options:
