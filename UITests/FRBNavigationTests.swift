@@ -291,6 +291,28 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(destination.waitForExistence(timeout:15))
     }
 
+    func testDocumentPreviewAndImportMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBUITest","-FRBDocumentTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        openTab("Scuola",title:"Scuola",in:app)
+        let documents = app.buttons["Documenti"].firstMatch
+        if !documents.isHittable { app.swipeUp() }
+        documents.tap()
+        let row = app.buttons["documents.row"].firstMatch
+        guard row.waitForExistence(timeout:10) else { return XCTFail("La foto non appare tra i documenti") }
+        row.tap()
+        XCTAssertTrue(app.buttons["documents.preview"].waitForExistence(timeout:8))
+        XCTAssertEqual(app.textFields["documents.name"].value as? String,"Appunti.png")
+        XCTAssertTrue(app.buttons["documents.export"].exists)
+        app.navigationBars["Documento"].buttons.firstMatch.tap()
+        let menu = app.buttons["documents.import"]
+        XCTAssertTrue(menu.waitForExistence(timeout:8))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Da File"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Dalla galleria"].exists)
+    }
+
     func testPersonalArchiveWithoutChat() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBUITest","-FRBCircularTest","-aiEnabled","NO","-stefyLocalContext","NO",

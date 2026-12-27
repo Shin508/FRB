@@ -138,8 +138,14 @@ enum SchoolTime {
     static let weekdays = ["Domenica","Lunedì","Martedì","Mercoledì","Giovedì","Venerdì","Sabato"]
     static func clock(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
     static func nextDay(_ days: Set<Int>, from date: Date = .now) -> Date? {
-        (1...7).compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: date)) }
-            .first { days.contains(calendar.component(.weekday, from: $0)) }
+        guard !days.isEmpty else { return nil }
+        let calendar = Self.calendar
+        let today = calendar.startOfDay(for: date)
+        for offset in 1...7 {
+            if let next = calendar.date(byAdding: .day, value: offset, to: today),
+               days.contains(calendar.component(.weekday, from: next)) { return next }
+        }
+        return nil
     }
 }
 

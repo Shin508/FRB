@@ -663,7 +663,7 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(HomeCards.decode("Attività aperte|ignora|Appuntamenti"),["Attività aperte","Appuntamenti"])
         XCTAssertEqual(HomeCards.decode("Appuntamenti|Attività aperte|Appuntamenti"),["Appuntamenti","Attività aperte"])
     }
-    @MainActor func testFileDedupAndPDFText() throws {
+    @MainActor func testFileDedupAndPDFText() async throws {
         let config = ModelConfiguration(isStoredInMemoryOnly:true)
         let container = try ModelContainer(for:SchoolFile.self,configurations:config)
         let db = container.mainContext
@@ -675,7 +675,91 @@ final class FRBTests: XCTestCase {
         let again = try Documents.save(data,name:"seconda copia",ext:"pdf",source:"https://scuola.example/1",in:db)
         XCTAssertEqual(first.digest,again.digest)
         XCTAssertEqual(try db.fetchCount(FetchDescriptor<SchoolFile>()),1)
-        XCTAssertTrue(try Documents.text(again).contains("Modulo scolastico"))
+        XCTAssertEqual(again.source,"https://scuola.example/1")
+        let text = try await Documents.text(again.contents,ext:"PDF")
+        XCTAssertTrue(text.contains("Modulo scolastico"))
+        guard case .image(let preview) = await DocumentPreview.make(data:data,ext:"PDF",side:56,scale:2)
+        else { return XCTFail("Manca la prima pagina del PDF") }
+        XCTAssertGreaterThan(preview.size.width,0)
+    }
+
+    @MainActor func testPhotoKeepsOriginalAndExportsOnlyWhenRequested() async throws {
+        let data = UIGraphicsImageRenderer(size:CGSize(width:400,height:200)).pngData { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x:0,y:0,width:400,height:200))
+        }
+        let photo = try DocumentPhoto(data:data, filename:"Appunti.jpg")
+        XCTAssertEqual(photo.name,"Appunti.png")
+        XCTAssertEqual(photo.ext,"png")
+        XCTAssertFalse(Documents.canAnalyze(photo.ext))
+        guard case .image(let preview) = await DocumentPreview.make(data:data,ext:photo.ext,side:56,scale:2)
+        else { return XCTFail("Miniatura della foto assente") }
+        let thumbnail = try XCTUnwrap(preview.cgImage)
+        XCTAssertLessThanOrEqual(thumbnail.width,112)
+        XCTAssertEqual(thumbnail.width,2 * thumbnail.height)
+        let config = ModelConfiguration(isStoredInMemoryOnly:true)
+        let container = try ModelContainer(for:SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,
+                                           Participant.self,SchoolFile.self,ChatLine.self,configurations:config)
+        let db = container.mainContext
+        let file = try Documents.save(photo.data,name:photo.name,ext:photo.ext,source:"",in:db)
+        file.category = "Lezioni"
+        let again = try Documents.save(data,name:"Copia.png",ext:"png",source:"",in:db)
+        XCTAssertEqual(again.name,photo.name)
+        XCTAssertEqual(again.category,"Lezioni")
+        XCTAssertEqual(again.contents,data)
+        XCTAssertEqual(try db.fetchCount(FetchDescriptor<SchoolFile>()),1)
+        for include in [false,true] {
+            let json = try LocalData.export(db,includeDocuments:include)
+            let archive = try XCTUnwrap(JSONSerialization.jsonObject(with:json) as? [String:Any])
+            let files = try XCTUnwrap(archive["documenti"] as? [[String:String]])
+            XCTAssertEqual(files.count,include ? 1 : 0)
+            if include { XCTAssertEqual(files.first?["base64"],data.base64EncodedString()) }
+        }
+    }
+
+    func testDocumentReadPreviewAndTemporaryFileCleanup() async throws {
+        let data = Data("  Appunti di storia\nSeconda riga".utf8)
+        let url = try await Documents.temporaryCopy(data,name:"../Appunti.txt",ext:"txt")
+        defer { Documents.removeCopy(url) }
+        XCTAssertEqual(url.lastPathComponent,"Appunti.txt")
+        let imported = try await Documents.read(url)
+        XCTAssertEqual(imported,data)
+        let passages = try await SchoolRetrieval.importFile(url)
+        XCTAssertEqual(passages.first?.body,String(decoding:data,as:UTF8.self))
+        guard case .text(let excerpt) = await DocumentPreview.make(data:data,ext:"TXT",side:56,scale:2)
+        else { return XCTFail("Estratto mancante") }
+        XCTAssertEqual(excerpt,"Appunti di storia\nSeconda riga")
+        Documents.removeCopy(url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:url.deletingLastPathComponent().path))
+    }
+
+    func testInvalidDocumentAndSizeLimit() async throws {
+        let data = Data("Non è una foto".utf8)
+        XCTAssertThrowsError(try DocumentPhoto(data:data,filename:"Foto.jpg"))
+        for ext in ["jpg","pdf"] {
+            guard case .unavailable = await DocumentPreview.make(data:data,ext:ext,side:56,scale:2)
+            else { return XCTFail("Anteprima inattesa per \(ext)") }
+        }
+        let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to:url)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let handle = try FileHandle(forWritingTo:url)
+        try handle.truncate(atOffset:UInt64(Documents.maxBytes + 1))
+        try handle.close()
+        do {
+            _ = try await Documents.read(url)
+            XCTFail("File oltre il limite accettato")
+        } catch let error as FRBError {
+            XCTAssertTrue(error.message.contains("20 MB"))
+        }
+    }
+
+    func testSearchTermsAndReadableExtensions() {
+        XCTAssertEqual(SchoolRetrieval.terms("Lezioni, VERIFICHE e compiti entro la scadènza dei moduli"),
+                       ["lezione","verifica","compito","entro","scadenze","la","moduli"])
+        XCTAssertEqual(SchoolRetrieval.terms("Entro quando?"),["entro","quando","scadenze"])
+        XCTAssertEqual(["PDF","txt","Md","CSV","jpeg","heic","docx",""].filter(Documents.canAnalyze),
+                       ["PDF","txt","Md","CSV"])
     }
 }
 

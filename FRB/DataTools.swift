@@ -61,12 +61,13 @@ enum LocalData {
         if includeDocuments {
             var bytes = 0
             for file in try db.fetch(FetchDescriptor<SchoolFile>()) {
-                bytes += file.contents.count
+                let contents = file.contents
+                bytes += contents.count
                 guard bytes <= 64 * 1024 * 1024 else {
                     throw FRBError("Oltre 64 MB di documenti. Esporta senza allegati e salva i file singolarmente da Documenti.")
                 }
                 files.append(["nome":file.name,"sha256":file.digest,"categoria":file.category,"fonte":file.source,
-                              "estensione":file.ext,"base64":file.contents.base64EncodedString()])
+                              "estensione":file.ext,"base64":contents.base64EncodedString()])
             }
         }
         let chat: [[String:String]] = !includeChat ? [] : try db.fetch(FetchDescriptor<ChatLine>(sortBy:[SortDescriptor(\.date)])).map {

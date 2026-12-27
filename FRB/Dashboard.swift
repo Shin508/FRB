@@ -13,14 +13,15 @@ enum HomeCards {
 struct DashboardSettings: View {
     @AppStorage("cards") var order = HomeCards.defaultOrder
     var body: some View {
+        let cards = HomeCards.decode(order)
         List {
             Section("In evidenza") {
-                ForEach(HomeCards.decode(order),id:\.self) { Text(HomeCards.title($0)) }
+                ForEach(cards,id:\.self) { Text(HomeCards.title($0)) }
                 .onMove { from,to in var items = HomeCards.decode(order); items.move(fromOffsets:from,toOffset:to); order = items.joined(separator:"|") }
                 .onDelete { at in var items = HomeCards.decode(order); items.remove(atOffsets:at); order = items.joined(separator:"|") }
             }
             Section("Aggiungi alla home") {
-                ForEach(HomeCards.all.filter { !HomeCards.decode(order).contains($0) },id:\.self) { value in
+                ForEach(HomeCards.all.filter { !cards.contains($0) },id:\.self) { value in
                     Button(HomeCards.title(value),systemImage:"plus") { order = (HomeCards.decode(order) + [value]).joined(separator:"|") }
                 }
             }

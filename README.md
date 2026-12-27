@@ -38,6 +38,12 @@ Il pacchetto contiene un progetto Xcode apribile, sette widget, le suite XCTest 
 3. Alla prima apertura il benvenuto con logo, archi blu, nome della scuola e tricolore dura 4 secondi. Agli avvii successivi e al rientro dallo sfondo dura circa 2,8 secondi, con il marchio più piccolo. Con Riduci movimento o risparmio energetico resta una dissolvenza della stessa durata complessiva. Dopo il benvenuto crea il profilo e segui la guida o scegli **Salta**. Per usare i servizi personali, apri Scuola → Impostazioni. Orario, attività, raccolte e documenti si salvano sul telefono. Le lezioni ricorrenti seguono il calendario Europe/Rome. Il prossimo giorno scolastico deriva dall’orario settimanale inserito, senza un calendario automatico delle festività.
 4. Apri Circolari, cerca un numero o un titolo e seleziona il risultato. Il testo completo si carica alla prima apertura. Tocca un allegato per salvarlo sul telefono. Le copie già acquisite rimangono disponibili offline.
 
+## Documenti e foto
+
+In **Scuola → Documenti → Importa** scegli **Da File** oppure **Dalla galleria**. Puoi selezionare più foto. FRB salva sul dispositivo solo gli elementi scelti, fino a 20 MB ciascuno, senza ritagliare le immagini. Se due file hanno lo stesso contenuto, trovi una sola copia.
+
+Un singolo elemento si apre subito. Le foto importate insieme compaiono in **Ultima importazione**. Nell’elenco vedi le miniature di immagini e PDF e un estratto dei file di testo. Tocca **Apri anteprima** per consultare il documento con Quick Look. Per altri formati la disponibilità dell’anteprima dipende da iOS. Le foto possono contenere metadati, compresa la posizione. Controllali prima di condividere il file o includerlo nell’esportazione.
+
 ## Widget su iPhone
 
 1. In **Scuola → Impostazioni → Widget e Siri** attiva solo le sezioni che vuoi rendere visibili. Le nuove voci sono spente all’inizio. Il vecchio interruttore dell’orario mantiene la sua impostazione.

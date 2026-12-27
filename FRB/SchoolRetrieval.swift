@@ -37,7 +37,7 @@ enum SchoolRetrieval {
             guard !pages.isEmpty else { throw FRBError("Il PDF non contiene testo selezionabile.") }
             return pages
         }
-        guard ["txt","md","csv"].contains(ext.lowercased()), let text = String(data: data, encoding: .utf8) else {
+        guard Documents.isPlainText(ext), let text = String(data: data, encoding: .utf8) else {
             throw FRBError("Scegli un PDF con testo o un file UTF-8.")
         }
         guard text.count <= 120_000 else { throw FRBError("Documento troppo lungo per una sola analisi.") }
@@ -45,12 +45,8 @@ enum SchoolRetrieval {
     }
 
     static func importFile(_ url: URL) async throws -> [SchoolPassage] {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Documents.maxBytes else {
-            throw FRBError("Dimensione massima 20 MB.")
-        }
-        let pages = try document(name: url.lastPathComponent, ext: url.pathExtension, data: Data(contentsOf: url), priority: 12)
+        let data = try await Documents.read(url)
+        let pages = try document(name: url.lastPathComponent, ext: url.pathExtension, data: data, priority: 12)
         guard !pages.isEmpty else { throw FRBError("Documento senza testo.") }
         return pages
     }
@@ -60,14 +56,21 @@ enum SchoolRetrieval {
         return select(pages, query: query)
     }
 
+    private static let stop: Set<String> = ["che","per","come","cosa","del","dei","con","gli","sono","una","della","alla","nel","mia","devo","dice","quali"]
+    private static let equivalents = [
+        "compiti":"compito", "raccolte":"raccolta", "verifiche":"verifica", "scadenza":"scadenze",
+        "consegnare":"consegna", "autorizzazioni":"autorizzazione", "circolari":"circolare",
+        "lezioni":"lezione", "eventi":"evento", "orari":"orario", "chiusa":"chiusura",
+        "chiusure":"chiusura", "sospese":"sospensione"
+    ]
+
     static func terms(_ text: String) -> Set<String> {
-        let stop: Set<String> = ["che","per","come","cosa","del","dei","con","gli","sono","una","della","alla","nel","mia","devo","dice","quali"]
-        let words = text.folding(options: [.diacriticInsensitive,.caseInsensitive], locale: Locale(identifier: "it_IT"))
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        let equivalents = ["compiti":"compito", "raccolte":"raccolta", "verifiche":"verifica", "scadenza": "scadenze", "consegnare": "consegna", "autorizzazioni": "autorizzazione",
-                           "circolari": "circolare", "lezioni": "lezione", "eventi": "evento", "orari": "orario",
-                           "chiusa": "chiusura", "chiusure": "chiusura", "sospese": "sospensione"]
-        var result = Set(words.filter { $0.count > 1 }.map { equivalents[$0] ?? $0 }).subtracting(stop)
+        var result = Set<String>()
+        for token in ItalianText.fold(text).split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where token.count > 1 {
+            let word = String(token)
+            let term = equivalents[word] ?? word
+            if !stop.contains(term) { result.insert(term) }
+        }
         if result.contains("entro") { result.insert("scadenze") }
         return result
     }

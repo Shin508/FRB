@@ -574,9 +574,10 @@ struct AssistantView: View {
             var pool = [SchoolPassage]()
             for file in files where selected == nil || file.source == selected?.id {
                 try Task.checkCancellation()
+                guard Documents.canAnalyze(file.ext) else { continue }
                 let result = await SchoolRetrieval.searchDocument(name:file.name,ext:file.ext,data:file.contents,
                     url:nil,priority:selected == nil ? 0 : 5,query:question)
-                pool = SchoolRetrieval.select(pool + result,query:question)
+                if !result.isEmpty { pool = SchoolRetrieval.select(pool + result,query:question) }
             }
             var result = try await SchoolAssistant.documentAnswer(pool,query:question,limit:limit)
             if let selected { result.sources = [selected.id] }
