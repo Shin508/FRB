@@ -244,6 +244,7 @@ struct SchoolStatus: Decodable {
                 guard Self.strong(password) else { throw FRBError("Scegli una password più sicura.") }
                 identity = try await Auth.auth().createUser(withEmail:email,password:password).user
             } else {
+                draft = RegistrationData()
                 identity = try await Auth.auth().signIn(withEmail:email,password:password).user
             }
             failures = 0
@@ -264,6 +265,11 @@ struct SchoolStatus: Decodable {
         _ = try await identity.getIDToken(forcingRefresh:true)
         verified = true
         try await refresh()
+        // Only submit the form confirmed for this identity in this session.
+        // On a cold start no draft is persisted, so the user confirms the form again.
+        if status != nil, user == nil, status?.paused == false, draft.valid {
+            try await change("apply",draft.payload)
+        }
     }
     func request(_ command:String,_ input:[String:Any] = [:]) async throws -> Data {
         guard let base = CloudSettings.endpoint, let identity = Auth.auth().currentUser else { throw CancellationError() }
@@ -296,6 +302,7 @@ struct SchoolStatus: Decodable {
     }
     func change(_ command:String,_ input:[String:Any]) async throws {
         _ = try await request(command,input)
+        if command == "apply" { draft = RegistrationData() }
         try await refresh()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }

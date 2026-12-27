@@ -7,6 +7,7 @@ const seconds = () => Math.floor(Date.now()/1000)
 const hash = value => createHash('sha256').update(value).digest('hex')
 const id = value => { check(typeof value === 'string' && /^[\w-]{1,128}$/.test(value)); return value }
 const rows = snap => snap.docs.map(d => ({...d.data(), id:d.id, created:d.get('created')?.toMillis() || 0}))
+const revision = (signal, settings) => (signal || '') + ':' + (settings || '')
 const titles = {
   approve:'Account approvato', reject:'Richiesta rifiutata', correction:'Correzione richiesta',
   assign:'Autorizzazioni aggiornate', restore:'Account riattivato', suspend:'Account sospeso',
@@ -100,7 +101,7 @@ export function accounts({db, auth, messaging}) {
         const notices = user && user.state !== 'suspended' && !paused && fresh
           ? rows(await tx.get(inbox(uid).orderBy('created','desc').limit(50))) : []
         return {value:{user:user && {...user,id:uid,created:user.created.toMillis()}, admin, refresh:!fresh,
-          paused, maintenance:!!settings.maintenance, boards:!!settings.boards && active, notices, revision:signal.get('revision') || ''}}
+          paused, maintenance:!!settings.maintenance, boards:!!settings.boards && active, notices, revision:revision(signal.get('revision'),settings.revision)}}
       }
       if (command === 'apply') {
         check(!paused,503)
@@ -151,6 +152,7 @@ export function accounts({db, auth, messaging}) {
         const item = inbox(uid).doc(id(input.item))
         check((await tx.get(item)).exists,404)
         tx.update(item,{read:true})
+        tx.set(ref('signals',uid),{revision:randomUUID()})
         return {}
       }
       if (command === 'export') {
@@ -172,6 +174,7 @@ export function accounts({db, auth, messaging}) {
       check(active,403)
       if (command === 'rename') {
         tx.update(me,{first:line(input.first),last:line(input.last),updated:now()})
+        tx.set(ref('signals',uid),{revision:randomUUID()})
         return {}
       }
       if (command === 'directory' || command === 'history') {
@@ -190,7 +193,7 @@ export function accounts({db, auth, messaging}) {
         administrator(token,user)
         check(typeof input.maintenance === 'boolean' && typeof input.boards === 'boolean' && input.operation)
         if ((await tx.get(ref('auditLogs',key))).exists) return {}
-        tx.set(config,{maintenance:input.maintenance,boards:input.boards,updated:now()})
+        tx.set(config,{revision:randomUUID(),maintenance:input.maintenance,boards:input.boards,updated:now()})
         log(tx,key,uid,uid,command,user.role,user.role)
         return {}
       }
@@ -246,7 +249,8 @@ export function accounts({db, auth, messaging}) {
     }
   }
   // No personal payload on the invalidation channel. The next request verifies the token again.
-  function watch(uid, revision, response) {
+  function watch(uid, previous, response) {
+    check(typeof previous === 'string' && previous.length <= 100)
     const stops = []
     let finished = false
     const finish = changed => {
@@ -258,11 +262,13 @@ export function accounts({db, auth, messaging}) {
     }
     const timer = setTimeout(()=>finish(false),45000)
     response.on('close',()=>finish(false))
-    stops.push(ref('signals',uid).onSnapshot(doc=>{
-      if ((doc.get('revision') || '') !== revision) finish(true)
-    },()=>finish(false)))
-    let initial = true
-    stops.push(config.onSnapshot(()=>{ if (!initial) finish(true); initial=false },()=>finish(false)))
+    // Compare both initial snapshots, including changes made between state and watch.
+    const expected = previous.split(':')
+    for (const [index, document] of [ref('signals',uid),config].entries()) {
+      stops.push(document.onSnapshot(doc=>{
+        if ((doc.get('revision') || '') !== expected[index]) finish(true)
+      },()=>finish(false)))
+    }
   }
   return {handle,bootstrap,watch,purge}
 }

@@ -160,7 +160,9 @@ struct CloudAccess:View {
             .padding(22).frame(maxWidth:560).frame(maxWidth:.infinity)
         }
         .background(FRBStyle.canvas).disabled(account.busy)
-        .onChange(of:account.signedIn) { _,_ in password=""; repeated=""; page = .login; information="" }
+        .onChange(of:account.signedIn) { _,_ in password=""; repeated=""; page = .login; information=""
+            email=""; resetLink=""; editing=false
+        }
     }
     @ViewBuilder private var entry:some View {
         switch page {
@@ -182,9 +184,9 @@ struct CloudAccess:View {
             action("Continua",disabled:!matches || !LocalAccount.validEmail(address) || account.draft.first.isEmpty || account.draft.last.isEmpty) {
                 changePage(.school)
             }
-            Button("Torna ad Accedi") { changePage(.login) }
+            Button("Torna ad Accedi") { account.draft=RegistrationData(); changePage(.login) }
         case .school:
-            ServiceBanner(symbol:"building.columns",title:"La tua scuola",detail:"Passaggio 2 di 2 · Dopo la verifica invierai la richiesta.")
+            ServiceBanner(symbol:"building.columns",title:"La tua scuola",detail:"Passaggio 2 di 2 · La verifica dell’email invia la richiesta.")
             schoolFields
             action("Crea account",disabled:!account.draft.valid || !matches) {
                 account.run { try await account.login(address,password,create:true) }
@@ -256,6 +258,10 @@ struct CloudAccess:View {
         } else if let user = account.user {
             ServiceBanner(symbol:"person.badge.clock",title:user.label,detail:user.name + " · " + user.displayRole.label)
             Text(user.email)
+            if CloudSettings.emulator {
+                Text("UID di prova").font(.caption).foregroundStyle(.secondary)
+                Text(user.id).font(.footnote.monospaced()).textSelection(.enabled)
+            }
             if !user.section.isEmpty { Text([user.site,user.section,user.track].joined(separator:" · ")) }
             if !user.reason.isEmpty { Text(user.reason) }
             if ["correction","rejected"].contains(user.state) {

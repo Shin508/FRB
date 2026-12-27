@@ -26,7 +26,7 @@ test('Admin cannot be requested, assigned or suspended',()=>{
 test('Server ignores fabricated privileges and private fields',()=>{
   const data = application({...form,role:'admin',state:'active',material:true,password:'ignored'},email)
   assert.deepEqual(data,pending)
-  for(const patch of [{privacy:4},{site:''},{section:'9G'},{first:'\n'},{track:'??'}])
+  for(const patch of [{privacy:4},{site:''},{section:'9G'},{first:'\n'},{track:'??'},{track:['Informatica']},{section:['3C']},{site:['Belpasso']}])
     assert.throws(()=>application({...form,...patch},email),Denied)
 })
 test('Rejection and correction require a reason and allow a fresh request',()=>{

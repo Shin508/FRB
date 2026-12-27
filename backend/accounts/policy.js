@@ -26,7 +26,10 @@ export function application(input, email, previous) {
   const {requested, site, section, track} = input
   check(roles.includes(requested) && input.privacy === 5 && !!email)
   const student = requested !== 'teacher'
-  if (student) classKey([site, section, track].join('|'))
+  if (student) {
+    check([site, section, track].every(value => typeof value === 'string'))
+    classKey([site, section, track].join('|'))
+  }
   else check(!section && !track && (!site || sites.includes(site)))
   return {
     first: line(input.first), last: line(input.last), email, requested,

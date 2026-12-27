@@ -21,7 +21,7 @@ jobs:
       - name: Controlla riferimenti Xcode generati
         run: |
           plutil -lint FRB.xcodeproj/project.pbxproj
-          git diff --unified=0 -- FRB.xcodeproj/project.pbxproj
+          git diff --exit-code -- FRB.xcodeproj/project.pbxproj
       - name: Compila il binario per iPhone (unsigned)
         env:
           STEFY_PUSH_URL: ${{ vars.STEFY_PUSH_URL }}
@@ -46,6 +46,16 @@ jobs:
           # Rendi il gruppo visibile ai programmi di rifirma anche senza un team in CI.
           app=Payload/FRB.app
           widget="$app/PlugIns/FRBWidget.appex"
+          python3 - "$app" <<'PY'
+          import pathlib, plistlib, sys
+          app = pathlib.Path(sys.argv[1])
+          info = plistlib.loads((app / "Info.plist").read_bytes())
+          assert not list(app.rglob("GoogleService-Info.plist"))
+          for key in ("FRBAccountURL", "FRBFirebaseAppID", "FRBFirebaseSender", "FRBFirebaseKey"):
+              assert not info.get(key), key
+          assert info["MinimumOSVersion"] == "17.0"
+          print("Public package checked for iOS 17 and private configuration")
+          PY
           group=$(plutil -extract FRBAppGroup raw "$app/Info.plist")
           test "$group" = "$(plutil -extract FRBAppGroup raw "$widget/Info.plist")"
           [[ "$group" == group.?* ]]
