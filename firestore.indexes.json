@@ -1,39 +1,11 @@
 {
   "indexes": [
     {
-      "collectionGroup": "notifications",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "uid",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "announcements",
       "queryScope": "COLLECTION",
       "fields": [
         {
           "fieldPath": "classId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "auditLogs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "target",
           "order": "ASCENDING"
         },
         {
@@ -53,6 +25,24 @@
       "collectionGroup": "announcements",
       "fieldPath": "body",
       "indexes": []
+    },
+    {
+      "collectionGroup": "items",
+      "fieldPath": "created",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
     }
   ]
 }

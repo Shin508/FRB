@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - run: npm --prefix backend/accounts install --ignore-scripts
       - run: npm --prefix backend/accounts test
       - run: npx -y firebase-tools@latest emulators:exec --project demo-frb --only auth,firestore "npm --prefix backend/accounts run integration"

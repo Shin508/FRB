@@ -99,7 +99,7 @@ export function accounts({db, auth, messaging}) {
         const notices = user && user.state !== 'suspended' && !paused && fresh
           ? rows(await tx.get(inbox(uid).orderBy('created','desc').limit(50))) : []
         return {value:{user:user && {...user,id:uid,created:user.created.toMillis()}, admin, refresh:!fresh,
-          paused, boards:!!settings.boards && active, notices, revision:signal.get('revision') || ''}}
+          paused, maintenance:!!settings.maintenance, boards:!!settings.boards && active, notices, revision:signal.get('revision') || ''}}
       }
       if (command === 'apply') {
         check(!paused,503)
@@ -195,7 +195,7 @@ export function accounts({db, auth, messaging}) {
       }
       if (command === 'board') {
         check(settings.boards,403)
-        if (input.classId !== 'all' && input.classId !== user.site) audience(user,input.classId)
+        if (input.classId !== 'all' && !(user.site && input.classId === user.site) && !admin) audience(user,input.classId)
         const list = await tx.get(db.collection('announcements').where('classId','==',input.classId)
           .orderBy('created','desc').limit(50))
         return {value:{items:rows(list).map(({author,...data})=>({...data,mine:author===uid}))}}
