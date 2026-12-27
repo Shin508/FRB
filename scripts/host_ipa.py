@@ -11,11 +11,11 @@ import webbrowser
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build" / "FRB-privata" / "FRB-da-rifirmare.ipa"
+OUT = ROOT / "build" / "FRB-privata" / "FRB-studenti-da-rifirmare.ipa"
 CONFIG = ROOT / "Config" / "GoogleService-Info.plist"
-RUN = "52157454169"
-ARTIFACT = "17995650920"
-DIGEST = "05234c3527728e8b1a717274f31c33ef7aa99f32e639a25830351e52545ff177"
+RUN = "52184282216"
+ARTIFACT = "18007135008"
+DIGEST = "1761779353183bd70be377b6663596802244b601af31e511093a2b1f6cf63da8"
 URL = f"https://github.com/Shin508/FRB/actions/runs/{RUN}/artifacts/{ARTIFACT}"
 BUNDLE = "it.personale.stefy"
 APP = "Payload/FRB.app/"
