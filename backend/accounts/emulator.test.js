@@ -10,7 +10,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app'
 import {getAuth} from 'firebase-admin/auth'
 import {getFirestore} from 'firebase-admin/firestore'
 import {accounts} from './service.js'
-import {relay} from './relay.js'
+import {identity,relay} from './relay.js'
 
 const projectId='demo-frb'
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080')
@@ -19,6 +19,15 @@ const app=initializeApp({projectId})
 const auth=getAuth(app), db=getFirestore(app)
 const env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync('../../firestore.rules','utf8')}})
 after(async()=>{ await env.cleanup(); await deleteApp(app) })
+test('Worker rechecks account identity, session validity and current role',()=>{
+  const request={email:'test@example.invalid',authTime:1000,role:'admin',version:2}
+  const account={uid:'x',email:request.email,emailVerified:true,tokensValidAfterTime:new Date(999000).toISOString(),
+    customClaims:{frbRole:'admin',frbVersion:3}}
+  assert.equal(identity('x',request,account).frbRole,'none')
+  assert.equal(identity('x',{...request,version:3},account).frbRole,'admin')
+  for(const patch of [{disabled:true},{emailVerified:false},{email:'other'},{tokensValidAfterTime:new Date(1001000).toISOString()}])
+    assert.throws(()=>identity('x',request,{...account,...patch}))
+})
 test('Rules reject direct reads and writes even with admin claims',async()=>{
   for(const ctx of [env.unauthenticatedContext(),env.authenticatedContext('a'),env.authenticatedContext('b',{frbRole:'admin'})]){
     const store=ctx.firestore()
@@ -63,28 +72,33 @@ test('Auth email verification, password recovery, claims, request lifecycle and 
     const slot='/frbJobs/'+signed.uid
     const api='http://127.0.0.1:8080/v1/'+root
     const headers={Authorization:'Bearer '+idToken,'Content-Type':'application/json'}
-    const nonce=randomUUID().replaceAll('-','')
-    const fields={phase:{stringValue:'queued'},command:{stringValue:'state'},body:{stringValue:'{}'},
-      nonce:{stringValue:nonce},email:{stringValue:signed.email},authTime:{integerValue:String(signed.auth_time)},
-      role:{stringValue:'none'},version:{integerValue:'0'}}
-    const write={update:{name:root+slot,fields},updateTransforms:[{fieldPath:'created',setToServerValue:'REQUEST_TIME'}]}
-    const res=await fetch(api+':commit',{method:'POST',headers,body:JSON.stringify({writes:[write]})})
-    assert.equal(res.status,200)
-    let reply
-    for(let i=0;i<60;i++){
-      const answer=await fetch(api+slot,{headers})
-      assert.equal(answer.status,200)
-      reply=(await answer.json()).fields
-      if(reply.phase.stringValue==='done')break
-      await new Promise(resolve=>setTimeout(resolve,150))
+    const send=async(command,input={})=>{
+      const nonce=randomUUID().replaceAll('-','')
+      const fields={phase:{stringValue:'queued'},command:{stringValue:command},body:{stringValue:JSON.stringify(input)},
+        nonce:{stringValue:nonce},email:{stringValue:signed.email},authTime:{integerValue:String(signed.auth_time)},
+        role:{stringValue:'none'},version:{integerValue:'0'}}
+      const write={update:{name:root+slot,fields},updateTransforms:[{fieldPath:'created',setToServerValue:'REQUEST_TIME'}]}
+      const res=await fetch(api+':commit',{method:'POST',headers,body:JSON.stringify({writes:[write]})})
+      assert.equal(res.status,200)
+      for(let i=0;i<60;i++){
+        const answer=await fetch(api+slot,{headers})
+        assert.equal(answer.status,200)
+        const reply=(await answer.json()).fields
+        assert.equal(reply.nonce.stringValue,nonce)
+        if(reply.phase.stringValue==='done'){
+          assert.equal(reply.code.integerValue,'200')
+          assert.equal(reply.body,undefined)
+          return JSON.parse(reply.result.stringValue)
+        }
+        await new Promise(resolve=>setTimeout(resolve,150))
+      }
+      assert.fail('No worker reply')
     }
-    assert.equal(reply.nonce.stringValue,nonce)
-    assert.equal(reply.code.integerValue,'200')
-    assert.equal(JSON.parse(reply.result.stringValue).admin,false)
-    assert.equal(reply.body,undefined)
+    assert.equal((await send('state')).admin,false)
+    assert.deepEqual(await send('apply',form),{})
+    assert.equal((await send('state')).user.state,'pending')
     assert.equal((await fetch(api+slot,{headers:{}})).status,403)
   } finally { await stop() }
-  await service.handle(token,'apply',form)
   await assert.rejects(service.handle(token,'directory'))
   const owner=await auth.createUser({email:randomUUID()+'@example.org',emailVerified:true})
   const admin={uid:owner.uid,email:owner.email,email_verified:true,frbRole:'admin',frbVersion:2}

@@ -79,6 +79,7 @@ export function relay({db, auth, service}) {
     for (const [uid,l] of limits) if (l.minute < Math.floor(Date.now()/60000)-1) limits.delete(uid)
     const stale = await queue.where('created','<',new Date(Date.now()-90000)).limit(200).get()
     await Promise.all(stale.docs.map(d=>d.ref.delete({lastUpdateTime:d.updateTime}).catch(()=>{})))
+    console.log('FRB worker online')
   }
   function listen() {
     unsubscribe = queue.where('phase','==','queued').onSnapshot(snapshot=>{
