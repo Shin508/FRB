@@ -1,0 +1,13 @@
+{
+  "name": "frb-accounts",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test policy.test.js",
+    "integration": "node --test emulator.test.js"
+  },
+  "dependencies": { "firebase-admin": "^13.6.0" },
+  "devDependencies": { "@firebase/rules-unit-testing": "^5.0.0", "firebase": "^12.6.0" }
+}

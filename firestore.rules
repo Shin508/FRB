@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Solo il servizio FRB tramite IAM. Nemmeno un ID token admin accede direttamente.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

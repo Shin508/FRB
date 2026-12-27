@@ -9,4 +9,12 @@ __pycache__/
 .venv/
 xcuserdata/
 .DS_Store
+GoogleService-Info*.plist
+Config/Accounts.xcconfig
+*firebase-adminsdk*.json
+service-account*.json
+.firebase/
+*-debug.log*
+node_modules/
+.runtimeconfig.json
 
