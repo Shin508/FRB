@@ -1,0 +1,136 @@
+"""Offline tests. Never use a desktop account, Windows tasks or a live project."""
+import io
+import plistlib
+import hashlib
+import zipfile
+import host_ipa as ipa
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+from xml.etree import ElementTree
+
+import windows_host as host
+
+
+class WindowsTests(unittest.TestCase):
+    def test_auto_start(self):
+        path = Path("FRB & test/scripts/windows_host.py")
+        root = ElementTree.fromstring(host.task_xml("PC\\Test", "pythonw.exe", path))
+        fields = {e.tag.split("}")[-1]: e.text for e in root.iter()}
+        self.assertIn("LogonTrigger", fields)
+        self.assertEqual(fields["UserId"], "PC\\Test")
+        self.assertEqual(fields["LogonType"], "InteractiveToken")
+        self.assertEqual(fields["RunLevel"], "LeastPrivilege")
+        self.assertEqual(fields["MultipleInstancesPolicy"], "IgnoreNew")
+        self.assertEqual(fields["Arguments"], f'-I -X utf8 "{path}" worker')
+        self.assertNotIn("Password", fields)
+
+    def test_personal_and_wrong_project_credentials_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "adc.json")
+            with self.assertRaises(host.Problem):
+                host.validate_adc(path)
+            url = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + host.SA
+            info = {"type":"impersonated_service_account", "source_credentials":{"type":"authorized_user"},
+                    "service_account_impersonation_url":url + ":generateAccessToken"}
+            path.write_text(json.dumps(info))
+            host.validate_adc(path)
+            for change in ({"type":"service_account"}, {"type":"authorized_user"},
+                           {"service_account_impersonation_url":url.replace(host.PROJECT, "demo-frb")},
+                           {"source_credentials":{"type":"service_account"}}):
+                path.write_text(json.dumps({**info, **change}))
+                with self.assertRaises(host.Problem):
+                    host.validate_adc(path)
+
+    def test_runtime_clears_foreign_configuration(self):
+        with patch.dict(host.os.environ, {"GOOGLE_APPLICATION_CREDENTIALS":"other", "GCLOUD_PROJECT":"other",
+                         "FIRESTORE_EMULATOR_HOST":"local", "FRB_OWNER_EMAIL":"owner", "NODE_OPTIONS":"other",
+                         "FIREBASE_AUTH_EMULATOR_HOST":"local", "HOME":"test"}, clear=True):
+            with patch.object(host,"validate_adc"):
+                self.assertEqual(host.runtime_env(), {"GOOGLE_APPLICATION_CREDENTIALS":str(host.ADC),
+                    "GCLOUD_PROJECT":host.PROJECT, "HOME":"test"})
+
+    def test_worker_stops_and_records_no_private_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pause = Path(temp, "stop")
+            child = Mock()
+            child.stdout = io.BytesIO(b"FRB worker started\nprivate log\nFRB worker online\n")
+            child.poll.side_effect = [None, None, None, 0]
+            with (patch.object(host, "PAUSE", pause), patch.object(host, "record") as record,
+                  patch.object(host, "executable", return_value="node.exe"), patch.object(host, "runtime_env", return_value={}),
+                  patch.object(host.subprocess, "CREATE_NO_WINDOW", 0, create=True),
+                  patch.object(host.subprocess, "Popen", return_value=child) as started,
+                  patch.object(host.time, "sleep", side_effect=lambda _:pause.touch())):
+                host.worker()
+                self.assertEqual(started.call_args.args[0],["node.exe","server.js","worker"])
+                child.terminate.assert_called_once()
+                self.assertNotIn("private log", str(record.call_args_list))
+                record.assert_any_call("Gestore collegato a Firestore.")
+                record.assert_called_with("Gestore fermato")
+                host.worker()
+                started.assert_called_once()
+
+    def test_wait_for_identity_propagation(self):
+        with patch.object(host,"google",side_effect=[None,host.SA]), patch.object(host.time,"sleep") as pause:
+            host.wait_for_identity()
+            pause.assert_called_once_with(3)
+        with patch.object(host,"google",return_value="other"), patch.object(host.time,"sleep"):
+            with self.assertRaises(host.Problem):
+                host.wait_for_identity()
+
+    def test_setup_stops_before_deployment_on_failed_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with (patch.object(host, "DATA", Path(temp)), patch.object(host,"dependencies"),
+                  patch.object(host,"provision",side_effect=host.Problem("not authorized")),
+                  patch.object(host,"deploy") as deploy, patch.object(host,"schedule") as schedule):
+                with self.assertRaises(host.Problem):
+                    host.setup()
+                deploy.assert_not_called()
+                schedule.assert_not_called()
+
+
+class IPATests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        self.archive = base/"build.zip"
+        self.config = base/"client.plist"
+        self.out = base/"copy.ipa"
+        self.config.write_bytes(plistlib.dumps({"BUNDLE_ID":ipa.BUNDLE, "PROJECT_ID":"frb-francesco-redi",
+                "GOOGLE_APP_ID":"test", "API_KEY":"fake", "GCM_SENDER_ID":"123", "unrelated":"excluded"}))
+        binary = io.BytesIO()
+        with zipfile.ZipFile(binary,"w") as bundle:
+            for prefix, suffix, exe in [(ipa.APP,"","FRB"),(ipa.WIDGET,".widget","FRBWidget")]:
+                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,
+                    "FRBAppGroup":"group."+ipa.BUNDLE,"MinimumOSVersion":"17.0"}))
+                file = zipfile.ZipInfo(prefix+exe)
+                file.external_attr = 0o100755 << 16
+                bundle.writestr(file,b"app")
+        with zipfile.ZipFile(self.archive,"w") as outer:
+            outer.writestr("FRB-da-firmare.ipa",binary.getvalue())
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_only_client_configuration_changes(self):
+        ipa.make(self.archive,self.config,self.out,self.digest)
+        self.assertEqual(self.digest,hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        with zipfile.ZipFile(self.out) as output:
+            self.assertEqual(output.getinfo(ipa.APP+"FRB").external_attr >> 16,0o100755)
+            app = plistlib.loads(output.read(ipa.APP+"Info.plist"))
+            self.assertEqual(app["FRBAccountURL"],"firestore")
+            self.assertEqual(app["FRBFirebaseKey"],"fake")
+            self.assertEqual(app["FRBMessaging"],"NO")
+            self.assertNotIn("unrelated",app)
+            self.assertNotIn("FRBFirebaseKey",plistlib.loads(output.read(ipa.WIDGET+"Info.plist")))
+        with self.assertRaises(ValueError):
+            ipa.make(self.archive,self.config,self.out,self.digest)
+
+    def test_wrong_archive_or_project(self):
+        with self.assertRaises(ValueError):
+            ipa.make(self.archive,self.config,self.out,"0"*64)
+        self.config.write_bytes(plistlib.dumps({"PROJECT_ID":"other"}))
+        with self.assertRaises(ValueError):
+            ipa.make(self.archive,self.config,self.out,self.digest)
+        self.assertFalse(self.out.exists())

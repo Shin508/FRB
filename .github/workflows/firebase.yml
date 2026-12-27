@@ -5,6 +5,8 @@ on:
       - 'backend/accounts/**'
       - 'firestore.*'
       - 'firebase.json'
+      - 'scripts/*host*.py'
+      - 'FRB-Host.cmd'
       - '.github/workflows/firebase.yml'
   workflow_dispatch:
 permissions:
@@ -22,6 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - run: python3 -m unittest discover -s scripts -p "test*host*.py"
       - run: npm --prefix backend/accounts install --ignore-scripts
       - run: npm --prefix backend/accounts test
       - run: npx -y firebase-tools@latest emulators:exec --project demo-frb --only auth,firestore "npm --prefix backend/accounts run integration"
