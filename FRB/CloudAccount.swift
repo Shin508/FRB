@@ -307,6 +307,26 @@ struct SchoolStatus: Decodable {
     }
     // On the PC deployment, only Firebase endpoints receive network traffic.
     // Use non-persistent REST calls so iOS never queues an offline administrative action.
+    static func relayCommit(_ command:String,_ input:[String:Any],claims:[String:Any],
+                            name:String,nonce:String) throws -> Data {
+        guard input["password"] == nil, input["idToken"] == nil, input["refreshToken"] == nil else {
+            throw FRBError("Credenziali non ammesse nella richiesta.")
+        }
+        let data=try JSONSerialization.data(withJSONObject:input)
+        guard data.count <= 16384, let email=claims["email"] as? String,
+              let login=claims["auth_time"] as? NSNumber else { throw FRBError("Controlla i dati e l’accesso.") }
+        let version=(claims["frbVersion"] as? NSNumber)?.stringValue ?? "0"
+        let values:[String:[String:String]] = [
+            "phase":["stringValue":"queued"],"nonce":["stringValue":nonce],
+            "command":["stringValue":command],"body":["stringValue":String(decoding:data,as:UTF8.self)],
+            "email":["stringValue":email],"authTime":["integerValue":login.stringValue],
+            "version":["integerValue":version],"role":["stringValue":claims["frbRole"] as? String ?? "none"]
+        ]
+        let update:[String:Any]=["name":name,"fields":values]
+        let transform=["fieldPath":"created","setToServerValue":"REQUEST_TIME"]
+        let write:[String:Any]=["update":update,"updateTransforms":[transform]]
+        return try JSONSerialization.data(withJSONObject:["writes":[write]])
+    }
     private var sending = false
     private func firebaseCall(_ command:String,_ input:[String:Any],identity:FirebaseAuth.User,
                               stamp:UUID) async throws -> Data {
@@ -365,20 +385,7 @@ struct SchoolStatus: Decodable {
             return try JSONSerialization.data(withJSONObject:["changed":changed])
         }
         let nonce=UUID().uuidString.lowercased().replacingOccurrences(of:"-",with:"")
-        let data=try JSONSerialization.data(withJSONObject:input)
-        guard data.count <= 16384, let email=result.claims["email"] as? String,
-              let login=result.claims["auth_time"] as? NSNumber else { throw FRBError("Controlla i dati e l’accesso.") }
-        let version=(result.claims["frbVersion"] as? NSNumber)?.stringValue ?? "0"
-        let values:[String:[String:String]] = [
-            "phase":["stringValue":"queued"],"nonce":["stringValue":nonce],
-            "command":["stringValue":command],"body":["stringValue":String(decoding:data,as:UTF8.self)],
-            "email":["stringValue":email],"authTime":["integerValue":login.stringValue],
-            "version":["integerValue":version],"role":["stringValue":result.claims["frbRole"] as? String ?? "none"]
-        ]
-        let update:[String:Any]=["name":root+slot,"fields":values]
-        let transform=["fieldPath":"created","setToServerValue":"REQUEST_TIME"]
-        let write:[String:Any]=["update":update,"updateTransforms":[transform]]
-        let commit=try JSONSerialization.data(withJSONObject:["writes":[write]])
+        let commit=try Self.relayCommit(command,input,claims:result.claims,name:root+slot,nonce:nonce)
         _ = try await send(":commit",body:commit)
         let deadline = Date().addingTimeInterval(24)
         for milliseconds in [350,650,1000,1500,2200,3200,4100,5000,5200] {

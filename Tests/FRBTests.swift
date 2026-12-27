@@ -5,6 +5,32 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    @MainActor func testFirestoreRequestUsesOnlySessionMetadata() throws {
+        let claims: [String:Any] = ["auth_time":NSNumber(value:123), "email":"test@example.invalid",
+                                    "unrelated":"excluded"]
+        let name = "projects/demo-frb/databases/(default)/documents/frbJobs/example"
+        let nonce = String(repeating:"a",count:32)
+        func make(_ values:[String:Any]) throws -> Data {
+            try CloudAccount.relayCommit("state",values,claims:claims,name:name,nonce:nonce)
+        }
+        let data = try make([:])
+        let commit = try XCTUnwrap(try JSONSerialization.jsonObject(with:data) as? [String:Any])
+        let writes = try XCTUnwrap(commit["writes"] as? [[String:Any]])
+        XCTAssertEqual(writes.count,1)
+        let update = try XCTUnwrap(writes[0]["update"] as? [String:Any])
+        XCTAssertEqual(update["name"] as? String,name)
+        let fields = try XCTUnwrap(update["fields"] as? [String:[String:String]])
+        XCTAssertEqual(fields.keys.sorted(),["authTime","body","command","email","nonce","phase","role","version"])
+        XCTAssertEqual(fields["role"]?["stringValue"],"none")
+        XCTAssertEqual(fields["authTime"]?["integerValue"],"123")
+        XCTAssertEqual(fields["nonce"]?["stringValue"],nonce)
+        let transforms = try XCTUnwrap(writes[0]["updateTransforms"] as? [[String:String]])
+        XCTAssertEqual(transforms,[["fieldPath":"created","setToServerValue":"REQUEST_TIME"]])
+        XCTAssertThrowsError(try make(["password":"x"]))
+        XCTAssertThrowsError(try make(["idToken":"x"]))
+        XCTAssertThrowsError(try make(["body":String(repeating:"a",count:16384)]))
+    }
+
     @MainActor func testCloudRegistrationValidation() {
         XCTAssertFalse(SchoolRole.publicChoices.contains(.admin))
         XCTAssertFalse(CloudAccount.strong("Troppo1"))
