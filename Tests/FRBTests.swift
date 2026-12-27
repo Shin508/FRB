@@ -5,6 +5,32 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    @MainActor func testCloudRegistrationValidation() {
+        XCTAssertFalse(SchoolRole.publicChoices.contains(.admin))
+        XCTAssertFalse(CloudAccount.strong("Troppo1"))
+        XCTAssertFalse(CloudAccount.strong("solominuscole123"))
+        XCTAssertTrue(CloudAccount.strong("UnaFraseDiProva123"))
+        var draft = RegistrationData(first:"Ada", last:"Prova", accepted:true)
+        XCTAssertFalse(draft.valid)
+        draft.role = .teacher
+        draft.section = "3C"
+        XCTAssertTrue(draft.valid)
+        XCTAssertEqual(draft.payload["section"] as? String,"")
+        XCTAssertNil(draft.payload["password"])
+        draft.role = .representative
+        draft.site = "Paternò"
+        draft.track = "Informatica"
+        XCTAssertTrue(draft.valid)
+        draft.accepted = false
+        XCTAssertFalse(draft.valid)
+    }
+
+    func testAccountStorageKeysAreStableAndIsolated() {
+        XCTAssertEqual(FRBSpace.key("one"),FRBSpace.key("one"))
+        XCTAssertNotEqual(FRBSpace.key("one"),FRBSpace.key("two"))
+        XCTAssertFalse(FRBSpace.key("../../").contains("/"))
+    }
+
     @MainActor func testWidgetsOnlyShareOpenItemsAndAggregateProgress() throws {
         let open = CollectionBook("Teatro",source:"privato")
         open.notes = "privato"

@@ -64,6 +64,22 @@
 	<string>Leggi gli appuntamenti e salva gli eventi che confermi in Francesco Redi.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Visualizza e gestisci i promemoria che scegli sul tuo dispositivo.</string>
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
+	<key>FirebaseMessagingAutoInitEnabled</key>
+	<false/>
+	<key>FRBAccountURL</key>
+	<string>$(FRB_ACCOUNT_URL)</string>
+	<key>FRBFirebaseAppID</key>
+	<string>$(FRB_FIREBASE_APP_ID)</string>
+	<key>FRBFirebaseSender</key>
+	<string>$(FRB_FIREBASE_SENDER)</string>
+	<key>FRBFirebaseKey</key>
+	<string>$(FRB_FIREBASE_KEY)</string>
+	<key>FRBAttest</key>
+	<string>$(FRB_ATTEST)</string>
+	<key>FRBMessaging</key>
+	<string>$(FRB_MESSAGING)</string>
 	<key>FRBPushURL</key>
 	<string>$(STEFY_PUSH_URL)</string>
 	<key>UIBackgroundModes</key>

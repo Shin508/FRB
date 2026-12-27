@@ -69,8 +69,13 @@ struct MailAccount: Codable, Equatable, Identifiable {
 // One session per mailbox. The personal push service stays bound to the first
 // account, independently of the mailbox currently visible in the app.
 @MainActor final class Gmail: ObservableObject {
-    static let shared = Gmail()
-    private let defaults = UserDefaults.standard
+    static private(set) var shared = Gmail()
+    static func switchSpace() {
+        shared.resetSessions()
+        shared = Gmail()
+    }
+    private let defaults = FRBSpace.defaults
+    private let owner = FRBSpace.domain
     @Published private(set) var accounts: [MailAccount]
     @Published private(set) var selected: String
     @Published private(set) var changing = false
@@ -79,8 +84,8 @@ struct MailAccount: Codable, Equatable, Identifiable {
     var current: GmailSession? { sessions[selected] }
 
     private init() {
-        let saved = MailAccount.stored(in: .standard)
-        let active = UserDefaults.standard.string(forKey: "gmail.selected")
+        let saved = MailAccount.stored(in: FRBSpace.defaults)
+        let active = FRBSpace.defaults.string(forKey: "gmail.selected")
         accounts = saved
         selected = saved.first { $0.id == active }?.id ?? saved.first?.id ?? ""
         for account in saved { sessions[account.id] = GmailSession(account: account) }
@@ -106,6 +111,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
         defer { changing = false }
         let login = GmailSession(account: MailAccount(id: UUID().uuidString, address: ""))
         let account = try await login.authorize(existing: accounts, allowSending: allowSending)
+        guard owner == FRBSpace.domain else { throw CancellationError() }
         sessions[account.id]?.invalidate()
         sessions[account.id] = login
         var updated = accounts
@@ -133,6 +139,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
                 throw FRBError("Impossibile rimuovere l’iscrizione Gmail. Verifica la connessione al servizio e riprova.")
             }
         }
+        guard owner == FRBSpace.domain else { throw CancellationError() }
         try Vault.remove(account.refreshKey)
         session.invalidate()
         sessions[account.id] = nil
@@ -153,7 +160,8 @@ struct MailAccount: Codable, Equatable, Identifiable {
 }
 
 @MainActor final class GmailSession: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
-    private let defaults = UserDefaults.standard
+    private let defaults = FRBSpace.defaults
+    private let owner = FRBSpace.domain
     private(set) var account: MailAccount
     var address: String { account.address }
     init(account: MailAccount) { self.account = account; super.init() }
@@ -239,6 +247,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
         account = existing.first { $0.address.caseInsensitiveCompare(profile.emailAddress) == .orderedSame }
             ?? MailAccount(id: account.id, address: profile.emailAddress)
         account.sendGranted = allowSending
+        guard owner == FRBSpace.domain, valid else { throw CancellationError() }
         try Vault.put(refresh, account.refreshKey, accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
         use(result)
         defaults.set(profile.historyId, forKey: account.historyKey)
@@ -247,18 +256,19 @@ struct MailAccount: Codable, Equatable, Identifiable {
 
     func invalidate() {
         valid = false
+        browser?.cancel()
         access = ""
         expires = .distantPast
     }
 
     private func fetch<T: Decodable>(_ path: String, query: [String:String] = [:], body: Data? = nil, bearer: String? = nil) async throws -> T {
-        guard valid else { throw CancellationError() }
+        guard valid, owner == FRBSpace.domain else { throw CancellationError() }
         var url = URLComponents(string:"https://gmail.googleapis.com/gmail/v1/users/me/" + path)!
         if !query.isEmpty { url.queryItems = query.map { URLQueryItem(name:$0.key,value:$0.value) } }
         if bearer == nil && expires <= .now {
             guard let refresh = Vault.read(account.refreshKey) else { throw FRBError("Portachiavi Gmail non disponibile. Sblocca il dispositivo o ricollega l’account.") }
             let renewed = try await token(["grant_type":"refresh_token","refresh_token":refresh])
-            guard valid else { throw CancellationError() }
+            guard valid, owner == FRBSpace.domain else { throw CancellationError() }
             use(renewed)
         }
         var request = URLRequest(url:url.url!)
@@ -276,7 +286,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
         } catch let status as HTTP.Status where status.code == 403 {
             throw FRBError("Accesso Gmail negato. Verifica che la Gmail API sia attiva e che l’account abbia concesso i permessi.")
         }
-        guard valid else { throw CancellationError() }
+        guard valid, owner == FRBSpace.domain else { throw CancellationError() }
         return try JSONDecoder().decode(T.self,from:data)
     }
 

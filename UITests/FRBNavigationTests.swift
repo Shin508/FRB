@@ -1,6 +1,21 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    func testCloudFormsWithoutNetwork() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBAuthFormTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        app.launch()
+        XCTAssertTrue(app.buttons["frb.create"].waitForExistence(timeout:15))
+        app.buttons["Password dimenticata?"].tap()
+        XCTAssertTrue(app.buttons["Ho già il link"].waitForExistence(timeout:5))
+        app.buttons["Ho già il link"].tap()
+        XCTAssertTrue(app.buttons["Salva la nuova password"].waitForExistence(timeout:5))
+        app.buttons["Torna ad Accedi"].tap()
+        app.buttons["frb.create"].tap()
+        XCTAssertTrue(app.textFields["Nome"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.buttons["Continua"].isEnabled)
+    }
+
     func testWidgetLinksOpenSchoolSections() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:15))

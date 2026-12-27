@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+swift --version
+swift scripts/configure-firebase.swift
 arch="$(uname -m)"
 device="${SIMULATOR_ID:-$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime,rows in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in rows if d["name"].startswith("iPhone") and d.get("isAvailable")))')}"
 # Wait for system services before XCTest starts its launch timeout on a fresh runner.
@@ -20,6 +22,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
     fi
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
       -destination "platform=iOS Simulator,id=$tablet,arch=$arch" \
+      -only-testing:FRBUITests/FRBNavigationTests/testCloudFormsWithoutNetwork \
       -only-testing:FRBUITests/FRBNavigationTests/testCircularAnswerOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testDocumentPreviewAndImportMenu \
       -only-testing:FRBUITests/FRBNavigationTests/testPersonalArchiveWithoutChat \

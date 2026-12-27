@@ -21,7 +21,7 @@ extension Notification.Name {
 
 enum LocalData {
     @MainActor static func hasPrivateArchive(_ db: ModelContext) throws -> Bool {
-        if !MailAccount.stored(in: .standard).isEmpty { return true }
+        if !MailAccount.stored(in: FRBSpace.defaults).isEmpty { return true }
         return try db.fetchCount(FetchDescriptor<Lesson>()) > 0
             || db.fetchCount(FetchDescriptor<Assignment>()) > 0
             || db.fetchCount(FetchDescriptor<SchoolFile>()) > 0
@@ -29,7 +29,7 @@ enum LocalData {
             || db.fetchCount(FetchDescriptor<ChatLine>()) > 0
     }
 
-    @MainActor static func pruneChats(_ db: ModelContext, days: Int = UserDefaults.standard.integer(forKey: "retain"), now: Date = .now) throws {
+    @MainActor static func pruneChats(_ db: ModelContext, days: Int = FRBSpace.defaults.integer(forKey: "retain"), now: Date = .now) throws {
         let duration = [7, 30].contains(days) ? days : 0
         let cutoff = now.addingTimeInterval(-Double(duration) * 86400)
         let expired = try db.fetch(FetchDescriptor<ChatLine>()).filter { duration == 0 || $0.date < cutoff }
@@ -103,8 +103,9 @@ enum LocalData {
 
 extension AccountSession {
     @MainActor func deleteLocalData(_ db: ModelContext, agenda: Agenda, localOnly: Bool = false) async throws {
-        guard case .active = state, let domain = Bundle.main.bundleIdentifier else { return }
-        let prefs = UserDefaults.standard
+        guard case .active = state, FRBSpace.available else { return }
+        let domain = FRBSpace.domain
+        let prefs = FRBSpace.defaults
         let gmail = Gmail.shared
         guard !gmail.changing else { throw FRBError("Attendi la conclusione dell’operazione Gmail.") }
         prefs.set(false, forKey: "gmailRemote")

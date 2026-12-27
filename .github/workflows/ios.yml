@@ -17,6 +17,7 @@ jobs:
     runs-on: ${{ contains(github.event.head_commit.message, '[macos-intel]') && 'macos-26-intel' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
+      - run: swift --version && swift scripts/configure-firebase.swift
       - name: Compila il binario per iPhone (unsigned)
         env:
           STEFY_PUSH_URL: ${{ vars.STEFY_PUSH_URL }}
@@ -34,6 +35,7 @@ jobs:
       - name: Prepara IPA da rifirmare
         run: |
           test -d build/device/Build/Products/Release-iphoneos/FRB.app
+          test -x build/device/Build/Products/Release-iphoneos/FRB.app/FRB
           mkdir -p build/unsigned/Payload
           ditto build/device/Build/Products/Release-iphoneos/FRB.app build/unsigned/Payload/FRB.app
           cd build/unsigned
@@ -52,6 +54,8 @@ jobs:
             test "$group" = "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' signed.plist)"
           done
           ditto -c -k --keepParent Payload FRB-da-firmare.ipa
+          unzip -tq FRB-da-firmare.ipa
+          unzip -Z1 FRB-da-firmare.ipa | grep -Fx Payload/FRB.app/PlugIns/FRBWidget.appex/FRBWidget
       - uses: actions/upload-artifact@v4
         with:
           name: FRB-da-firmare

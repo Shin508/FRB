@@ -89,7 +89,7 @@ enum ItalianText {
 
 enum SchoolAssistant {
     static func requireAccess() throws {
-        guard UserDefaults.standard.bool(forKey:"aiEnabled") else {
+        guard FRBSpace.defaults.bool(forKey:"aiEnabled") else {
             throw FRBError("Attiva l’IA in Privacy e assistente per usare questa funzione.")
         }
     }

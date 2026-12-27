@@ -8,7 +8,7 @@ import UIKit
 
 enum Vault {
     static func query(_ id: String) -> [String: Any] {
-        [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:Bundle.main.bundleIdentifier ?? "FRB",
+        [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:FRBSpace.domain,
          kSecAttrAccount as String:id]
     }
     static func read(_ id: String) -> String? {
@@ -44,7 +44,7 @@ enum Vault {
 
 enum Server {
     static func request(_ path: String) throws -> URLRequest {
-        let base = UserDefaults.standard.string(forKey:"backend") ?? ""
+        let base = FRBSpace.defaults.string(forKey:"backend") ?? ""
         guard let url = URL(string:base), url.scheme == "https", url.host != nil, url.user == nil,
               let token = Vault.read("server:" + base), !token.isEmpty else {
             throw FRBError("Configura indirizzo HTTPS e token del servizio in Impostazioni.")
@@ -83,23 +83,23 @@ enum Server {
         return u
     }
     static var pushURL:URL? {
-        validEndpoint(UserDefaults.standard.string(forKey:"pushServer") ?? "") ?? bundledPushURL
+        validEndpoint(FRBSpace.defaults.string(forKey:"pushServer") ?? "") ?? bundledPushURL
     }
     static var wantsRemote: Bool {
-        UserDefaults.standard.bool(forKey: "circularRemote") || UserDefaults.standard.bool(forKey: "gmailRemote")
+        FRBSpace.defaults.bool(forKey: "circularRemote") || FRBSpace.defaults.bool(forKey: "gmailRemote")
     }
     static var hasPushService:Bool { pushURL != nil }
     static var pushEnrolled:Bool {
         guard let endpoint = pushURL else { return false }
-        return UserDefaults.standard.string(forKey:"pushEnrollment") == endpoint.absoluteString
+        return FRBSpace.defaults.string(forKey:"pushEnrollment") == endpoint.absoluteString
     }
     static var mailEnrolled:Bool {
-        let prefs = UserDefaults.standard
+        let prefs = FRBSpace.defaults
         guard let endpoint = pushURL, let address = prefs.string(forKey:"gmail.address") else { return false }
         return prefs.string(forKey:"mailEndpoint") == endpoint.absoluteString && prefs.string(forKey:"mailAddress") == address
     }
     static func subscription(_ endpoint:URL, token:String, enabled:Bool, address:String? = nil) async throws {
-        let prefs = UserDefaults.standard
+        let prefs = FRBSpace.defaults
         var req = URLRequest(url:endpoint.appendingPathComponent(address == nil ? "v1/device" : "v1/mail-device"))
         req.httpMethod = "PUT"
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
@@ -154,7 +154,7 @@ enum Server {
         await update.value
     }
     @MainActor private static func syncSubscription(mail:Bool) async {
-        let prefs = UserDefaults.standard
+        let prefs = FRBSpace.defaults
         let endpointKey = mail ? "mailEndpoint" : "pushEnrollment"
         let tokenKey = mail ? "mailDeviceToken" : "circularDeviceToken"
         let statusKey = mail ? "mailPushStatus" : "pushStatus"
@@ -202,11 +202,11 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
                 let work = Task { @MainActor in
                     do {
                         async let mailOK = Gmail.shared.checkMail()
-                        let container = try ModelContainer(for:SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self)
+                        let container = try FRBSpace.container(legacy:!CloudSettings.enabled || FRBSpace.scope == "legacy")
                         let sync = CircularSync.shared
                         if CircularSync.automatic { await sync.refresh(container.mainContext,background:true) }
                         let checkedMail = await mailOK
-                        if !Task.isCancelled { UserDefaults.standard.set(Date.now.timeIntervalSince1970,forKey:"backgroundChecked") }
+                        if !Task.isCancelled { FRBSpace.defaults.set(Date.now.timeIntervalSince1970,forKey:"backgroundChecked") }
                         refresh.setTaskCompleted(success:(!CircularSync.automatic || sync.succeeded) && checkedMail && !Task.isCancelled)
                     } catch { refresh.setTaskCompleted(success:false) }
                 }
@@ -225,7 +225,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     static let refreshID = (Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String])?.first { $0.hasSuffix(".circolari") }
         ?? (Bundle.main.bundleIdentifier ?? "FRB") + ".circolari"
     nonisolated static var profileReady: Bool {
-        UserDefaults.standard.integer(forKey: "privacyNotice") == PrivacyNotice.version &&
+        FRBSpace.available && FRBSpace.defaults.integer(forKey: "privacyNotice") == PrivacyNotice.version &&
             FileManager.default.fileExists(atPath: AccountSession.profileURL.path)
     }
     static func scheduleIfNeeded() {
@@ -250,7 +250,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     @MainActor static func enableNotifications() async {
         guard !FRBApp.testing, profileReady else { return }
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        if Server.wantsRemote && Server.hasPushService && [.authorized,.provisional,.ephemeral].contains(status) {
+        if ((Server.wantsRemote && Server.hasPushService) || (CloudSettings.messaging && FRBSpace.defaults.bool(forKey:"frb.push"))) && [.authorized,.provisional,.ephemeral].contains(status) {
             UIApplication.shared.registerForRemoteNotifications()
         }
         await Server.updateSubscriptions()
@@ -263,25 +263,31 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in
-            guard Self.profileReady, Server.wantsRemote else { return }
+            guard Self.profileReady else { return }
+            if CloudSettings.messaging && FRBSpace.defaults.bool(forKey:"frb.push") {
+                await CloudAccount.shared.registerMessaging(deviceToken)
+            }
+            guard Server.wantsRemote else { return }
             do {
                 try Vault.put(deviceToken.map { String(format:"%02x",$0) }.joined(), "apns", accessibility:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
                 await Server.updateSubscriptions()
-            } catch { UserDefaults.standard.set(error.localizedDescription,forKey:"pushStatus") }
+            } catch { FRBSpace.defaults.set(error.localizedDescription,forKey:"pushStatus") }
         }
     }
     func application(_ application:UIApplication, didFailToRegisterForRemoteNotificationsWithError error:Error) {
-        UserDefaults.standard.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"mailPushStatus")
-        UserDefaults.standard.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"pushStatus")
+        FRBSpace.defaults.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"mailPushStatus")
+        FRBSpace.defaults.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"pushStatus")
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if response.notification.request.content.userInfo["gmail"] as? Bool == true {
+        if response.notification.request.content.userInfo["frb"] as? String == "inbox" {
+            Task { @MainActor in CloudAccount.shared.openInbox = true }
+        } else if response.notification.request.content.userInfo["gmail"] as? Bool == true {
             let mailbox = response.notification.request.content.userInfo["mailbox"] as? String
-            UserDefaults.standard.set(mailbox ?? "primary", forKey: "openMailbox")
-            UserDefaults.standard.set(true,forKey:"openGmail")
+            FRBSpace.defaults.set(mailbox ?? "primary", forKey: "openMailbox")
+            FRBSpace.defaults.set(true,forKey:"openGmail")
         } else if let source = response.notification.request.content.userInfo["url"] as? String {
-            UserDefaults.standard.set(source,forKey:"openCircular")
+            FRBSpace.defaults.set(source,forKey:"openCircular")
         }
         completionHandler()
     }

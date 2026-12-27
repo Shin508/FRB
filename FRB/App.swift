@@ -20,24 +20,35 @@ import AppIntents
     }()
     #endif
     @UIApplicationDelegateAdaptor(PushDelegate.self) var delegate
-    @StateObject private var account = AccountSession.start()
-    @StateObject var agenda = Agenda()
     @StateObject var sync = CircularSync.shared
-    @AppStorage("theme") var theme = "Automatico"
     init() {
         if !Self.testing { LegacyDownloads.retire() }
-        UserDefaults.standard.register(defaults:["quietStart":0,"quietEnd":0])
+        FRBSpace.defaults.register(defaults:["quietStart":0,"quietEnd":0])
     }
     var body: some Scene {
         WindowGroup {
-            AppGate()
-                .background(KeyboardDismissal())
-                .tint(FRBStyle.blue)
-                .scrollDismissesKeyboard(.interactively)
-                .environmentObject(agenda).environmentObject(sync).environmentObject(account)
-                .environment(\.locale,Locale(identifier:"it_IT")).environment(\.timeZone,SchoolTime.calendar.timeZone)
-                .preferredColorScheme(theme == "Automatico" ? nil : (theme == "Scuro" ? .dark:.light))
-        }.modelContainer(for:[SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self],inMemory:Self.testing)
+            Group {
+                if CloudSettings.enabled && !Self.testing { CloudRoot() }
+                else { LocalRoot() }
+            }
+            .background(KeyboardDismissal())
+            .tint(FRBStyle.blue)
+            .scrollDismissesKeyboard(.interactively)
+            .environmentObject(sync)
+            .environment(\.locale,Locale(identifier:"it_IT")).environment(\.timeZone,SchoolTime.calendar.timeZone)
+        }
+    }
+}
+
+private struct LocalRoot:View {
+    @StateObject private var account = AccountSession.start()
+    @StateObject private var agenda = Agenda()
+    @AppStorage("theme") private var theme = "Automatico"
+    var body:some View {
+        AppGate()
+            .environmentObject(agenda).environmentObject(account)
+            .modelContainer(for:[SavedBulletin.self,Lesson.self,Assignment.self,CollectionBook.self,Participant.self,SchoolFile.self,ChatLine.self],inMemory:FRBApp.testing)
+            .preferredColorScheme(theme == "Automatico" ? nil : (theme == "Scuro" ? .dark:.light))
     }
 }
 extension Notification.Name {
@@ -83,8 +94,8 @@ struct AppGate: View {
                     NavigationStack {
                         PrivacyNotice(onContinue: {
                             // Older releases implicitly saved chat for seven days.
-                            if notice == 0, case .active = session.state, UserDefaults.standard.object(forKey: "retain") == nil {
-                                UserDefaults.standard.set(7, forKey: "retain")
+                            if notice == 0, case .active = session.state, FRBSpace.defaults.object(forKey: "retain") == nil {
+                                FRBSpace.defaults.set(7, forKey: "retain")
                             }
                             notice = PrivacyNotice.version
                         })
@@ -320,6 +331,7 @@ private struct WelcomeAnimation: View {
 }
 
 struct RootTabs: View {
+    @ObservedObject private var cloud = CloudAccount.shared
     @Binding var pendingRoute: URL?
     let tour: TourStep?
     @State private var targets = TourTargets()
@@ -380,6 +392,7 @@ struct RootTabs: View {
 
     private var interactiveTabs: some View {
         tabs
+        .sheet(isPresented:$cloud.openInbox) { NavigationStack { SchoolInbox() } }
         .background { WidgetPublisher(lessons:lessons,tasks:tasks,books:books) }
         .onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in
             guard phase == .active, !FRBApp.testing else { return }
@@ -392,7 +405,7 @@ struct RootTabs: View {
         }
         .onChange(of:openGmail,initial:true) { _,value in if value {
             let gmail = Gmail.shared
-            let id = UserDefaults.standard.string(forKey:"openMailbox") ?? "primary"
+            let id = FRBSpace.defaults.string(forKey:"openMailbox") ?? "primary"
             gmail.select(id == "primary" ? gmail.accounts.first?.id ?? "" : id)
             selectedTab = 2
             openGmail = false
@@ -447,7 +460,7 @@ struct RootTabs: View {
         let pending = alarms, enabled = studyAlerts, minutes = advance
         Task {
             do { try await StudyAlerts.shared.reconcile(pending,enabled:enabled,minutes:minutes) }
-            catch { UserDefaults.standard.set(error.localizedDescription,forKey:"studyError") }
+            catch { FRBSpace.defaults.set(error.localizedDescription,forKey:"studyError") }
         }
     }
 }
@@ -527,7 +540,7 @@ struct TalkToFRB: AppIntent {
     static var title:LocalizedStringResource = "Apri l’assistente Francesco Redi"
     static var openAppWhenRun = true
     func perform() async throws -> some IntentResult {
-        UserDefaults.standard.set(true,forKey:"openAssistant")
+        FRBSpace.defaults.set(true,forKey:"openAssistant")
         return .result()
     }
 }
@@ -542,7 +555,7 @@ struct ReadLessons:AppIntent {
     static var title:LocalizedStringResource = "Leggi le prossime lezioni"
     static var authenticationPolicy:IntentAuthenticationPolicy = .requiresAuthentication
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard UserDefaults.standard.bool(forKey:"shareWeek"), !UserDefaults.standard.bool(forKey:"lock"),
+        guard FRBSpace.available, FRBSpace.defaults.bool(forKey:"shareWeek"), !FRBSpace.defaults.bool(forKey:"lock"),
               let week = WidgetData.read()?.week, let (date,lessons) = WidgetData.next(.now,week:week) else {
             return .result(dialog:"Apri Francesco Redi per consultare o configurare l’orario.")
         }

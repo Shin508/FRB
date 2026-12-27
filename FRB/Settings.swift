@@ -412,7 +412,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 4
+    nonisolated static let version = 5
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -420,10 +420,16 @@ struct PrivacyNotice: View {
             Section {
                 Label("Progetto indipendente per uso personale", systemImage: "hand.raised.fill")
                     .font(.headline).foregroundStyle(FRBStyle.blue)
-                Text("FRB non è un servizio ufficiale della scuola. Per iniziare basta un alias. Non serve un account online.")
+                Text("FRB è indipendente dalla scuola. La versione locale ammette un alias. La versione con account richiede la verifica della casella e l’approvazione.")
                 Text("FRB aggiorna le circolari dal sito della scuola anche in background. Il sito riceve l’indirizzo IP e le pagine richieste. Puoi disattivare gli aggiornamenti automatici in Privacy e assistente.")
-                Text("Classe, indirizzo e sede sono facoltativi. FRB li confronta sul dispositivo con i destinatari delle circolari. Con gli aggiornamenti automatici recupera anche i testi dell’anno su Wi-Fi mentre usi l’app, senza inviare il profilo.")
+                Text("Nel profilo locale classe, indirizzo e sede sono facoltativi. FRB li confronta sul dispositivo con i destinatari delle circolari. Con gli aggiornamenti automatici recupera anche i testi dell’anno su Wi-Fi mentre usi l’app, senza inviare il profilo.")
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
+            }
+            Section("Se usi un account FRB") {
+                Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. L’amministratore esamina la richiesta e registra le decisioni. Per un docente le classi si assegnano separatamente.")
+                Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
+                Text("Le push facoltative usano un identificatore del dispositivo tramite Firebase Cloud Messaging e Apple. Con firma compatibile App Check può verificare l’app. Nessuna pubblicità o profilazione.")
+                Text("Profilo e richiesta restano fino all’eliminazione. Il piano di pulizia prevede 90 giorni per avvisi e dispositivi e 180 giorni per il registro delle decisioni. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
             }
             Section("Cosa resta sul dispositivo") {
                 Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi. Il widget facoltativo Circolari dal sito legge solo il feed pubblico, anche con il blocco attivo. Il sito riceve la richiesta e l’indirizzo IP.")
@@ -448,7 +454,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 4 · 26 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 5 · 27 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")
@@ -472,7 +478,7 @@ struct AIChoice: View {
             Button("Disattiva IA") {
                 enabled = false
                 for key in ["stefyLocalContext", "stefyWeb", "stefyRecall"] {
-                    UserDefaults.standard.set(false, forKey: key)
+                    FRBSpace.defaults.set(false, forKey: key)
                 }
             }
         } else {

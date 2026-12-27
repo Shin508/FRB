@@ -4,3 +4,7 @@ STEFY_APP_GROUP = group.$(STEFY_BUNDLE_ID)
 GMAIL_CLIENT_PREFIX = 515483888032-fm9gspng3hb8g0uja919t12iptmp0dt5
 // Override DEVELOPMENT_TEAM in Xcode or pass it to the build script.
 
+
+OTHER_LDFLAGS = $(inherited) -ObjC
+// Optional, machine-local client settings for the authenticated distribution.
+#include? "Accounts.xcconfig"

@@ -18,7 +18,7 @@ extension SchoolTime {
     @Published var events: [EKEvent] = []
     @Published var reminders: [EKReminder] = []
     @Published var status = ""
-    @Published var hiddenCalendars = Set(UserDefaults.standard.stringArray(forKey:"hiddenEventCalendars") ?? [])
+    @Published var hiddenCalendars = Set(FRBSpace.defaults.stringArray(forKey:"hiddenEventCalendars") ?? [])
     var personalCalendars:[EKCalendar] {
         store.calendars(for:.event).filter {
             $0.allowsContentModifications && !$0.isSubscribed && $0.type != .birthday && $0.type != .subscription
@@ -27,24 +27,24 @@ extension SchoolTime {
     func setVisible(_ calendar:EKCalendar,visible:Bool) async {
         if visible { hiddenCalendars.remove(calendar.calendarIdentifier) }
         else { hiddenCalendars.insert(calendar.calendarIdentifier) }
-        UserDefaults.standard.set(Array(hiddenCalendars),forKey:"hiddenEventCalendars")
+        FRBSpace.defaults.set(Array(hiddenCalendars),forKey:"hiddenEventCalendars")
         await reload()
     }
-    var owned: Set<String> { Set(UserDefaults.standard.stringArray(forKey:"ownedEvents") ?? []) }
-    func remember(_ id: String) { UserDefaults.standard.set(Array(owned.union([id])),forKey:"ownedEvents") }
+    var owned: Set<String> { Set(FRBSpace.defaults.stringArray(forKey:"ownedEvents") ?? []) }
+    func remember(_ id: String) { FRBSpace.defaults.set(Array(owned.union([id])),forKey:"ownedEvents") }
     private var revision = 0
     private var reloadID = 0
 
     func connected(_ kind: NativeKind) -> Bool {
         let type: EKEntityType = kind == .event ? .event : .reminder
-        return UserDefaults.standard.bool(forKey: "agenda." + kind.rawValue)
+        return FRBSpace.defaults.bool(forKey: "agenda." + kind.rawValue)
             && EKEventStore.authorizationStatus(for: type) == .fullAccess
     }
 
     func disconnectAll() {
         revision += 1
         for kind in NativeKind.allCases {
-            UserDefaults.standard.removeObject(forKey: "agenda." + kind.rawValue)
+            FRBSpace.defaults.removeObject(forKey: "agenda." + kind.rawValue)
         }
         events = []
         reminders = []
@@ -60,7 +60,7 @@ extension SchoolTime {
         else { allowed = try await store.requestFullAccessToReminders() }
         guard current == revision else { throw CancellationError() }
         guard allowed else { throw FRBError("Accesso negato. Puoi modificarlo nelle Impostazioni di iOS.") }
-        UserDefaults.standard.set(true, forKey: "agenda." + kind.rawValue)
+        FRBSpace.defaults.set(true, forKey: "agenda." + kind.rawValue)
     }
     func reload() async {
         reloadID += 1
@@ -208,7 +208,7 @@ struct NativeEditor: View {
                 try await agenda.access(kind)
                 try Task.checkCancellation()
                 calendars = agenda.store.calendars(for:kind == .event ? .event:.reminder).filter(\.allowsContentModifications)
-                let preferred = UserDefaults.standard.string(forKey:"calendar." + kind.rawValue)
+                let preferred = FRBSpace.defaults.string(forKey:"calendar." + kind.rawValue)
                 let system = kind == .event ? agenda.store.defaultCalendarForNewEvents : agenda.store.defaultCalendarForNewReminders()
                 let choices = [existing?.calendar?.calendarIdentifier, preferred, system?.calendarIdentifier].compactMap { $0 }
                 calendarID = choices.first(where:{ id in calendars.contains { $0.calendarIdentifier == id } }) ?? calendars.first?.calendarIdentifier ?? ""
@@ -246,7 +246,7 @@ struct NativeEditor: View {
             if let event = item as? EKEvent {
                 try agenda.store.save(event,span:.thisEvent); agenda.remember(event.calendarItemIdentifier)
             } else if let rem = item as? EKReminder { try agenda.store.save(rem,commit:true) }
-            UserDefaults.standard.set(calendarID,forKey:"calendar." + kind.rawValue)
+            FRBSpace.defaults.set(calendarID,forKey:"calendar." + kind.rawValue)
             if existing == nil { onCreated?(title) }
             finish()
         } catch { self.error = error.localizedDescription }

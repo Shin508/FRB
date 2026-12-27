@@ -89,7 +89,7 @@ final class AccountSession: ObservableObject {
         reload()
     }
 
-    nonisolated static var profileURL: URL { URL.applicationSupportDirectory.appendingPathComponent("FRBProfile.plist") }
+    nonisolated static var profileURL: URL { FRBSpace.profile }
 
     static func start() -> AccountSession {
         #if DEBUG

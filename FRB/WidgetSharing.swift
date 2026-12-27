@@ -10,23 +10,23 @@ enum WidgetSharing {
 
     static func publish(_ snapshot: WidgetSnapshot?, force: Bool = false) {
         guard !FRBApp.testing else { return }
-        let locked = UserDefaults.standard.bool(forKey:"lock")
+        let locked = !FRBSpace.available || FRBSpace.defaults.bool(forKey:"lock")
         guard let id = WidgetData.groupID else { return }
         let legacy = UserDefaults(suiteName:id).map { WidgetData.removeLegacyCopies(from:$0) } ?? false
         do {
             let changed = try WidgetData.replace(locked ? nil : snapshot)
-            UserDefaults.standard.removeObject(forKey:"widgetWriteFailed")
+            FRBSpace.defaults.removeObject(forKey:"widgetWriteFailed")
             if changed || legacy || force { WidgetCenter.shared.reloadAllTimelines() }
         } catch {
             // Una copia precedente può contenere dati non più autorizzati.
             _ = try? WidgetData.replace(nil)
-            UserDefaults.standard.set(true,forKey:"widgetWriteFailed")
+            FRBSpace.defaults.set(true,forKey:"widgetWriteFailed")
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
     static func erase() {
-        for key in switches { UserDefaults.standard.removeObject(forKey:key) }
+        for key in switches { FRBSpace.defaults.removeObject(forKey:key) }
         publish(nil)
     }
 
@@ -58,7 +58,7 @@ enum WidgetSharing {
 
     // Il controllo RSS in background può usare un altro ModelContext, senza alcuna scena.
     static func refreshCirculars(_ db: ModelContext) {
-        let prefs = UserDefaults.standard
+        let prefs = FRBSpace.defaults
         guard prefs.bool(forKey:"widgetCirculars"), !prefs.bool(forKey:"lock"),
               var current = WidgetData.read(), !current.filtered,
               let rows = try? db.fetch(SavedBulletin.archive(limit:WidgetSnapshot.limit)) else { return }
@@ -153,12 +153,13 @@ private struct WidgetCirculars: View {
 
 private struct WidgetWriter: View {
     let snapshot: WidgetSnapshot
+    private let owner = FRBSpace.domain
 
     var body: some View {
         Color.clear
-            .onChange(of:snapshot,initial:true) { _, value in WidgetSharing.publish(value) }
+            .onChange(of:snapshot,initial:true) { _, value in if owner == FRBSpace.domain { WidgetSharing.publish(value) } }
             .onReceive(NotificationCenter.default.publisher(for:WidgetSharing.reload)) { _ in
-                WidgetSharing.publish(snapshot,force:true)
+                if owner == FRBSpace.domain { WidgetSharing.publish(snapshot,force:true) }
             }
     }
 }

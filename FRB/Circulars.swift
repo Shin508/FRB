@@ -14,7 +14,7 @@ extension SchoolRSS {
 
 @MainActor final class CircularSync: ObservableObject {
     static let shared = CircularSync()
-    static var automatic: Bool { UserDefaults.standard.object(forKey: "autoCirculars") as? Bool ?? true }
+    static var automatic: Bool { FRBSpace.defaults.object(forKey: "autoCirculars") as? Bool ?? true }
     private(set) var generation = UUID()
     func invalidate() {
         stopPreparing()
@@ -50,7 +50,7 @@ extension SchoolRSS {
         }
         if target != nil && !indexed && !indexing { rebuildIndex(db) }
         guard !FRBApp.testing else { return }
-        let defaults = UserDefaults.standard
+        let defaults = FRBSpace.defaults
         let last = defaults.double(forKey:"lastAttempt")
         if Self.automatic && (changed || Date.now.timeIntervalSince1970 - last > 900) {
             defaults.set(Date.now.timeIntervalSince1970,forKey:"lastAttempt")
@@ -169,11 +169,11 @@ extension SchoolRSS {
                 return
             }
             var known = Dictionary(uniqueKeysWithValues:try db.fetch(FetchDescriptor<SavedBulletin>()).map { ($0.source,$0) })
-            let defaults = UserDefaults.standard
+            let defaults = FRBSpace.defaults
             for row in known.values where row.indexedTitle.isEmpty {
                 if let item = row.value { try row.update(item) }
             }
-            if !UserDefaults.standard.bool(forKey:"seed20261206") || known.isEmpty {
+            if !FRBSpace.defaults.bool(forKey:"seed20261206") || known.isEmpty {
                 if let asset = NSDataAsset(name:"Archive") {
                     let bytes = asset.data
                     let seed = try await Task.detached { try JSONDecoder().decode([Bulletin].self,from:bytes) }.value
@@ -298,8 +298,8 @@ extension SchoolRSS {
         let current = generation
         let process = ProcessInfo.processInfo
         let canPrepareAutomatically = { @MainActor in
-            Self.automatic && (self.student != nil || (UserDefaults.standard.bool(forKey:"aiEnabled")
-                && UserDefaults.standard.bool(forKey:"stefyLocalContext"))) && !process.isLowPowerModeEnabled
+            Self.automatic && (self.student != nil || (FRBSpace.defaults.bool(forKey:"aiEnabled")
+                && FRBSpace.defaults.bool(forKey:"stefyLocalContext"))) && !process.isLowPowerModeEnabled
                 && process.thermalState != .serious && process.thermalState != .critical
                 && UIApplication.shared.applicationState == .active
         }
@@ -376,7 +376,7 @@ extension SchoolRSS {
     }
 
     private func notify(_ fresh:[Bulletin]) async {
-        let defaults = UserDefaults.standard
+        let defaults = FRBSpace.defaults
         guard defaults.bool(forKey:"circolariBaseline"), defaults.bool(forKey:"push"),
               !defaults.bool(forKey:"muteLocalSchoolNotifications"), !Server.pushEnrolled else { return }
         for item in fresh {

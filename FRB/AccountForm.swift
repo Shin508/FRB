@@ -220,6 +220,9 @@ struct AccountForm: View {
                 NotificationCenter.default.post(name: .lockFRB, object: nil)
             }
             Text("Per rientrare serviranno il codice del dispositivo o la biometria.").font(.footnote)
+            if CloudSettings.enabled {
+                NavigationLink("Gestisci account FRB") { AccountControls() }
+            } else {
             Button("Elimina profilo e dati", systemImage: "trash", role: .destructive) {
                 focus = nil
                 confirmExit = true
@@ -232,6 +235,7 @@ struct AccountForm: View {
                 Button("Annulla", role: .cancel) {}
             } message: {
                 Text("Scollegherai Gmail e le push. Esporta prima i dati da Impostazioni. Restano le copie esportate, i backup, gli elementi Apple e i permessi di sistema. Revoca gli accessi Google e ferma eventuali script separatamente.")
+            }
             }
         }.frame(maxWidth:.infinity)
     }
@@ -298,6 +302,9 @@ struct AccountForm: View {
 
     private var personalFields: some View {
         VStack(alignment:.leading,spacing:12) {
+            if CloudSettings.enabled {
+                Text("Queste preferenze restano sul dispositivo. Per modificare i dati verificati apri Gestisci account FRB.").font(.footnote)
+            }
             Text("I tuoi dati").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
             field("Nome o alias", symbol:"person", prompt:"Il tuo nome", value:$details.firstName, id:.firstName, next:.lastName)
                 .textContentType(.givenName)
@@ -430,8 +437,8 @@ struct AccountForm: View {
                         do {
                             guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
                                 localizedReason: "Collega al profilo i dati FRB già presenti su questo dispositivo") else { return }
-                            if UserDefaults.standard.object(forKey: "retain") == nil {
-                                UserDefaults.standard.set(7, forKey: "retain")
+                            if FRBSpace.defaults.object(forKey: "retain") == nil {
+                                FRBSpace.defaults.set(7, forKey: "retain")
                             }
                             try session.register(email: email, details: details)
                         } catch { self.error = error.localizedDescription }
