@@ -20,7 +20,9 @@ final class FRBNavigationTests:XCTestCase {
         app.launchArguments = ["-FRBUITest","-FRBWelcomeTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
         app.launch()
         let profile = app.buttons["openProfile"]
-        XCTAssertTrue(profile.waitForExistence(timeout:15))
+        guard profile.waitForExistence(timeout:15), profile.wait(for:\.isHittable, toEqual:true, timeout:8) else {
+            return XCTFail("Profilo non raggiungibile dopo il benvenuto")
+        }
         profile.tap()
         let field = app.textFields["account.schoolClass"]
         XCTAssertTrue(field.waitForExistence(timeout:8))
@@ -29,7 +31,12 @@ final class FRBNavigationTests:XCTestCase {
         app.activate()
         XCTAssertTrue(field.waitForExistence(timeout:12))
         XCTAssertEqual(field.value as? String,"3A")
-        app.buttons["saveAccount"].tap()
+        // Il foglio può essere già accessibile mentre la finestra del benvenuto copre ancora il pulsante.
+        let save = app.buttons["saveAccount"]
+        guard save.wait(for:\.isHittable, toEqual:true, timeout:12) else {
+            return XCTFail("Salva modifiche non raggiungibile al rientro nel profilo")
+        }
+        save.tap()
         XCTAssertTrue(profile.waitForExistence(timeout:8))
     }
 
