@@ -5,14 +5,29 @@ final class FRBNavigationTests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBAuthFormTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
         app.launch()
-        XCTAssertTrue(app.buttons["frb.create"].waitForExistence(timeout:15))
-        app.buttons["Password dimenticata?"].tap()
-        XCTAssertTrue(app.buttons["Ho già il link"].waitForExistence(timeout:5))
-        app.buttons["Ho già il link"].tap()
-        XCTAssertTrue(app.buttons["Salva la nuova password"].waitForExistence(timeout:5))
-        app.buttons["Torna ad Accedi"].tap()
-        app.buttons["frb.create"].tap()
-        XCTAssertTrue(app.textFields["Nome"].waitForExistence(timeout:5))
+        // Durante l'avvio il simulatore può perdere il primo tocco. Ripetere solo
+        // la navigazione locale se la schermata di partenza è ancora attiva.
+        func navigate(_ title:String, to destination:XCUIElement) -> Bool {
+            let button = app.buttons[title]
+            guard button.wait(for:\.isHittable, toEqual:true, timeout:15) else {
+                XCTFail("Pulsante non raggiungibile: \(title)")
+                return false
+            }
+            button.tap()
+            if destination.waitForExistence(timeout:8) { return true }
+            if button.isHittable && !destination.exists { button.tap() }
+            guard destination.waitForExistence(timeout:8) else {
+                XCTFail("Pagina non aperta dopo \(title)")
+                return false
+            }
+            return true
+        }
+        guard navigate("Password dimenticata?", to:app.buttons["Ho già il link"]),
+              navigate("Ho già il link", to:app.buttons["Salva la nuova password"]) else { return }
+        XCTAssertFalse(app.buttons["Salva la nuova password"].isEnabled)
+        guard navigate("Torna ad Accedi", to:app.buttons["frb.create"]),
+              navigate("frb.create", to:app.textFields["Nome"]) else { return }
+        XCTAssertTrue(app.buttons["Continua"].waitForExistence(timeout:8))
         XCTAssertFalse(app.buttons["Continua"].isEnabled)
     }
 
