@@ -205,7 +205,7 @@ class IPATests(unittest.TestCase):
         binary = io.BytesIO()
         with zipfile.ZipFile(binary,"w") as bundle:
             for prefix, suffix, exe in [(ipa.APP,"","FRB"),(ipa.WIDGET,".widget","FRBWidget")]:
-                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,"CFBundleVersion":"6",
+                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,"CFBundleVersion":"7",
                     "FRBAppGroup":"group."+ipa.BUNDLE,"MinimumOSVersion":"17.0"}))
                 file = zipfile.ZipInfo(prefix+exe)
                 file.external_attr = 0o100755 << 16

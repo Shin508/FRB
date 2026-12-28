@@ -52,6 +52,18 @@ final class FRBTests: XCTestCase {
     }
     #endif
 
+    func testDirectorySkipsDeletedProfilesWithoutLosingCursor() throws {
+        let deleted: SchoolStore.Fields = ["id":"removed","state":"deleted","updated":1]
+        let active: SchoolStore.Fields = ["id":"active","state":"active"]
+        let page = SchoolStore.pageResult([deleted,active],size:1,directory:true)
+        XCTAssertEqual(page["cursor"] as? String,"removed")
+        let data = try JSONSerialization.data(withJSONObject:try XCTUnwrap(page["items"]))
+        XCTAssertTrue(try JSONDecoder().decode([SchoolUser].self,from:data).isEmpty)
+        let last = SchoolStore.pageResult([active,deleted],size:2,directory:true)
+        XCTAssertEqual(last["cursor"] as? String,"")
+        XCTAssertEqual((last["items"] as? [SchoolStore.Fields])?.count,1)
+    }
+
     func testDirectRegistrationAndDecision() throws {
         let data = SchoolStore.registration(["first":" A ", "last":"B","requested":"student","site":"Belpasso",
             "section":"2A","track":"ITIS","privacy":6,"password":"excluded","role":"admin"],

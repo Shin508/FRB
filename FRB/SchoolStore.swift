@@ -158,7 +158,15 @@ enum SchoolStore {
             request = request.start(afterDocument:last)
         }
         let docs = try await request.limit(to:size+1).getDocuments(source:.server).documents
-        return ["items":docs.prefix(size).map { row($0) }, "cursor":docs.count > size ? docs[size-1].documentID : ""]
+        return pageResult(docs.map { row($0) },size:size,directory:collection.collectionID == "users")
+    }
+
+    static func pageResult(_ rows: [Fields], size: Int, directory: Bool) -> Fields {
+        // A tombstone has no SchoolUser fields. Still advance past it, even on an empty page.
+        let page = rows.prefix(size)
+        let items = page.filter { !directory || $0["state"] as? String != "deleted" }
+        let cursor = rows.count > size ? (page.last?["id"] as? String ?? "") : ""
+        return ["items":items, "cursor":cursor]
     }
 
     static func unread(uid: String) async throws -> Int {
