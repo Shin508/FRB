@@ -15,7 +15,7 @@ flags=()
 if [[ "${FIRESTORE_EMULATOR_HOST:-}" == 127.0.0.1:8080 && "${FIREBASE_AUTH_EMULATOR_HOST:-}" == 127.0.0.1:9099 ]]; then
     flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG FRB_INTEGRATION')
 fi
-xcodebuild build-for-testing ${flags[@]+"${flags[@]}"} -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+xcodebuild build-for-testing -quiet ${flags[@]+"${flags[@]}"} -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
 xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
   -destination "platform=iOS Simulator,id=$device,arch=$arch" \

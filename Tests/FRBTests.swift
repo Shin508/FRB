@@ -13,7 +13,7 @@ final class FRBTests: XCTestCase {
         let account = CloudAccount()
         account.ready = true
         account.setBackground(true)
-        defer { account.signOut() }
+        addTeardownBlock { await account.signOut() }
         let address = UUID().uuidString.lowercased()+"@example.org"
         let password = UUID().uuidString+"Aa1"
         account.draft = RegistrationData(first:"Ada",last:"Prova",role:.teacher,accepted:true)
@@ -193,6 +193,7 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(WidgetData.read(from:folder)?.agenda,[])
         XCTAssertTrue(try WidgetData.replace(nil,in:folder))
         XCTAssertNil(WidgetData.read(from:folder))
+        XCTAssertFalse(try WidgetData.replace(nil,in:folder))
         XCTAssertFalse(try WidgetData.replace(state,in:nil))
     }
 

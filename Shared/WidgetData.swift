@@ -171,7 +171,10 @@ enum WidgetData {
         } else {
             let exists = FileManager.default.fileExists(atPath:url.path)
             if exists { try FileManager.default.removeItem(at:url) }
-            try? FileManager.default.removeItem(at:folder.appendingPathComponent(receipt))
+            let receiptURL = folder.appendingPathComponent(receipt)
+            if FileManager.default.fileExists(atPath:receiptURL.path) {
+                try? FileManager.default.removeItem(at:receiptURL)
+            }
             return exists
         }
         return true

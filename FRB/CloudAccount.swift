@@ -50,7 +50,8 @@ enum CloudSettings {
               key.range(of:"^A[A-Za-z0-9_-]{38}$",options:.regularExpression) != nil else {
             throw FRBError("Controlla la configurazione Firebase di questa versione.")
         }
-        if !emulator && attest { AppCheck.setAppCheckProviderFactory(FRBAttestation()) }
+        // Do not let the SDK choose a debug provider on its own.
+        AppCheck.setAppCheckProviderFactory(!emulator && attest ? FRBAttestation() : nil)
         let options = FirebaseOptions(googleAppID:appID, gcmSenderID:sender)
         options.apiKey = key
         options.projectID = emulator ? "demo-frb" : "frb-francesco-redi"
@@ -58,13 +59,15 @@ enum CloudSettings {
         let db = Firestore.firestore()
         let settings = db.settings
         settings.cacheSettings = MemoryCacheSettings()
-        db.settings = settings
         #if DEBUG && targetEnvironment(simulator)
         if emulator {
             Auth.auth().useEmulator(withHost:"127.0.0.1",port:9099)
-            db.useEmulator(withHost:"127.0.0.1",port:8080)
+            // Emulator Suite serves plaintext gRPC only on the simulator loopback.
+            settings.host = "127.0.0.1:8080"
+            settings.isSSLEnabled = false
         }
         #endif
+        db.settings = settings
         Auth.auth().languageCode = "it"
     }
 }
