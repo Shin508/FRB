@@ -420,13 +420,14 @@ struct PrivacyNotice: View {
             Section {
                 Label("Progetto indipendente per uso personale", systemImage: "hand.raised.fill")
                     .font(.headline).foregroundStyle(FRBStyle.blue)
-                Text("FRB è indipendente dalla scuola. La versione locale ammette un alias. La versione con account richiede la verifica della casella e l’approvazione.")
+                Text("FRB è indipendente dalla scuola. La versione locale ammette un alias. La versione con account richiede la verifica della casella. Solo i ruoli speciali richiedono approvazione.")
                 Text("FRB aggiorna le circolari dal sito della scuola anche in background. Il sito riceve l’indirizzo IP e le pagine richieste. Puoi disattivare gli aggiornamenti automatici in Privacy e assistente.")
                 Text("Nel profilo locale classe, indirizzo e sede sono facoltativi. FRB li confronta sul dispositivo con i destinatari delle circolari. Con gli aggiornamenti automatici recupera anche i testi dell’anno su Wi-Fi mentre usi l’app, senza inviare il profilo.")
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Se usi un account FRB") {
                 Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. Lo studente accede subito. L’amministratore verifica ruoli speciali e accessi alle bacheche di classe. Per un docente le classi si assegnano separatamente.")
+                Text("Il proprietario gestisce profili, ruoli e comunicazioni anche dal portale web. Se invii una segnalazione, Firestore conserva identificativo, testo, categoria, risposte e stato. Le note amministrative sono separate. Evita dati sensibili. Note e registro richiedono verifica e rimozione manuale secondo i tempi stabiliti.")
                 Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
                 Text("Le push facoltative usano un identificatore del dispositivo tramite Firebase Cloud Messaging e Apple. Con firma compatibile App Check può verificare l’app. Nessuna pubblicità o profilazione.")
                 Text("Profilo e richiesta restano fino all’eliminazione. La rimozione conserva un segnaposto per bloccare il riuso della sessione e il registro delle decisioni. La revisione della conservazione è manuale. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")

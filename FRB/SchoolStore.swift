@@ -97,7 +97,7 @@ enum SchoolStore {
             do {
                 func audit(_ action: String, _ before: String, _ after: String) {
                     tx.setData(["actor":uid,"target":target,"action":action,"before":before,
-                                "after":after,"outcome":"ok","created":now],forDocument:log)
+                                "after":after,"outcome":"ok","created":now,"source":"ios"],forDocument:log)
                 }
                 func notify(_ action: String) {
                     tx.setData(["action":action,"title":action == "activate" ? "Account studente attivo" : "Stato dell’account aggiornato",
@@ -119,10 +119,15 @@ enum SchoolStore {
                     notify(action)
                 case "flags":
                     let ref = db.document("appConfig/settings")
-                    _ = try tx.getDocument(ref)
-                    tx.setData(["boards":input["boards"] as? Bool == true,
-                                "maintenance":input["maintenance"] as? Bool == true,
-                                "revision":op,"updated":now],forDocument:ref)
+                    let old = try tx.getDocument(ref)
+                    var flags: Fields = ["boards":input["boards"] as? Bool == true,
+                                         "maintenance":input["maintenance"] as? Bool == true,
+                                         "revision":op,"updated":now]
+                    if let options = old.data()?["portal"] {
+                        flags["portal"] = options
+                        tx.setData(flags,forDocument:db.collection("configHistory").document(op))
+                    }
+                    tx.setData(flags,forDocument:ref)
                     audit("flags","admin","admin")
                 case "publish":
                     let user = try tx.getDocument(profile)
@@ -208,9 +213,16 @@ enum SchoolStore {
             let data = profile.data() ?? [:]
             let admin = data["role"] as? String == "admin" && data["state"] as? String == "active"
             let maintenance = config["maintenance"] as? Bool == true
-            var result: Fields = ["admin":admin,"maintenance":maintenance,"paused":maintenance && !admin,
+            let options = config["portal"] as? Fields
+            let inside = PortalOptions.inWindow(Int64(Date.now.timeIntervalSince1970 * 1000),
+                start:options?["start"] as? Int64 ?? 0, end:options?["end"] as? Int64 ?? 0)
+            let restricted = maintenance && inside && !admin
+            let readOnly = restricted && options?["readOnly"] as? Bool == true
+            var result: Fields = ["admin":admin,"maintenance":maintenance,"paused":restricted && !readOnly,
+                "readOnly":readOnly,
                 "boards":config["boards"] as? Bool == true && data["state"] as? String == "active",
                 "notices":[Fields](),"revision":revision(data)+"/"+revision(config)]
+            if let options { result["portal"] = options }
             if profile.exists {
                 var user = row(profile)
                 if data["state"] as? String == "deleted" {
@@ -260,6 +272,9 @@ enum SchoolStore {
             if old.exists { result["historicalRequest"] = row(old) }
             result["notifications"] = try await all(notices)
             result["posts"] = try await all(posts.whereField("author",isEqualTo:uid))
+            for path in ["tickets", "replies"] {
+                result[path] = try await all(db.collection(path).whereField("uid",isEqualTo:uid))
+            }
             return try json(result)
         default:
             try await mutate(command,input,uid:uid,email:email)
@@ -288,6 +303,8 @@ enum SchoolStore {
         }
         let queries: [Query] = [db.collection("notifications").document(uid).collection("items"),
             db.collection("announcements").whereField("author",isEqualTo:uid),
+            db.collection("replies").whereField("uid",isEqualTo:uid),
+            db.collection("tickets").whereField("uid",isEqualTo:uid),
             db.collection("deviceTokens").whereField("uid",isEqualTo:uid)]
         for query in queries {
             while true {

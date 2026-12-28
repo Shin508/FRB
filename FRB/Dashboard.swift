@@ -66,6 +66,7 @@ struct Dashboard: View {
         let deadline = active.compactMap { book in book.due.map { (book, $0) } }.min { $0.1 < $1.1 }
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
+                if CloudSettings.enabled { PortalHome() }
                 TimelineView(.everyMinute) { clock in focus(at:clock.date) }
                     .tourTarget(.today)
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:typeSize.isAccessibilitySize ? 1 : 2),spacing:12) {

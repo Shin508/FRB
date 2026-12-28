@@ -3,6 +3,14 @@ rules_version = '2';
 // memberships, claims and signals cannot grant privileges. appConfig/owner is
 // provisioned out of band. Decisions change users, auditLogs and inbox atomically.
 // announcements uses a site|section|track audience. No public document reads.
+// appConfig/settings.portal: validated display strings, links, feature switches,
+// millisecond maintenance window, active school year. configHistory mirrors settings.
+// school/{uuid}: year, group (empty for academic year), archived, note.
+// bulletins/{uuid}: title/body/url/category and dispatch fields. Only metadata in
+// dispatch/{uuid}: audience, priority, status, pinned, start/end (milliseconds).
+// tickets/{uuid}: immutable uid, topic and body, priority, status. replies and
+// privateNotes use the admin revision as ID. Only replies are visible to the sender.
+// Each mutable portal record has server created/updated, revision and matching audit.
 service cloud.firestore {
   match /databases/{database}/documents {
     function verified() {
@@ -16,7 +24,18 @@ service cloud.firestore {
     function mine() { return get(profile(request.auth.uid)).data; }
     function owner() { return get(/databases/$(database)/documents/appConfig/owner).data.uid; }
     function settings() { return /databases/$(database)/documents/appConfig/settings; }
-    function open() { return !exists(settings()) || !get(settings()).data.maintenance; }
+    function config() { return exists(settings()) ? get(settings()).data.get('portal',{}) : {}; }
+    function inWindow(p) {
+      let now = request.time.toMillis();
+      return p.get('start',0) <= now && (p.get('end',0) == 0 || p.end > now);
+    }
+    function maintenance() { return exists(settings()) && get(settings()).data.maintenance && inWindow(config()); }
+    function open() { return !maintenance() || config().get('readOnly',false); }
+    function accepting(d) {
+      let p = config();
+      return !maintenance() && p.get('registration',true)
+        && (d.requested == 'student' || p.get(d.requested,true));
+    }
     function current(u) {
       return u.email == request.auth.token.email && request.auth.token.auth_time > u.get('revoked',0)
         && (!('blockedAt' in u) || request.auth.token.auth_time * 1000 > u.blockedAt.toMillis());
@@ -54,7 +73,7 @@ service cloud.firestore {
     }
     function noticePath(uid,id) { return /databases/$(database)/documents/notifications/$(uid)/items/$(id); }
     function application(uid,d) {
-      return open() && uid != owner() && d.email == request.auth.token.email
+      return accepting(d) && uid != owner() && d.email == request.auth.token.email
         && d.privacy == 6 && key(d.operation) && d.authorized == false && !d.material
         && d.classes.size() == 0 && d.reason == ''
         && (d.requested == 'teacher' ? (d.site == '' || site(d.site)) && d.track == '' && d.section == ''
@@ -66,7 +85,7 @@ service cloud.firestore {
     }
     function personal(uid,d,p,fields) {
       return current(p) && (
-        (fields.hasOnly(['first','last','updated']) && p.state == 'active' && (open() || admin()))
+        (fields.hasOnly(['first','last','updated']) && p.state == 'active' && (!maintenance() || admin()))
         || (fields.hasOnly(['blockedAt','updated']) && d.blockedAt == request.time && recent())
         || (p.state in ['rejected','correction'] && p.role == 'none'
           && d.created == p.created && d.version == p.version + 1
@@ -89,7 +108,8 @@ service cloud.firestore {
             && d.classes == [declared(d)] && (d.action != 'approve' || declared(d) == declared(p)));
     }
     function transition(d,p,fields) {
-      return (d.action in ['reject','correction'] && p.state == 'pending'
+      return (d.action == 'edit' && fields.hasOnly(['first','last']))
+        || (d.action in ['reject','correction'] && p.state == 'pending'
           && d.state == (d.action == 'reject' ? 'rejected' : 'correction')
           && validLine(d.reason,240) && fields.hasOnly(['state','reason']))
         || (d.action == 'suspend' && p.state == 'active' && d.state == 'suspended'
@@ -135,8 +155,28 @@ service cloud.firestore {
         && (request.resource.data.state == 'deleted' ? tombstone(uid,request.resource.data)
           : validChange(uid,request.resource.data,resource.data));
     }
+    function url(s) { return s is string && s.size() <= 600 && (s == '' || s.matches('^https://[a-zA-Z0-9.-]+(/[^\\s]*)?$')); }
+    function text(s,n) { return s is string && s.size() <= n; }
+    function window(d) {
+      return d.start is int && d.start >= 0 && d.start < 253402300800000 && d.end is int
+        && (d.end == 0 || d.end > d.start && d.end < 253402300800000);
+    }
+    function validPortal(p) {
+      return p is map && p.keys().hasOnly(['name','welcome','banner','website','contacts','links','holidays',
+        'calendar','minimum','latest','updateText','updateURL','registration','teacher','representative',
+        'news','urgent','support','heading','message','start','end','restricted','readOnly','year'])
+        && validLine(p.name,80) && text(p.welcome,240) && text(p.banner,500) && url(p.website) && url(p.updateURL)
+        && text(p.contacts,500) && text(p.links,1200) && text(p.holidays,1200) && text(p.calendar,1200)
+        && text(p.minimum,20) && text(p.latest,20) && text(p.updateText,400)
+        && p.registration is bool && p.teacher is bool && p.representative is bool
+        && p.news is bool && p.urgent is bool && p.support is bool && p.readOnly is bool && validLine(p.heading,100)
+        && text(p.message,500) && text(p.restricted,300) && text(p.year,9) && window(p);
+    }
     function validSettings(d) {
-      return d.keys().hasOnly(['maintenance','boards','revision','updated'])
+      return d.keys().hasOnly(['maintenance','boards','revision','updated','portal'])
+        && (!('portal' in d) ? resource == null || !('portal' in resource.data)
+          : validPortal(d.portal) && (resource != null && d.portal == resource.data.get('portal',{})
+              || recent() && getAfter(/databases/$(database)/documents/configHistory/$(d.revision)).data == d))
         && d.maintenance is bool && d.boards is bool && key(d.revision) && d.updated == request.time
         && logged(d.revision,'flags',request.auth.uid);
     }
@@ -144,19 +184,39 @@ service cloud.firestore {
       allow get: if verified();
       allow create,update: if admin() && validSettings(request.resource.data);
     }
+    match /configHistory/{id} {
+      allow read: if admin();
+      allow create: if admin() && key(id) && request.resource.data.revision == id
+        && request.resource.data.updated == request.time && request.resource.data == getAfter(settings()).data;
+    }
     function decisionLog(id,d) {
       let after = getAfter(profile(d.target)).data;
-      return after.updated == request.time && after.operation == id && after.action == d.action
+      return (!('reason' in d) || d.reason == after.reason)
+        && after.updated == request.time && after.operation == id && after.action == d.action
         && after.role == d.after && get(profile(d.target)).data.role == d.before;
     }
+    function matchesRecord(path,id) {
+      let r = getAfter(path).data;
+      return r.revision == id && r.updated == request.time;
+    }
+    function portalLog(id,d) {
+      return key(d.subject) && (
+        d.action == 'school' && matchesRecord(/databases/$(database)/documents/school/$(d.subject),id) ||
+        d.action == 'bulletin' && matchesRecord(/databases/$(database)/documents/bulletins/$(d.subject),id) ||
+        d.action == 'ticket' && matchesRecord(/databases/$(database)/documents/tickets/$(d.subject),id));
+    }
     function validLog(id,d) {
-      return key(id) && d.keys().hasOnly(['actor','target','action','before','after','outcome','created'])
+      return key(id) && d.keys().hasOnly(['actor','target','action','before','after','outcome','created','source','batch','subject','reason'])
+        && d.get('source','ios') in ['web','ios'] && (!('batch' in d) || key(d.batch))
+        && (!('subject' in d) || d.action in ['school','bulletin','ticket'])
+        && (!('reason' in d) || d.target != d.actor && text(d.reason,240))
         && d.actor == request.auth.uid && d.target is string && d.target.matches('^[a-zA-Z0-9_-]{1,128}$')
         && d.created == request.time && d.outcome == 'ok'
         && (d.target == d.actor ? d.before == 'admin' && d.after == 'admin' &&
-          ((d.action == 'flags' && getAfter(settings()).data.revision == id && getAfter(settings()).data.updated == request.time)
+          ((d.action in ['school','bulletin','ticket'] && portalLog(id,d))
+          || (d.action == 'flags' && getAfter(settings()).data.revision == id && getAfter(settings()).data.updated == request.time)
            || (d.action == 'publish' && getAfter(/databases/$(database)/documents/announcements/$(id)).data.created == request.time))
-          : d.action in ['assign','approve','reject','correction','suspend','restore','revokeRole'] && decisionLog(id,d));
+          : d.action in ['edit','assign','approve','reject','correction','suspend','restore','revokeRole'] && decisionLog(id,d));
     }
     match /auditLogs/{id} {
       allow read: if admin();
@@ -177,7 +237,7 @@ service cloud.firestore {
     match /notifications/{uid}/items/{id} {
       allow create: if verified() && validNotice(uid,id,request.resource.data);
       allow read: if self(uid) && inboxAccess();
-      allow update: if self(uid) && inboxAccess() && resource.data.read == false
+      allow update: if self(uid) && inboxAccess() && (!maintenance() || admin()) && resource.data.read == false
         && request.resource.data.read == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
       allow delete: if self(uid) && erased();
     }
@@ -204,7 +264,7 @@ service cloud.firestore {
         && d.author == request.auth.uid && d.role == u.role && d.created == request.time
         && d.version == u.version && validLine(d.title,120) && validLine(d.body,1200)
         && d.due is int && (d.kind in ['deadline','reminder'] ? d.due > request.time.toMillis() && d.due < 253402300800000 : d.due == 0)
-        && active(u) && boards() && publisher(id,d,u);
+        && active(u) && boards() && (!maintenance() || admin()) && publisher(id,d,u);
     }
     function ownArchive() {
       return mine().state == 'deleted' ? recent() : current(mine()) && mine().state != 'suspended' && (open() || admin());
@@ -224,6 +284,107 @@ service cloud.firestore {
     match /{legacy}/{uid} {
       allow delete: if legacy in ['registrationRequests','classMemberships','signals']
         && self(uid) && recent() && getAfter(profile(uid)).data.state == 'deleted';
+    }
+    function record(d,id,action) {
+      return admin() && recent() && key(id) && key(d.revision) && d.updated == request.time
+        && d.created == (resource == null ? request.time : resource.data.created)
+        && logged(d.revision,action,request.auth.uid) && getAfter(logPath(d.revision)).data.subject == id;
+    }
+    function validSchool(d,id) {
+      return d.keys().hasOnly(['year','group','archived','note','created','updated','revision'])
+        && d.year is string && d.year.matches('^20[0-9]{2}/20[0-9]{2}$')
+        && (d.group == '' || group(d.group)) && d.archived is bool && text(d.note,240)
+        && record(d,id,'school');
+    }
+    match /school/{id} {
+      allow read: if admin();
+      allow create,update: if validSchool(request.resource.data,id);
+    }
+    function target(s) {
+      return text(s,140) && (s == 'all' || site(s) || group(s)
+        || s in ['teacher','student','representative','Informatica','Elettronica','ITIS','IPSIA','IPSASR','Liceo']
+        || s.matches('^uid:[a-zA-Z0-9_-]{1,128}$'));
+    }
+    function teacherScope(s,u) {
+      return u.role == 'teacher' && ((site(s) && u.classes.join('#').matches('(^|.*#)' + s + '[|].*'))
+        || (s in ['Informatica','Elettronica','ITIS','IPSIA','IPSASR','Liceo']
+            && u.classes.join('#').matches('.*[|]' + s + '(#.*|$)')));
+    }
+    function recipient(s,u) {
+      return s == 'all' || s == 'uid:' + request.auth.uid || s == u.role
+        || (granted(u) && (s in u.classes || s == u.track && u.track != '' || s == u.site && u.site != '' || teacherScope(s,u)));
+    }
+    function deliver(d) {
+      return verified() && active(mine()) && open() && config().get('news',true)
+        && d.status == 'published' && recipient(d.audience,mine());
+    }
+    function priority(d) { return d.priority in ['Informazione','Ordinaria','Importante','Urgente']; }
+    function validBulletin(d,id) {
+      let route = getAfter(/databases/$(database)/documents/dispatch/$(id)).data;
+      return d.keys().hasOnly(['audience','start','end','priority','pinned','status','created','updated',
+        'revision','title','category','body','url'])
+        && validLine(d.title,120) && text(d.body,4000) && d.body.size() > 0 && url(d.url)
+        && d.category in ['Comunicazioni','Avvisi','Circolari','Materiali didattici','Eventi e scadenze']
+        && d.status in ['draft','published','archived','removed'] && d.pinned is bool
+        && target(d.audience) && priority(d) && window(d) && route.revision == d.revision
+        && route.updated == request.time && record(d,id,'bulletin');
+    }
+    function validRoute(d,id) {
+      let b = getAfter(/databases/$(database)/documents/bulletins/$(id)).data;
+      return d.keys().hasOnly(['audience','start','end','priority','pinned','status','updated','revision'])
+        && d.updated == request.time && b.updated == request.time && d.revision == b.revision
+        && d.audience == b.audience && d.priority == b.priority && d.pinned == b.pinned
+        && d.start == b.start && d.end == b.end && d.status == b.status;
+    }
+    match /bulletins/{id} {
+      allow read: if admin();
+      allow get: if deliver(resource.data) && inWindow(resource.data);
+      allow create,update: if admin() && validBulletin(request.resource.data,id);
+    }
+    match /dispatch/{id} {
+      allow read: if admin() || deliver(resource.data);
+      allow create,update: if admin() && validRoute(request.resource.data,id);
+    }
+    function validTicket(d) {
+      return d.keys().hasOnly(['uid','topic','body','status','priority','created','updated','revision'])
+        && text(d.uid,128) && key(d.revision) && d.updated == request.time && d.created is timestamp
+        && d.topic in ['Bug','Accesso','Circolari','Dati personali','Classe','Suggerimento','Assistenza','Cancellazione']
+        && d.status in ['Nuova','Presa in carico','In lavorazione',"In attesa dell’utente",'Risolta','Chiusa']
+        && text(d.body,2000) && d.body.size() > 0 && priority(d);
+    }
+    function newTicket(id,d) {
+      return key(id) && d.revision == id && self(d.uid) && active(mine()) && !maintenance()
+        && config().get('support',true) && validTicket(d) && d.created == request.time
+        && d.priority == 'Ordinaria' && d.status == 'Nuova';
+    }
+    function resolve(id,d) {
+      return validTicket(d) && d.diff(resource.data).affectedKeys().hasOnly(['updated','priority','status','revision'])
+        && record(d,id,'ticket') && getAfter(/databases/$(database)/documents/replies/$(d.revision)).data.ticket == id;
+    }
+    function ownTicket() {
+      return self(resource.data.uid) && (erased() || active(mine()) && open());
+    }
+    match /tickets/{id} {
+      allow read: if admin() || ownTicket();
+      allow create: if newTicket(id,request.resource.data);
+      allow update: if admin() && resolve(id,request.resource.data);
+      allow delete: if self(resource.data.uid) && erased();
+    }
+    function response(id,d,privateEntry) {
+      let ticket = getAfter(/databases/$(database)/documents/tickets/$(d.ticket)).data;
+      return key(id) && key(d.ticket) && text(d.body,2000) && d.created == request.time
+        && ticket.revision == id && ticket.updated == request.time && ticket.created != request.time
+        && (privateEntry ? d.keys().hasOnly(['ticket','created','body'])
+          : d.keys().hasOnly(['ticket','created','body','uid','status']) && d.uid == ticket.uid && d.status == ticket.status);
+    }
+    match /replies/{id} {
+      allow read: if admin() || ownTicket();
+      allow create: if admin() && response(id,request.resource.data,false);
+      allow delete: if self(resource.data.uid) && erased();
+    }
+    match /privateNotes/{id} {
+      allow read: if admin();
+      allow create: if admin() && response(id,request.resource.data,true);
     }
     match /{document=**} { allow read,write: if false; }
   }

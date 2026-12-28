@@ -9,6 +9,7 @@ struct AccountLinks:View {
                 if account.offline {
                     Label("Offline · Ultimo stato disponibile",systemImage:"wifi.slash")
                 }
+                PortalLinks()
                 NavigationLink { AccountControls() } label: { SettingsLabel("Gestisci account FRB","person.crop.circle") }
                 NavigationLink { SchoolInbox() } label: {
                     HStack {
@@ -269,7 +270,7 @@ private struct FeatureControls:View {
             if account.admin {
                 Toggle("Manutenzione",isOn:$maintenance)
                 Toggle("Bacheche e avvisi",isOn:$boards)
-                Text("La manutenzione sospende l’accesso degli utenti. Abilita le bacheche solo dopo il collaudo con l’istituto.")
+                Text("La manutenzione segue gli orari e la modalità configurati dal portale. Verificali prima di attivarla.")
                 Button("Salva") {
                     account.run { try await account.change("flags",["maintenance":maintenance,"boards":boards,"operation":UUID().uuidString]) }
                 }.disabled(account.busy)
@@ -455,7 +456,7 @@ private struct ClassBoard:View {
         List {
             if account.status?.boards == true && !account.offline && (account.admin || group == "all" || account.user?.campuses.contains(group) == true || account.user?.groups.contains(group) == true) {
                 Section(group=="all" ? "Istituto" : group.replacingOccurrences(of:"|",with:" · ")) {
-                    if canWrite { compose }
+                    if canWrite && account.status?.readOnly != true { compose }
                     ForEach(posts) { item in
                         VStack(alignment:.leading,spacing:6) {
                             Text(item.title).bold()

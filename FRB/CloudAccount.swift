@@ -176,6 +176,8 @@ struct FRBNotice: Decodable, Identifiable {
 struct SchoolStatus: Decodable {
     let user: SchoolUser?
     let admin, boards, paused, maintenance: Bool
+    let portal: PortalOptions?
+    let readOnly: Bool?
     var notices: [FRBNotice]
     let revision: String
 }
@@ -321,7 +323,8 @@ struct SchoolStatus: Decodable {
         try await refresh()
         // Only submit the form confirmed for this identity in this session.
         // On a cold start no draft is persisted, so the user confirms the form again.
-        if status != nil, user == nil, status?.paused == false, draft.valid {
+        if status != nil, user == nil, status?.paused == false, draft.valid,
+           status?.portal?.allows(draft.role) != false, status?.readOnly != true {
             try await change("apply",draft.payload)
         }
     }
@@ -475,8 +478,19 @@ struct SchoolStatus: Decodable {
         background = value
         if value { stopWatching() }
         else if verified {
-            if status == nil { Task { await reloadFromServer() } }
+            if status == nil || status?.maintenance == true { Task { await reloadFromServer() } }
             else { listen() }
+        }
+    }
+    func observeMaintenance() async {
+        guard let status, status.maintenance, let portal = status.portal else { return }
+        // Re-evaluate the boundaries even if the configuration itself stays unchanged.
+        for time in [portal.start, portal.end] {
+            let delay = Double(time) / 1000 - Date.now.timeIntervalSince1970
+            guard delay > 0 else { continue }
+            do { try await Task.sleep(for: .seconds(delay + 0.25)) } catch { return }
+            guard !background, self.status?.revision == status.revision else { return }
+            await reloadFromServer()
         }
     }
     func stopWatching() {

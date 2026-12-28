@@ -64,6 +64,16 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual((last["items"] as? [SchoolStore.Fields])?.count,1)
     }
 
+    func testPortalWindowAndLinks() {
+        XCTAssertFalse(PortalOptions.inWindow(99, start: 100, end: 200))
+        XCTAssertTrue(PortalOptions.inWindow(100, start: 100, end: 200))
+        XCTAssertFalse(PortalOptions.inWindow(200, start: 100, end: 200))
+        XCTAssertTrue(PortalOptions.inWindow(201, start: 100, end: 0))
+        XCTAssertNil(PortalOptions.safeLink("javascript:alert(1)"))
+        XCTAssertNil(PortalOptions.safeLink("https://a:b@example.org"))
+        XCTAssertNotNil(PortalOptions.safeLink("https://example.org"))
+    }
+
     func testDirectRegistrationAndDecision() throws {
         let data = SchoolStore.registration(["first":" A ", "last":"B","requested":"student","site":"Belpasso",
             "section":"2A","track":"ITIS","privacy":6,"password":"excluded","role":"admin"],

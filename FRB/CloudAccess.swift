@@ -56,6 +56,9 @@ struct CloudRoot:View {
                     } else { NavigationStack { CloudAccess() } }
                 }
                 .task { if !account.ready { await account.start() } }
+                .task(id: (account.status?.revision ?? "") + (phase == .active ? "active" : "")) {
+                    if phase == .active { await account.observeMaintenance() }
+                }
                 .onChange(of:phase) { _, value in
                     if value == .background { account.setBackground(true) }
                     if value == .active, account.verified {
@@ -243,7 +246,12 @@ struct CloudAccess:View {
             action("Collega il mio archivio") { account.run { try await account.chooseArchive(true) } }
             Button("Inizia con un archivio separato") { account.run { try await account.chooseArchive(false) } }
         } else if account.status?.paused == true {
-            ServiceBanner(symbol:"wrench.and.screwdriver",title:"Manutenzione",detail:"Il servizio è temporaneamente sospeso.")
+            ServiceBanner(symbol:"wrench.and.screwdriver",title:account.status?.portal?.heading ?? "Manutenzione",
+                          detail:account.status?.portal?.message ?? "Il servizio è temporaneamente sospeso.")
+            if let options = account.status?.portal {
+                if !options.restricted.isEmpty { Text(options.restricted) }
+                if options.end > 0 { Text(Date(timeIntervalSince1970:Double(options.end)/1000),format:.dateTime) }
+            }
             refresh
         } else if account.status == nil || account.user?.state == "active" {
             ServiceBanner(symbol:"network",title:"Controllo dell’account",detail:"Serve una connessione per verificare l’accesso.")
@@ -252,7 +260,9 @@ struct CloudAccess:View {
             ServiceBanner(symbol:"doc.text",title:"Completa la registrazione",detail:account.address)
             names
             schoolFields
-            action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",disabled:!account.draft.valid) {
+            let unavailable = account.status?.portal?.allows(account.draft.role) == false || account.status?.readOnly == true
+            if unavailable { Text("Registrazioni temporaneamente sospese per questo ruolo.") }
+            action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",disabled:!account.draft.valid || unavailable) {
                 account.run { try await account.change("apply",account.draft.payload); editing=false }
             }
         } else if let user = account.user {

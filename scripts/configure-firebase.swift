@@ -4,7 +4,7 @@ import Foundation
 
 let url = URL(fileURLWithPath:"FRB.xcodeproj/project.pbxproj")
 var source = try String(contentsOf:url, encoding:.utf8).replacingOccurrences(of:"\r\n",with:"\n")
-let sources = ["CloudAccount","CloudAccess","CloudSchool","SchoolStore"]
+let sources = ["CloudAccount","CloudAccess","CloudSchool","SchoolStore","Portal"]
 let products = ["FirebaseAuth","FirebaseMessaging","FirebaseAppCheck","FirebaseCore","FirebaseFirestore"]
 func insert(_ value:String, into anchor:String) {
     guard let range = source.range(of:anchor) else { fatalError("Missing PBX anchor " + anchor) }
