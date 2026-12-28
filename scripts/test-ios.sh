@@ -10,18 +10,26 @@ if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
   xcrun simctl bootstatus "$device" -b
 fi
 mode="${1:-all}"
-if [[ "$mode" != ui ]]; then
-flags=()
+emulated=false
 if [[ "${FIRESTORE_EMULATOR_HOST:-}" == 127.0.0.1:8080 && "${FIREBASE_AUTH_EMULATOR_HOST:-}" == 127.0.0.1:9099 ]]; then
+  emulated=true
+fi
+if [[ "$mode" != ui && "$mode" != check ]]; then
+  flags=()
+  if [[ "$mode" == build || "$emulated" == true ]]; then
     flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG FRB_INTEGRATION')
+  fi
+  xcodebuild build-for-testing ${flags[@]+"${flags[@]}"} -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 fi
-xcodebuild build-for-testing -quiet ${flags[@]+"${flags[@]}"} -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
-
-xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
-  -destination "platform=iOS Simulator,id=$device,arch=$arch" \
-  -only-testing:FRBTests -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+if [[ "$mode" == build ]]; then exit 0; fi
+if [[ "$mode" == check && "$emulated" != true ]]; then exit 2; fi
+if [[ "$mode" != ui ]]; then
+  xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
+    -destination "platform=iOS Simulator,id=$device,arch=$arch" \
+    -only-testing:FRBTests -parallel-testing-enabled NO -derivedDataPath build/DerivedData \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180
 fi
-if [[ "$mode" == unit ]]; then exit 0; fi
+if [[ "$mode" == unit || "$mode" == check ]]; then exit 0; fi
 xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
   -destination "platform=iOS Simulator,id=$device,arch=$arch" \
   -only-testing:FRBUITests -parallel-testing-enabled NO -derivedDataPath build/DerivedData

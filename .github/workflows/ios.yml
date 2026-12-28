@@ -39,11 +39,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Compila app e test per i simulatori
+        timeout-minutes: 60
+        run: bash scripts/test-ios.sh build
       - name: Prove iOS con Auth e Firestore isolati
+        timeout-minutes: 18
         run: |
           set -o pipefail
           npx -y firebase-tools@16.0.1 emulators:exec --project demo-frb --only auth,firestore \
-            'curl -fsS -X PATCH -H "Authorization: Bearer owner" -H "Content-Type: application/json" --data @scripts/demo-owner.json "http://127.0.0.1:8080/v1/projects/demo-frb/databases/(default)/documents/appConfig/owner" && bash scripts/test-ios.sh unit' \
+            'curl -fsS -X PATCH -H "Authorization: Bearer owner" -H "Content-Type: application/json" --data @scripts/demo-owner.json "http://127.0.0.1:8080/v1/projects/demo-frb/databases/(default)/documents/appConfig/owner" && bash scripts/test-ios.sh check' \
             2>&1 | sed -E '/oobCode=|[Dd]ebug token:|[Aa]pp [Cc]heck token:/d'
       - name: Interfaccia su iPhone e iPad
         run: bash scripts/test-ios.sh ui
