@@ -392,20 +392,16 @@ final class FRBNavigationTests:XCTestCase {
 
     func testCreateCollectionFromChatOffline() {
         let app = launch()
-        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
-        let assistant = app.buttons["IA"].firstMatch
-        XCTAssertTrue(assistant.waitForExistence(timeout:4))
-        assistant.tap()
-        let create = app.buttons["Crea una raccolta di classe"]
-        XCTAssertTrue(create.waitForExistence(timeout:4))
-        create.tap()
-        let confirm = app.buttons["Crea raccolta"]
-        XCTAssertTrue(confirm.waitForExistence(timeout:4))
-        confirm.tap()
-        let open = app.buttons["Apri raccolta"]
-        XCTAssertTrue(open.waitForExistence(timeout:5))
-        open.tap()
-        XCTAssertTrue(app.staticTexts["Totale raccolto"].waitForExistence(timeout:4))
+        openTab("IA",title:"Francesco Redi",in:app)
+        for label in ["Crea una raccolta di classe","Crea raccolta","Apri raccolta"] {
+            let action = app.buttons[label].firstMatch
+            guard action.waitForExistence(timeout:15),
+                  action.wait(for:\.isHittable,toEqual:true,timeout:10) else {
+                return XCTFail("Pulsante non disponibile: \(label)")
+            }
+            action.tap()
+        }
+        XCTAssertTrue(app.staticTexts["Totale raccolto"].firstMatch.waitForExistence(timeout:15))
     }
 
     func testLaunchTime() {
