@@ -209,6 +209,12 @@ enum SchoolStore {
             }
             return try json(result)
         case "directory":
+            if let prefix = input["prefix"] as? String, !prefix.isEmpty,
+               let field = input["field"] as? String, ["first","last","email"].contains(field) {
+                let match = users.whereField(field,isGreaterThanOrEqualTo:prefix)
+                    .whereField(field,isLessThan:prefix+"\u{f8ff}").order(by:field)
+                return try json(await page(match,cursor:cursor,collection:users,size:25))
+            }
             var query: Query = users
             if let state = input["state"] as? String, !state.isEmpty {
                 query = query.whereField("state",isEqualTo:state)

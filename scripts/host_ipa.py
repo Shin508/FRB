@@ -7,16 +7,11 @@ import plistlib
 import re
 import sys
 import tempfile
-import webbrowser
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build" / "FRB-privata" / "FRB-studenti-da-rifirmare.ipa"
+OUT = ROOT / "build" / "FRB-privata" / "FRB-Spark-4-da-rifirmare.ipa"
 CONFIG = ROOT / "Config" / "GoogleService-Info.plist"
-RUN = "52184282216"
-ARTIFACT = "18007135008"
-DIGEST = "1761779353183bd70be377b6663596802244b601af31e511093a2b1f6cf63da8"
-URL = f"https://github.com/Shin508/FRB/actions/runs/{RUN}/artifacts/{ARTIFACT}"
 BUNDLE = "it.personale.stefy"
 APP = "Payload/FRB.app/"
 WIDGET = APP + "PlugIns/FRBWidget.appex/"
@@ -52,7 +47,8 @@ def make(archive, settings, output, digest):
                 and info["FRBAppGroup"]==widget["FRBAppGroup"]=="group."+BUNDLE and info["MinimumOSVersion"]=="17.0",
                 "Identificativi dei target non compatibili con questa versione.")
         require(all(not info.get(k) for k in [*CLIENT,"FRBAccountURL"]),"Il pacchetto contiene già impostazioni private.")
-        info.update(values,FRBAccountURL="firestore",FRBAttest="NO",FRBMessaging="NO",FRBPushURL="")
+        require("FRBAccountURL" not in info and info["CFBundleVersion"] == widget["CFBundleVersion"] == "4", "Build Spark richiesta.")
+        info.update(values,FRBAttest="NO",FRBMessaging="NO",FRBPushURL="")
         patched = plistlib.dumps(info,fmt=plistlib.FMT_BINARY,sort_keys=False)
         output.parent.mkdir(exist_ok=True,parents=True)
         require(not output.exists() and not output.is_symlink(), "La copia privata esiste già. Conservala prima di riprovare.")
@@ -71,26 +67,15 @@ def make(archive, settings, output, digest):
             path.rename(output)
 
 
-def discover():
-    for folder in (ROOT/"build"/"FRB-privata", Path.home()/"Downloads"):
-        for path in folder.glob("FRB-da-firmare*.zip"):
-            if path.is_file() and path.stat().st_size < 200_000_000 and hashlib.sha256(path.read_bytes()).hexdigest()==DIGEST:
-                return path
-    return None
-
-
 def main():
-    require(re.fullmatch("[a-f0-9]{64}",DIGEST),"La compilazione per iPhone è ancora in corso.")
-    archive = discover()
-    if not archive:
-        print("Scarica lo ZIP originale da GitHub con il tuo account, senza estrarlo.", URL)
-        webbrowser.open(URL)
-        entered = input("Premi Invio dopo il download oppure trascina qui lo ZIP e premi Invio: ").strip().strip('"')
-        archive = Path(entered) if entered else discover()
-    require(archive, "ZIP non trovato o non corrispondente alla build richiesta.")
-    make(archive,CONFIG,OUT,DIGEST)
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("sha256", help="Digest SHA-256 restituito da GitHub Actions per lo ZIP verificato")
+    args = parser.parse_args()
+    make(args.archive, CONFIG, OUT, args.sha256.removeprefix("sha256:"))
     print("Copia privata verificata:", OUT)
-    print("Prima di installarla firma di nuovo app e widget con lo stesso App Group. Non pubblicare questa copia.")
+    print("Rifirma app e widget con lo stesso App Group. Non pubblicare questa copia.")
 
 
 if __name__=="__main__":

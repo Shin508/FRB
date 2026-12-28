@@ -5,6 +5,48 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    #if DEBUG && FRB_INTEGRATION && targetEnvironment(simulator)
+    @MainActor func testFirebaseWithoutWorker() async throws {
+        // Only the two local emulators exist in this isolated CI test.
+        try CloudSettings.configure(testing:true)
+        let account = CloudAccount()
+        account.ready = true
+        account.setBackground(true)
+        defer { account.signOut() }
+        let address = UUID().uuidString.lowercased()+"@example.org"
+        let password = UUID().uuidString+"Aa1"
+        account.draft = RegistrationData(first:"Ada",last:"Prova",role:.teacher,accepted:true)
+        try await account.login(address,password,create:true)
+        XCTAssertFalse(account.verified)
+        let base = "http://127.0.0.1:9099"
+        let url = try XCTUnwrap(URL(string:base+"/emulator/v1/projects/demo-frb/oobCodes"))
+        let (data,_) = try await URLSession.shared.data(from:url)
+        let result = try JSONSerialization.jsonObject(with:data) as? [String:Any]
+        let messages = try XCTUnwrap(result?["oobCodes"] as? [[String:Any]])
+        let code = try XCTUnwrap(messages.first { $0["email"] as? String == address }?["oobCode"] as? String)
+        var confirm = URLRequest(url:try XCTUnwrap(URL(string:base+"/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-frb")))
+        confirm.httpMethod = "POST"
+        confirm.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        confirm.httpBody = try JSONSerialization.data(withJSONObject:["oobCode":code])
+        let (_,reply) = try await URLSession.shared.data(for:confirm)
+        XCTAssertEqual((reply as? HTTPURLResponse)?.statusCode,200)
+        try await account.verify()
+        let uid = try XCTUnwrap(account.user?.id)
+        XCTAssertEqual(account.user?.state,"pending")
+        XCTAssertFalse(account.admin)
+        XCTAssertNil(account.school)
+        account.signOut()
+        try await Task.sleep(for:.seconds(1.1))
+        try await account.login(address,password,create:false)
+        XCTAssertEqual(account.user?.id,uid)
+        try await account.inbox()
+        XCTAssertEqual(account.unread,0)
+        try await SchoolStore.remove(uid:uid)
+        try await account.refresh()
+        XCTAssertEqual(account.user?.state,"deleted")
+    }
+    #endif
+
     func testDirectRegistrationAndDecision() throws {
         let data = SchoolStore.registration(["first":" A ", "last":"B","requested":"student","site":"Belpasso",
             "section":"2A","track":"ITIS","privacy":6,"password":"excluded","role":"admin"],

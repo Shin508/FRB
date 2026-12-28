@@ -1,245 +1,313 @@
 import {test,after} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {spawn} from 'node:child_process'
-import {once} from 'node:events'
 import {randomUUID} from 'node:crypto'
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing'
-import {doc,getDoc,setDoc,serverTimestamp,updateDoc,deleteDoc} from 'firebase/firestore'
-import {initializeApp,deleteApp} from 'firebase-admin/app'
-import {getAuth} from 'firebase-admin/auth'
-import {getFirestore} from 'firebase-admin/firestore'
-import {accounts} from './service.js'
-import {identity,relay} from './relay.js'
+import {initializeApp,deleteApp} from 'firebase/app'
+import {getAuth,connectAuthEmulator,createUserWithEmailAndPassword,signOut,signInWithEmailAndPassword,
+  sendEmailVerification,applyActionCode,sendPasswordResetEmail,confirmPasswordReset,updatePassword,deleteUser} from 'firebase/auth'
+import {getFirestore,connectFirestoreEmulator,doc,getDoc,setDoc,serverTimestamp,updateDoc,deleteDoc,
+  writeBatch,collection,getDocs,where,orderBy,limit,query,getCountFromServer,startAfter,Timestamp,
+  enableNetwork,disableNetwork,getDocFromServer,getDocFromCache,runTransaction,setLogLevel} from 'firebase/firestore'
 
 const projectId='demo-frb'
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080')
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:9099')
-const app=initializeApp({projectId})
-const auth=getAuth(app), db=getFirestore(app)
 const env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync('../../firestore.rules','utf8')}})
-after(async()=>{ await env.cleanup(); await deleteApp(app) })
-test('Worker rechecks account identity, session validity and current role',()=>{
-  const request={email:'test@example.invalid',authTime:1000,role:'admin',version:2}
-  const account={uid:'x',email:request.email,emailVerified:true,tokensValidAfterTime:new Date(999000).toISOString(),
-    customClaims:{frbRole:'admin',frbVersion:3}}
-  assert.equal(identity('x',request,account).frbRole,'none')
-  assert.equal(identity('x',{...request,version:3},account).frbRole,'admin')
-  for(const patch of [{disabled:true},{emailVerified:false},{email:'other'},{tokensValidAfterTime:new Date(1001000).toISOString()}])
-    assert.throws(()=>identity('x',request,{...account,...patch}))
+await env.clearFirestore()
+after(async()=>{ await env.cleanup() })
+setLogLevel('silent')
+const a='Belpasso|3C|Informatica', b='Paternò|3C|Informatica'
+const now=serverTimestamp
+const email=uid=>uid+'@example.invalid'
+const client=(uid,claims={})=>env.authenticatedContext(uid,{email:email(uid),email_verified:true,
+  firebase:{sign_in_provider:'password'},auth_time:Math.floor(Date.now()/1000),...claims}).firestore()
+const owner=client('owner')
+const user=(db,id)=>doc(db,'users',id)
+const group=(key)=>{const [site,section,track]=key.split('|');return {site,section,track}}
+const form=(uid,requested='student',changes={})=>({
+  first:'Ada',last:'Prova',email:email(uid),requested,privacy:6,
+  ...group(requested==='teacher'?'||':a),authorized:false,material:false,classes:[],
+  state:requested==='student'?'active':'pending',role:requested==='student'?'student':'none',
+  action:requested==='student'?'activate':'apply',reason:'',operation:randomUUID(),
+  created:now(),updated:now(),version:1,...changes
 })
-test('Rules reject direct reads and writes even with admin claims',async()=>{
-  for(const ctx of [env.unauthenticatedContext(),env.authenticatedContext('a'),env.authenticatedContext('b',{frbRole:'admin'})]){
-    const store=ctx.firestore()
-    for(const path of ['users/a','registrationRequests/a','classMemberships/a','classes/x','notifications/b/items/x','auditLogs/x','deviceTokens/x','announcements/y','appConfig/owner']){
-      const record=doc(store,path)
-      await assertFails(getDoc(record))
-      await assertFails(setDoc(record,{role:'admin'}))
-    }
-  }
-})
-test('Auth email verification, password recovery, claims, request lifecycle and access revocation',async()=>{
-  const service=accounts({auth,db})
-  const base='http://127.0.0.1:9099'
-  const call=async(method,body)=>{
-    const res=await fetch(base+'/identitytoolkit.googleapis.com/v1/accounts:'+method+'?key=demo-frb',
-      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-    assert.equal(res.status,200,method)
-    return res.json()
-  }
-  const credentials={email:randomUUID()+'@example.org',password:randomUUID()+'Aa1',returnSecureToken:true}
-  const login=async()=>auth.verifyIdToken((await call('signInWithPassword',credentials)).idToken)
-  const oob=async(type)=>{
-    const {oobCodes}=await (await fetch(base+'/emulator/v1/projects/demo-frb/oobCodes')).json()
-    return oobCodes.find(c=>c.email===credentials.email && c.requestType===type).oobCode
-  }
-  const signup=await call('signUp',credentials)
-  const form={first:'Ada',last:'Test',requested:'student',site:'Belpasso',section:'3C',track:'Informatica',privacy:5}
-  await assert.rejects(service.handle(await login(),'apply',form))
-  await call('sendOobCode',{requestType:'VERIFY_EMAIL',idToken:signup.idToken})
-  await call('update',{oobCode:await oob('VERIFY_EMAIL')})
-  await call('sendOobCode',{requestType:'PASSWORD_RESET',email:credentials.email})
-  credentials.password=randomUUID()+'Aa2'
-  await call('resetPassword',{oobCode:await oob('PASSWORD_RESET'),newPassword:credentials.password})
-  const token=await login()
-  // Use the same REST commit, server transform and Auth token as the iPhone app.
-  const worker=relay({db,auth,service})
-  const stop=worker.start()
-  try {
-    const idToken=(await call('signInWithPassword',credentials)).idToken
-    const signed=await auth.verifyIdToken(idToken)
-    const root='projects/demo-frb/databases/(default)/documents'
-    const slot='/frbJobs/'+signed.uid
-    const api='http://127.0.0.1:8080/v1/'+root
-    const headers={Authorization:'Bearer '+idToken,'Content-Type':'application/json'}
-    const send=async(command,input={})=>{
-      const nonce=randomUUID().replaceAll('-','')
-      const fields={phase:{stringValue:'queued'},command:{stringValue:command},body:{stringValue:JSON.stringify(input)},
-        nonce:{stringValue:nonce},email:{stringValue:signed.email},authTime:{integerValue:String(signed.auth_time)},
-        role:{stringValue:'none'},version:{integerValue:'0'}}
-      const write={update:{name:root+slot,fields},updateTransforms:[{fieldPath:'created',setToServerValue:'REQUEST_TIME'}]}
-      const res=await fetch(api+':commit',{method:'POST',headers,body:JSON.stringify({writes:[write]})})
-      assert.equal(res.status,200)
-      for(let i=0;i<60;i++){
-        const answer=await fetch(api+slot,{headers})
-        assert.equal(answer.status,200)
-        const reply=(await answer.json()).fields
-        assert.equal(reply.nonce.stringValue,nonce)
-        if(reply.phase.stringValue==='done'){
-          assert.equal(reply.code.integerValue,'200')
-          assert.equal(reply.body,undefined)
-          return JSON.parse(reply.result.stringValue)
-        }
-        await new Promise(resolve=>setTimeout(resolve,150))
-      }
-      assert.fail('No worker reply')
-    }
-    assert.equal((await send('state')).admin,false)
-    assert.deepEqual(await send('apply',form),{})
-    const activated = await send('state')
-    assert.equal(activated.user.state,'active')
-    assert.equal(activated.user.role,'student')
-    assert.equal(activated.refresh,true)
-    assert.equal(activated.admin,false)
-    const group='Belpasso|3C|Informatica'
-    assert.deepEqual(activated.user.classes,[group])
-    const student = await login()
-    assert.equal(student.frbVersion,1)
-    assert.equal(student.frbRole,'student')
-    assert.equal((await service.handle(student,'state')).refresh,false)
-    assert.deepEqual((await db.doc('classMemberships/'+signed.uid).get()).get('classes'),[group])
-    assert.equal((await db.doc('classes/'+group).get()).exists,true)
-    assert.equal((await db.doc('registrationRequests/'+signed.uid).get()).get('state'),'active')
-    await assert.rejects(service.handle(student,'directory'))
-    await assert.rejects(service.handle(student,'apply',form))
-    await assert.rejects(service.handle(student,'owner-candidate'))
-    await assert.rejects(service.handle(student,'owner-pending'))
-    assert.equal((await fetch(api+slot,{headers:{}})).status,403)
-  } finally { await stop() }
-  await assert.rejects(service.handle(token,'directory'))
-  const owner=await auth.createUser({email:randomUUID()+'@example.org',emailVerified:true})
-  const admin={uid:owner.uid,email:owner.email,email_verified:true,frbRole:'admin',frbVersion:2}
-  await assert.rejects(service.ownerCandidate())
-  const repForm={...form,requested:'representative'}
-  const repAccount=await auth.createUser({email:randomUUID()+'@example.org',emailVerified:true})
-  const pendingToken={uid:repAccount.uid,email:repAccount.email,email_verified:true}
-  await service.handle(pendingToken,'apply',repForm)
-  assert.equal((await service.handle(pendingToken,'state')).user.state,'pending')
-  // Reproduce the legacy registration and the unsupported manual profile state.
-  const legacy={...form,email:admin.email,role:'none',version:1,classes:[],material:false,reason:'',created:new Date()}
-  await db.doc('users/'+admin.uid).set({...legacy,state:'approved'})
-  await db.doc('registrationRequests/'+admin.uid).set({...legacy,state:'pending'})
-  await assert.rejects(service.ownerCandidate())
-  await assert.rejects(service.bootstrap(admin.uid,admin.email,{onlyPending:true}))
-  await assert.rejects(service.bootstrap(token.uid,token.email,{onlyPending:true}))
-  assert.equal((await db.doc('appConfig/owner').get()).exists,false)
-  await db.doc('users/'+repAccount.uid).delete()
-  await db.doc('registrationRequests/'+repAccount.uid).delete()
-  assert.deepEqual(await service.ownerCandidate(),{uid:owner.uid,email:owner.email})
-  await assert.rejects(service.bootstrap(admin.uid,token.email,{onlyPending:true}))
-  await service.bootstrap(admin.uid,admin.email,{onlyPending:true})
-  assert.equal((await auth.getUser(admin.uid)).customClaims.frbRole,'admin')
-  assert.equal((await service.handle(admin,'state')).admin,true)
-  assert.equal((await db.doc('registrationRequests/'+owner.uid).get()).get('state'),'active')
-  await assert.rejects(service.bootstrap(token.uid,token.email))
-  await assert.rejects(service.ownerCandidate())
-  const teacher={...repForm,requested:'teacher',section:'',track:'',site:''}
-  await service.handle(pendingToken,'apply',teacher)
-  const moderate=(action,version)=>service.handle(admin,'decision',{action,version,uid:pendingToken.uid,
-    operation:randomUUID(),reason:'Test',classes:['Belpasso|3C|Informatica']})
-  assert.equal((await service.handle(pendingToken,'state')).user.state,'pending')
-  await moderate('reject',1)
-  await service.handle(pendingToken,'apply',repForm)
-  await moderate('approve',3)
-  assert.equal((await auth.getUser(repAccount.uid)).customClaims.frbRole,'representative')
-  const decision=(action,version,extra={})=>service.handle(admin,'decision',{action,version,uid:token.uid,
-    operation:randomUUID(),reason:'Test',classes:['Belpasso|3C|Informatica'],...extra})
-  await assert.rejects(decision('approve',1))
-  const proc=spawn(process.execPath,['local.js'],{env:{...process.env,PORT:'8789'},stdio:['ignore','pipe','inherit']})
-  try {
-    await once(proc.stdout,'data',{signal:AbortSignal.timeout(15000)})
-    const request=(command,idToken,input={})=>fetch('http://127.0.0.1:8789/v1/'+command,{
-      method:'POST',headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},body:JSON.stringify(input)})
-    const valid=(await call('signInWithPassword',credentials)).idToken
-    assert.equal((await request('state','invalid')).status,401)
-    const snapshot=await request('state',valid)
-    assert.equal(snapshot.status,200)
-    const state=await snapshot.json()
-    assert.equal(state.user.state,'active')
-    assert.equal(state.admin,false)
-    assert.equal(state.maintenance,false)
-    assert.equal((await request('directory',valid)).status,403)
-    assert.equal((await request('decision',valid,{action:'delete',uid:admin.uid,operation:randomUUID()})).status,403)
-    const watch=async revision=>(await request('watch',valid,{revision})).json()
-    assert.deepEqual(await watch('different'),{changed:true})
-    await service.handle(admin,'flags',{operation:randomUUID(),boards:false,maintenance:true})
-    assert.deepEqual(await watch(state.revision),{changed:true})
-    assert.equal((await (await request('state',valid)).json()).paused,true)
-    await service.handle(admin,'flags',{operation:randomUUID(),boards:false,maintenance:false})
-    const before=await (await request('state',valid)).json()
-    const changed=watch(before.revision)
-    assert.equal((await request('read',valid,{item:before.notices[0].id})).status,200)
-    assert.deepEqual(await changed,{changed:true})
-    const updated=await (await request('state',valid)).json()
-    assert.equal(updated.notices.find(n=>n.id===before.notices[0].id).read,true)
-  } finally { proc.kill() }
-  const active=await login()
-  assert.equal(active.frbRole,'student')
-  await service.handle(admin,'flags',{operation:randomUUID(),boards:true,maintenance:false})
-  await assert.rejects(service.handle(active,'board',{classId:'Paternò|3C|Informatica'}))
-  assert.equal((await service.handle(active,'state')).notices.length,1)
-  const operation=randomUUID()
-  await decision('assign',1,{role:'representative',operation})
-  await decision('assign',1,{role:'representative',operation})
-  await assert.rejects(service.handle(active,'board',{classId:'all'}))
-  const rep=await login()
-  assert.equal(rep.frbRole,'representative')
-  await service.handle(rep,'publish',{classId:'Belpasso|3C|Informatica',kind:'notice',title:'Prova',
-    body:'Avviso fittizio',operation:randomUUID()})
-  const board=await service.handle(rep,'board',{classId:'Belpasso|3C|Informatica'})
-  assert.equal(board.items[0].mine,true)
-  assert.equal(board.items[0].author,undefined)
-  await decision('suspend',2)
-  await assert.rejects(service.handle(rep,'board',{classId:'all'}))
-  await decision('restore',3)
-  await assert.rejects(service.handle(rep,'board',{classId:'all'}))
-  await decision('delete',4,{confirm:true})
-  assert.equal((await db.doc('users/'+token.uid).get()).exists,false)
-  await assert.rejects(auth.getUser(token.uid))
+function notice(batch,db,uid,id,action){
+  batch.set(doc(db,'notifications',uid,'items',id),{action,read:false,classId:'',created:now(),
+    title:action==='activate'?'Account studente attivo':'Stato dell’account aggiornato'})
+}
+function apply(db,uid,requested,changes){
+  const batch=writeBatch(db), data=form(uid,requested,changes)
+  batch.set(user(db,uid),data)
+  if(data.role==='student') notice(batch,db,uid,data.operation,'activate')
+  return batch.commit()
+}
+function audit(batch,id,target,action,before='admin',after='admin'){
+  batch.set(doc(owner,'auditLogs',id),{actor:'owner',target,action,before,after,outcome:'ok',created:now()})
+}
+async function decide(uid,action,patch={},opts={}){
+  const ref=user(owner,uid),before=(await getDoc(ref)).data(),operation=randomUUID()
+  const data={action,operation,version:before.version+1,updated:now(),reason:'',...patch}
+  const batch=writeBatch(owner)
+  batch.update(ref,data)
+  if(!opts.noLog) audit(batch,operation,uid,action,before.role,opts.fake?'admin':patch.role??before.role)
+  if(!opts.noNotice) notice(batch,owner,uid,operation,action)
+  await batch.commit()
+  return operation
+}
+function flags(maintenance=false,boards=true){
+  const batch=writeBatch(owner), revision=randomUUID()
+  batch.set(doc(owner,'appConfig/settings'),{maintenance,boards,revision,updated:now()})
+  audit(batch,revision,'owner','flags')
+  return batch.commit()
+}
+function post(db,uid,role,classId,version=2,extra={}){
+  return setDoc(doc(db,'announcements',randomUUID()),{author:uid,role,classId,version,
+    title:'Prova',body:'Sintetico',kind:'notice',due:0,created:now(),...extra})
+}
+function board(db,id){
+  return getDocs(query(collection(db,'announcements'),where('classId','==',id),orderBy('created','desc'),limit(50)))
+}
+const legacy=form('owner','teacher',{privacy:5,role:'admin',state:'active',version:2})
+for(const field of ['operation','authorized','action']) delete legacy[field]
+await env.withSecurityRulesDisabled(async context=>{
+  const db=context.firestore()
+  await setDoc(doc(db,'appConfig/owner'),{uid:'owner'})
+  await setDoc(user(db,'owner'),legacy)
+  await setDoc(doc(db,'registrationRequests/owner'),legacy)
 })
 
-test('Private relay rejects forged roles, timestamps, updates and cross-user reads',async()=>{
-  const uid='relaytest'
-  const claims={email:'test@example.invalid',email_verified:true,auth_time:100,
-    firebase:{sign_in_provider:'password',identities:{}}}
-  const own=env.authenticatedContext(uid,claims).firestore()
-  const ref=doc(own,'frbJobs/'+uid)
-  const other=doc(env.authenticatedContext('other',claims).firestore(),'frbJobs/'+uid)
-  const job={nonce:'b'.repeat(32),role:'none',version:0,authTime:100,email:claims.email,
-    phase:'queued',command:'state',body:'{}',created:serverTimestamp()}
-  for(const forged of [{role:'admin'},{version:1},{command:'decision'},{extra:true},{created:new Date(1)},
-    {command:'owner'},{phase:'done'},{body:[]},{body:'a'.repeat(16385)},{authTime:101},{email:'x'}])
-    await assertFails(setDoc(ref,{...job,...forged}))
-  await assertFails(setDoc(other,job))
-  const unverified=env.authenticatedContext(uid,{...claims,email_verified:false}).firestore()
-  await assertFails(setDoc(doc(unverified,'frbJobs/'+uid),job))
-  await setDoc(ref,job)
-  await assertFails(updateDoc(ref,{phase:'done'}))
-  await assertFails(setDoc(ref,{...job,nonce:'c'.repeat(32)}))
-  await assertFails(deleteDoc(ref))
-  await assertFails(getDoc(other))
-  const entry=db.doc('frbJobs/'+uid)
-  const user=db.doc('users/'+uid)
-  const config=(await db.doc('appConfig/settings').get()).get('revision') || ''
-  await user.set({version:1,email:claims.email})
-  await entry.set({created:new Date(),version:1,config,phase:'done',email:claims.email,
-    authTime:100,result:'{"ok":true}',code:200,nonce:job.nonce})
-  assert.equal((await getDoc(ref)).data().code,200)
-  await assertFails(getDoc(other))
-  await user.update({version:2})
-  await assertFails(getDoc(ref))
-  await entry.update({version:2,created:new Date(Date.now()-120000)})
-  await assertFails(getDoc(ref))
-  await entry.delete()
-  await user.delete()
+test('Legacy owner preserved without claims, role from email or a second administrator',async()=>{
+  assert.equal((await getDoc(user(owner,'owner'))).get('role'),'admin')
+  assert.equal((await getDoc(doc(owner,'registrationRequests/owner'))).get('version'),2)
+  await assertFails(setDoc(doc(owner,'appConfig/owner'),{uid:'other'}))
+  await assertFails(updateDoc(user(owner,'owner'),{role:'student',updated:now()}))
+  await assertFails(deleteDoc(user(owner,'owner')))
+  await assertFails(setDoc(user(owner,'owner'),{state:'deleted',updated:now()}))
+  await assertFails(getDoc(user(client('other',{email:email('owner'),frbRole:'admin'}),'owner')))
+  await assertFails(getDoc(user(env.unauthenticatedContext().firestore(),'owner')))
+  await assertFails(getDoc(user(client('owner',{email:'wrong@example.invalid'}),'owner')))
+  await assertFails(getDoc(user(client('owner',{email_verified:false}),'owner')))
+  await assertFails(setDoc(doc(owner,'frbJobs/owner'),{phase:'queued'}))
+  await assertFails(setDoc(doc(owner,'appConfig/settings'),{boards:true,maintenance:false,revision:randomUUID(),updated:now()}))
+  await flags()
+})
+
+test('Registration requires verified email, password provider and strict schema',async()=>{
+  const uid='student',db=client(uid,{frbRole:'admin'})
+  await assertFails(apply(client(uid,{email_verified:false}),uid))
+  await assertFails(apply(client(uid,{firebase:{sign_in_provider:'anonymous'}}),uid))
+  for(const payload of [{requested:'admin'},{role:'admin'},{password:'forbidden'},{email:email('owner')},
+    {site:'Other'},{section:'9X'},{track:'any'},{authorized:true},{classes:[a]},{first:' '},{last:12},
+    {created:Timestamp.fromMillis(0)},{version:55},{material:true},{action:'approve'}]){
+    await assertFails(apply(db,uid,'student',payload))
+  }
+  await apply(db,uid)
+  const ref=user(db,uid)
+  assert.equal((await getDoc(ref)).get('state'),'active')
+  await updateDoc(ref,{first:'Cambio',updated:now()})
+  for(const data of [{role:'admin'},{classes:[a]},{state:'pending'},{email:email('owner')},{last:''},{material:true},{authorized:true}]){
+    await assertFails(updateDoc(ref,{...data,updated:now()}))
+  }
+  await assertFails(getDoc(user(db,'owner')))
+  await assertFails(getDocs(collection(db,'users')))
+  await assertFails(getDocs(collection(db,'auditLogs')))
+  await assertFails(getDoc(doc(db,'appConfig/owner')))
+  await assertFails(setDoc(doc(db,'classMemberships',uid),{classes:[a]}))
+  await assertFails(post(db,uid,'student',a,1))
+  await assertFails(board(db,a))
+  await board(db,'all')
+  const inbox=collection(db,'notifications',uid,'items')
+  const n=(await getDocs(inbox)).docs[0]
+  await updateDoc(n.ref,{read:true})
+  await assertFails(updateDoc(n.ref,{title:'falso'}))
+  await assertFails(getDocs(collection(client('other'),'notifications',uid,'items')))
+})
+
+test('Pending, correction, rejection, resubmission and atomic approval with mandatory evidence',async()=>{
+  const uid='rep', db=client(uid), ref=user(db,uid)
+  await apply(db,uid,'representative')
+  await assertFails(updateDoc(ref,{role:'representative',state:'active',updated:now()}))
+  await assertFails(board(db,'all'))
+  await assertFails(decide(uid,'reject',{state:'rejected'}))
+  for(const [action,state] of [['correction','correction'],['reject','rejected']]){
+    await decide(uid,action,{state,reason:'Verificare il plesso'})
+    const old=(await getDoc(ref)).data()
+    assert.equal(old.state,state)
+    await assertFails(board(db,a))
+    await apply(db,uid,'representative',{created:old.created,version:old.version+1})
+  }
+  const grant={role:'representative',state:'active',classes:[a],authorized:true}
+  for(const opts of [{noNotice:true},{fake:true},{noLog:true}]) await assertFails(decide(uid,'approve',grant,opts))
+  await assertFails(decide(uid,'approve',{...grant,classes:[b],...group(b)}))
+  await assertFails(decide(uid,'approve',{...grant,role:'admin'}))
+  await assertFails(decide(uid,'approve',{...grant,version:1}))
+  const id=await decide(uid,'approve',grant)
+  const log=doc(owner,'auditLogs',id)
+  await assertFails(updateDoc(log,{outcome:'changed'}))
+  await assertFails(deleteDoc(log))
+  const version=(await getDoc(ref)).get('version')
+  await post(db,uid,'representative',a,version)
+  await assertFails(post(db,uid,'representative',b,version))
+  await assertFails(post(db,uid,'representative',a,version,{author:'owner'}))
+  await assertFails(board(db,b))
+  await assertFails(board(client('student'),a))
+  await decide('student','assign',{state:'active',role:'student',authorized:true,classes:[a]})
+  assert.equal((await board(client('student'),a)).size,1)
+  await assertFails(board(client('student'),b))
+  await assertFails(getDoc(user(db,'student')))
+})
+
+test('Multi-campus teacher, HTTPS materials and publication, maintenance and stale grants',async()=>{
+  const uid='teacher',db=client(uid)
+  await apply(db,uid,'teacher')
+  const grant={state:'active',role:'teacher',classes:[a,b],material:true,authorized:true}
+  await assertFails(decide(uid,'approve',{...grant,classes:[a,12]}))
+  await assertFails(decide(uid,'approve',{...grant,classes:[a,a]}))
+  await assertFails(decide(uid,'approve',{...grant,classes:[a+'#'+b]}))
+  await assertFails(decide(uid,'approve',{...grant,classes:[a,'']}))
+  await decide(uid,'approve',grant)
+  await post(db,uid,'teacher',b,2,{kind:'material',body:'https://example.org/lezione'})
+  await assertFails(post(db,uid,'teacher',b,2,{kind:'material',body:'http://example.org'}))
+  await assertFails(post(db,uid,'teacher',b,2,{kind:'material',body:'https://name:pw@example.org'}))
+  await assertFails(post(db,uid,'teacher',b,2,{kind:'deadline'}))
+  await board(db,a)
+  await board(db,b)
+  await board(db,"Paternò")
+  await assertFails(board(db,"Biancavilla"))
+  await assertFails(board(db,'Biancavilla|3C|Informatica'))
+  await flags(true)
+  await assertFails(board(db,a))
+  await assertFails(apply(client('new'),'new'))
+  await flags(false,false)
+  await assertFails(board(db,b))
+  await flags()
+  const groups = Array.from({length:30},(_,i)=>'Belpasso|'+(1+Math.floor(i/10))+String.fromCharCode(65+i%10)+'|ITIS')
+  await decide(uid,'assign',{...grant,classes:groups})
+  await assertFails(decide(uid,'assign',{...grant,classes:[...groups,a]}))
+  await assertFails(decide(uid,'assign',{...grant,classes:[...groups.slice(0,29),'all']}))
+  await decide(uid,'assign',grant)
+  await disableNetwork(db)
+  assert.equal((await getDocFromCache(user(db,uid))).get('state'),'pending')
+  await assert.rejects(getDocFromServer(user(db,uid)))
+  const queued=assertFails(post(db,uid,'teacher',b,4))
+  const profileUpdate=updateDoc(user(db,uid),{last:'Aggiornato',updated:now()})
+  await decide(uid,'revokeRole',{role:'student',classes:[],authorized:false,material:false})
+  await enableNetwork(db)
+  await Promise.all([queued,profileUpdate])
+  assert.equal((await getDocFromServer(user(db,uid))).get('last'),'Aggiornato')
+  await assertFails(board(db,b))
+  await assertFails(post(db,uid,'teacher',a,4))
+  await assertFails(board(client(uid,{frbRole:'teacher',frbVersion:4}),b))
+})
+test('Suspension invalidates the previous session after restoration, self revoke and immutable owner',async()=>{
+  const uid='student', db=client(uid,{auth_time:1000})
+  await decide(uid,'suspend',{state:'suspended',reason:'Controllo',blockedAt:now()})
+  await assertFails(getDocFromServer(user(db,uid)))
+  await assertFails(board(db,'all'))
+  const fresh=client(uid,{auth_time:Math.floor(Date.now()/1000)+5})
+  assert.equal((await getDoc(user(fresh,uid))).get('state'),'suspended')
+  await assertFails(apply(fresh,uid))
+  await assertFails(updateDoc(user(fresh,uid),{state:'active',updated:now()}))
+  await assertFails(board(fresh,a))
+  await decide(uid,'restore',{state:'active'})
+  await assertFails(board(db,a))
+  await board(fresh,a)
+  const other=client('teacher')
+  await updateDoc(user(other,'teacher'),{blockedAt:now(),updated:now()})
+  await assertFails(getDocFromServer(user(other,'teacher')))
+  await assertFails(updateDoc(user(other,'teacher'),{blockedAt:Timestamp.fromMillis(0),updated:now()}))
+  await updateDoc(user(owner,'owner'),{first:'Nuovo',updated:now()})
+  assert.equal((await getDoc(user(owner,'owner'))).get('role'),'admin')
+  await assertFails(decide('owner','suspend',{state:'suspended',reason:'Test',blockedAt:now()}))
+})
+test('Admin flags, posts and audit history are atomic and scoped',async()=>{
+  await assertFails(post(owner,'owner','admin','all'))
+  const id=randomUUID(),batch=writeBatch(owner)
+  batch.set(doc(owner,'announcements',id),{author:'owner',role:'admin',classId:'all',version:2,
+    title:'Generale',body:'Avviso',kind:'notice',due:0,created:now()})
+  audit(batch,id,'owner','publish')
+  await batch.commit()
+  const history=await getDocs(query(collection(owner,'auditLogs'),where('target','==','owner'),orderBy('created','desc'),limit(26)))
+  assert.ok(history.docs.some(d=>d.id===id))
+  const fake=writeBatch(owner)
+  audit(fake,randomUUID(),'owner','flags')
+  await assertFails(fake.commit())
+})
+test('Auth emulator, verified registration on restart, logout, reset, change and own deletion with interrupted cleanup',async()=>{
+  const base='http://127.0.0.1:9099'
+  const app=initializeApp({projectId,apiKey:'demo-frb',appId:'demo-frb'},randomUUID())
+  const auth=getAuth(app),db=getFirestore(app)
+  connectAuthEmulator(auth,base,{disableWarnings:true})
+  connectFirestoreEmulator(db,'127.0.0.1',8080)
+  const address=randomUUID()+'@example.org',password=randomUUID()+'Aa1'
+  async function code(type){
+    const res=await fetch(base+'/emulator/v1/projects/demo-frb/oobCodes')
+    return (await res.json()).oobCodes.filter(c=>c.email===address&&c.requestType===type).at(-1).oobCode
+  }
+  try {
+    const {user:identity}=await createUserWithEmailAndPassword(auth,address,password)
+    const uid=identity.uid
+    await assertFails(apply(db,uid,'student',{email:address}))
+    await sendEmailVerification(identity)
+    await sendEmailVerification(identity)
+    await applyActionCode(auth,await code('VERIFY_EMAIL'))
+    await signOut(auth)
+    assert.equal(auth.currentUser,null)
+    await assertFails(getDocFromServer(user(db,uid)))
+    await sendPasswordResetEmail(auth,address)
+    const changed=randomUUID()+'Aa2'
+    await confirmPasswordReset(auth,await code('PASSWORD_RESET'),changed)
+    await assert.rejects(signInWithEmailAndPassword(auth,address,password))
+    await signInWithEmailAndPassword(auth,address,changed)
+    assert.equal(auth.currentUser.uid,uid)
+    assert.equal(auth.currentUser.emailVerified,true)
+    await runTransaction(db,async tx=>{
+      const ref=user(db,uid)
+      assert.equal((await tx.get(ref)).exists(),false)
+      const data=form(uid,'student',{email:address})
+      tx.set(ref,data)
+      notice(tx,db,uid,data.operation,'activate')
+    })
+    await updatePassword(auth.currentUser,password)
+    const removal=writeBatch(db)
+    removal.set(user(db,uid),{state:'deleted',updated:now()})
+    for(const name of ['registrationRequests','classMemberships','signals']) removal.delete(doc(db,name,uid))
+    await removal.commit()
+    await signOut(auth)
+    await signInWithEmailAndPassword(auth,address,password)
+    assert.equal((await getDocFromServer(user(db,uid))).get('state'),'deleted')
+    await assertFails(apply(db,uid,'student',{email:address}))
+    for(const q of [collection(db,'notifications',uid,'items'),query(collection(db,'announcements'),where('author','==',uid)),
+      query(collection(db,'deviceTokens'),where('uid','==',uid))]){
+      const docs=await getDocs(query(q,limit(50)))
+      for(const d of docs.docs) await deleteDoc(d.ref)
+    }
+    await deleteUser(auth.currentUser)
+    await assert.rejects(signInWithEmailAndPassword(auth,address,password))
+  } finally { await deleteApp(app) }
+})
+test('Synthetic directory: 2000 profiles, aggregate count, 26-row page, 100 concurrent reads',async()=>{
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore()
+    for(let start=0;start<2000;start+=400){
+      const batch=writeBatch(db)
+      for(let j=start;j<start+400;j++)batch.set(user(db,'load'+j),form('load'+j))
+      await batch.commit()
+    }
+  })
+  const directory=collection(owner,'users')
+  const students=query(directory,where('state','==','active'),where('role','==','student'))
+  assert.ok((await getCountFromServer(students)).data().count>=2000)
+  const page=await getDocs(query(students,orderBy('__name__'),limit(26)))
+  assert.equal(page.size,26)
+  const next=await getDocs(query(students,orderBy('__name__'),startAfter(page.docs[24]),limit(26)))
+  assert.equal(next.docs[0].id,page.docs[25].id)
+  const start=Date.now()
+  await Promise.all(Array.from({length:100},async(_,i)=>{
+    const uid='load'+i,db=client(uid)
+    assert.equal((await getDocFromServer(user(db,uid))).get('role'),'student')
+    await getDocFromServer(doc(db,'appConfig/settings'))
+  }))
+  console.log('100 sessioni, 200 letture in ms',Date.now()-start)
 })

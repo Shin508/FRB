@@ -10,6 +10,8 @@ on:
       - 'firestore.*'
       - 'firebase.json'
       - 'README.md'
+      - 'docs/**'
+      - 'scripts/backup-frb.ps1'
       - 'scripts/*host*.py'
       - 'FRB-Host.cmd'
       - '.github/workflows/firebase.yml'
@@ -20,7 +22,17 @@ jobs:
     runs-on: ${{ contains(github.event.head_commit.message, '[macos-intel]') && 'macos-26-intel' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/test-ios.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prove iOS con Auth e Firestore isolati
+        run: |
+          npx -y firebase-tools@16.0.1 emulators:exec --project demo-frb --only auth,firestore \
+            'curl -fsS -X PATCH -H "Authorization: Bearer owner" -H "Content-Type: application/json" --data @scripts/demo-owner.json "http://127.0.0.1:8080/v1/projects/demo-frb/databases/(default)/documents/appConfig/owner" && bash scripts/test-ios.sh'
   build_ipa:
     runs-on: ${{ contains(github.event.head_commit.message, '[macos-intel]') && 'macos-26-intel' || 'macos-26' }}
     steps:

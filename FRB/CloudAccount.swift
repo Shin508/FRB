@@ -33,14 +33,20 @@ enum CloudSettings {
         UserDefaults.standard.bool(forKey:"frb.accountBound")
     static let attest = !emulator && setting("FRBAttest") == "YES"
     static let messaging = !emulator && setting("FRBMessaging") == "YES"
-    @MainActor static func configure() throws {
+    @MainActor static func configure(testing:Bool = false) throws {
+        #if DEBUG && targetEnvironment(simulator)
+        if testing && FirebaseApp.app() != nil { throw FRBError("Il test richiede un simulatore pulito.") }
+        let emulator = testing || Self.emulator
+        #else
+        let emulator = false
+        #endif
         if formTest { return }
         if FirebaseApp.app() != nil { return }
         let appID = emulator ? "1:1234567890:ios:0123456789abcdef" : setting("FRBFirebaseAppID")
         let sender = emulator ? "1234567890" : setting("FRBFirebaseSender")
         let key = emulator ? "demo-frb" : setting("FRBFirebaseKey")
         guard !appID.isEmpty, !sender.isEmpty, !key.isEmpty else { throw FRBError("Configurazione Firebase incompleta.") }
-        if attest { AppCheck.setAppCheckProviderFactory(FRBAttestation()) }
+        if !emulator && attest { AppCheck.setAppCheckProviderFactory(FRBAttestation()) }
         let options = FirebaseOptions(googleAppID:appID, gcmSenderID:sender)
         options.apiKey = key
         options.projectID = emulator ? "demo-frb" : "frb-francesco-redi"
@@ -133,6 +139,10 @@ struct SchoolUser: Decodable, Identifiable, Equatable {
     let classes: [String]
     let material: Bool
     let authorized: Bool?
+    var campuses: [String] {
+        let names = groups.compactMap { $0.split(separator:"|").first.map(String.init) }
+        return Set(names + (site.isEmpty ? [] : [site])).sorted()
+    }
     var groups: [String] { role == .student && authorized != true ? [] : classes }
     let version: Int
     let created: Double
@@ -206,10 +216,11 @@ struct SchoolStatus: Decodable {
     private var watchers: [ListenerRegistration] = []
     private var watchID = UUID()
     private var background = false
+    private var refreshPending = false
+    private var updating = false
     @Published var hasPending = false
     private var lastAttempt = Date.distantPast
     private var failures = 0
-    private var currentToken: String?
     var admin: Bool { status?.admin == true && school != nil && !offline }
     var unread: Int { status?.notices.filter { !$0.read }.count ?? 0 }
     var user: SchoolUser? { status?.user }
@@ -317,7 +328,7 @@ struct SchoolStatus: Decodable {
         guard ticket == refreshID, stamp == epoch else { throw CancellationError() }
         offline = false
         if let old = status, old.user?.id == latest.user?.id, !latest.paused,
-           latest.user?.state != "suspended" { latest.notices = old.notices }
+           latest.user?.state == "active" { latest.notices = old.notices }
         status = latest
         if let user = latest.user, user.state == "active", !latest.paused {
             guard user.id == identity.uid else { closeSpace(); throw CancellationError() }
@@ -385,7 +396,6 @@ struct SchoolStatus: Decodable {
         error = ""
         hasPending = false
         offline = false
-        currentToken = nil
         if CloudSettings.messaging && ready {
             Messaging.messaging().isAutoInitEnabled = false
             Messaging.messaging().deleteToken { _ in }
@@ -406,18 +416,12 @@ struct SchoolStatus: Decodable {
         guard ready, school != nil else { return }
         Messaging.messaging().apnsToken = apns
         do {
-            let token = try await Messaging.messaging().token()
-            await device(token)
+            _ = try await Messaging.messaging().token()
         } catch { self.error = "FCM non disponibile. Il centro notifiche resta attivo." }
     }
     func disableMessaging() async {
 
-        currentToken = nil
         try? await Messaging.messaging().deleteToken()
-    }
-    func device(_ token:String) async {
-        guard signedIn, verified, FRBSpace.defaults.bool(forKey:"frb.push") else { return }
-        currentToken = token
     }
     func inbox() async throws {
         let items: [FRBNotice] = try await fetch("inbox")
@@ -426,12 +430,24 @@ struct SchoolStatus: Decodable {
     func setBackground(_ value:Bool) {
         background = value
         if value { stopWatching() }
-        else if verified { listen() }
+        else if verified {
+            if status == nil { Task { await reloadFromServer() } }
+            else { listen() }
+        }
     }
     func stopWatching() {
         watchID = UUID()
         watchers.forEach { $0.remove() }
         watchers.removeAll()
+    }
+    private func reloadFromServer() async {
+        if updating { refreshPending = true; return }
+        updating = true
+        defer { updating = false }
+        repeat {
+            refreshPending = false
+            try? await refresh()
+        } while refreshPending && verified && !background
     }
     func listen() {
         guard watchers.isEmpty, verified, !background, let uid = Auth.auth().currentUser?.uid else { return }
@@ -451,12 +467,12 @@ struct SchoolStatus: Decodable {
                     let revision = self.status?.revision.components(separatedBy:"/") ?? []
                     let index = path.hasPrefix("users/") ? 0 : 1
                     if self.offline || revision.count != 2 || revision[index] != SchoolStore.revision(data) {
-                        try? await self.refresh()
+                        await self.reloadFromServer()
                     }
                 }
             })
         }
-        if admin {
+        if status?.admin == true {
             watchers.append(db.collection("users").whereField("state",isEqualTo:"pending").limit(to:1)
                 .addSnapshotListener { [weak self] snap, _ in
                     Task { @MainActor in
@@ -469,7 +485,7 @@ struct SchoolStatus: Decodable {
     func failure(_ problem:Error) {
         if problem is CancellationError { return }
         let code = problem as NSError
-        if code.domain == "FIRFirestoreErrorDomain" && [7,16].contains(code.code) ||
+        if code.domain.lowercased().contains("firestore") && [7,16].contains(code.code) ||
            code.domain == "FIRAuthErrorDomain" && [17005,17011,17017,17021].contains(code.code) {
             signOut()
             error = "Sessione scaduta o revocata. Accedi nuovamente."

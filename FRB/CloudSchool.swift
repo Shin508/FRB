@@ -97,6 +97,8 @@ private struct Administration:View {
     @ObservedObject private var account = CloudAccount.shared
     @State private var users:[SchoolUser] = []
     @State private var search = ""
+    @State private var field = "last"
+    @State private var prefix = ""
     @State private var role = ""
     @State private var site = ""
     @State private var section = ""
@@ -108,8 +110,9 @@ private struct Administration:View {
     @State private var totals: [String:Int] = [:]
     @State private var trend: [Date:Int] = [:]
     @State private var computing = false
+    private var queryID:String { [state,role,field,prefix,reload.uuidString].joined(separator:"/") }
     private var queryRole: String {
-        if role.isEmpty { return "" }
+        if role.isEmpty || !prefix.isEmpty { return "" }
         if ["pending","rejected","correction"].contains(state) { return "none" }
         return state.isEmpty && ["teacher","representative"].contains(role) ? "" : role
     }
@@ -137,10 +140,21 @@ private struct Administration:View {
                         NavigationLink("Registro amministrativo") { History() }
                         NavigationLink("Gestisci servizi") { FeatureControls() }
                         Button("Richieste in attesa") {
-                            state="pending"; role=""; site=""; section=""; search=""
+                            state="pending"; role=""; site=""; section=""; search=""; prefix=""
                         }
                     }
                     filters
+                    Section("Ricerca in tutta la directory") {
+                        Picker("Cerca per",selection:$field) {
+                            Text("Cognome").tag("last")
+                            Text("Nome").tag("first")
+                            Text("Email").tag("email")
+                        }.onChange(of:field) { _,_ in prefix="" }
+                        TextField("Inizia con…",text:$prefix)
+                            .textInputAutocapitalization(field == "email" ? .never : .words)
+                            .autocorrectionDisabled()
+                        Text("Rispetta maiuscole e minuscole. I filtri si applicano ai risultati caricati.").font(.footnote)
+                    }
                     Section("Risultati caricati · \(filtered.count)") {
                         ForEach(filtered) { user in
                             NavigationLink {
@@ -159,7 +173,7 @@ private struct Administration:View {
                     }
                     Text("Nome, email, plesso e classe filtrano le pagine caricate. Seleziona stato e ruolo per restringere l’elenco.").font(.footnote)
                 }.searchable(text:$search,prompt:"Nome, cognome o email")
-                .task(id:state+role+reload.uuidString) { await load() }
+                .task(id:queryID) { await load() }
                 .refreshable { await load() }
             } else { ContentUnavailableView("Accesso riservato",systemImage:"lock.shield") }
         }.frbNavigation("Amministrazione")
@@ -190,7 +204,9 @@ private struct Administration:View {
         defer { computing = false }
         do {
             var counts: [String:Int] = [:], history: [Date:Int] = [:]
-            counts["all"] = try await SchoolStore.count([:]) - SchoolStore.count(["state":"deleted"])
+            let total = try await SchoolStore.count([:])
+            let deleted = try await SchoolStore.count(["state":"deleted"])
+            counts["all"] = total - deleted
             for item in SchoolRole.publicChoices {
                 counts[item.rawValue] = try await SchoolStore.count(["role":item.rawValue,"state":"active"])
             }
@@ -225,15 +241,16 @@ private struct Administration:View {
         }
     }
     private func load(more:Bool = false) async {
-        let selection = state+role+reload.uuidString
+        let selection = queryID
         if !more { users=[]; cursor=""; totals=[:] }
         loading=true
-        defer { if selection == state+role+reload.uuidString { loading=false } }
+        defer { if selection == queryID { loading=false } }
         do {
+            if !more && !prefix.isEmpty { try await Task.sleep(for:.milliseconds(500)) }
             let page:PageResult<SchoolUser> = try await account.fetch("directory",[
-                "cursor":cursor,"state":state,"role":queryRole])
+                "cursor":cursor,"state":prefix.isEmpty ? state : "","role":queryRole,"field":field,"prefix":prefix])
             try Task.checkCancellation()
-            guard selection == state+role+reload.uuidString, account.admin else { return }
+            guard selection == queryID, account.admin else { return }
             cursor = page.cursor ?? ""
             let known = Set(users.map(\.id))
             users += page.items.filter { $0.state != "deleted" && !known.contains($0.id) }
@@ -311,7 +328,7 @@ private struct UserReview:View {
         }.disabled(account.busy).frbNavigation("Scheda utente").onAppear {
             role=user.displayRole
             groups=user.groups
-            if (user.state=="pending" || role == .student && groups.isEmpty) && role != .teacher { groups=[[user.site,user.section,user.track].joined(separator:"|")] }
+            if !user.section.isEmpty && (user.state=="pending" || role == .student && groups.isEmpty) && role != .teacher { groups=[[user.site,user.section,user.track].joined(separator:"|")] }
             material=user.material
         }
     }
@@ -403,8 +420,10 @@ private struct BoardList:View {
                     ForEach(SchoolSite.allCases,id:\.self) { site in
                         NavigationLink(site.rawValue) { ClassBoard(group:site.rawValue) }
                     }
-                } else if !user.site.isEmpty {
-                    NavigationLink(user.site) { ClassBoard(group:user.site) }
+                } else {
+                    ForEach(user.campuses,id:\.self) { campus in
+                        NavigationLink(campus) { ClassBoard(group:campus) }
+                    }
                 }
                 ForEach(user.groups,id:\.self) { group in
                     NavigationLink(group.replacingOccurrences(of:"|",with:" · ")) { ClassBoard(group:group) }
@@ -433,7 +452,7 @@ private struct ClassBoard:View {
     }
     var body:some View {
         List {
-            if account.status?.boards == true && !account.offline && (account.admin || group == "all" || group == account.user?.site || account.user?.groups.contains(group) == true) {
+            if account.status?.boards == true && !account.offline && (account.admin || group == "all" || account.user?.campuses.contains(group) == true || account.user?.groups.contains(group) == true) {
                 Section(group=="all" ? "Istituto" : group.replacingOccurrences(of:"|",with:" · ")) {
                     if canWrite { compose }
                     ForEach(posts) { item in

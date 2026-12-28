@@ -9,7 +9,11 @@ device="${SIMULATOR_ID:-$(xcrun simctl list devices available -j | python3 -c 'i
 if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
   xcrun simctl bootstatus "$device" -b
 fi
-xcodebuild test -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+flags=()
+if [[ "${FIRESTORE_EMULATOR_HOST:-}" == 127.0.0.1:8080 && "${FIREBASE_AUTH_EMULATOR_HOST:-}" == 127.0.0.1:9099 ]]; then
+    flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG FRB_INTEGRATION')
+fi
+xcodebuild test "${flags[@]}" -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
 # Controlla anche le azioni locali e le fonti della chat su iPad.
 if [[ -z "${SIMULATOR_ID:-}" ]]; then

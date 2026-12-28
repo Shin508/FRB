@@ -205,7 +205,7 @@ class IPATests(unittest.TestCase):
         binary = io.BytesIO()
         with zipfile.ZipFile(binary,"w") as bundle:
             for prefix, suffix, exe in [(ipa.APP,"","FRB"),(ipa.WIDGET,".widget","FRBWidget")]:
-                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,
+                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,"CFBundleVersion":"4",
                     "FRBAppGroup":"group."+ipa.BUNDLE,"MinimumOSVersion":"17.0"}))
                 file = zipfile.ZipInfo(prefix+exe)
                 file.external_attr = 0o100755 << 16
@@ -220,7 +220,7 @@ class IPATests(unittest.TestCase):
         with zipfile.ZipFile(self.out) as output:
             self.assertEqual(output.getinfo(ipa.APP+"FRB").external_attr >> 16,0o100755)
             app = plistlib.loads(output.read(ipa.APP+"Info.plist"))
-            self.assertEqual(app["FRBAccountURL"],"firestore")
+            self.assertNotIn("FRBAccountURL",app)
             self.assertEqual(app["FRBFirebaseKey"],"fake")
             self.assertEqual(app["FRBMessaging"],"NO")
             self.assertNotIn("unrelated",app)

@@ -1,68 +1,230 @@
 rules_version = '2';
-// frbJobs/{uid} is a single short-lived, authenticated request and response slot.
-// Client writes a queued nonce, command, bounded JSON body, server time and token claims.
-// Only Admin SDK can claim the job and replace it with a result, status and grant version.
-// signals/{uid} and frbMeta/config contain only opaque revision strings.
-// users/{uid} and appConfig/settings bind results to the current grant and configuration.
-// All domain data, requests for approval, device records, classes and audit logs are private.
+// users/{uid} is both the current application and the grant. Legacy requests,
+// memberships, claims and signals cannot grant privileges. appConfig/owner is
+// provisioned out of band. Decisions change users, auditLogs and inbox atomically.
+// announcements uses a site|section|track audience. No public document reads.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
+    function verified() {
       return request.auth != null && request.auth.token.email_verified == true
-        && request.auth.token.firebase.sign_in_provider == 'password';
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string && request.auth.token.auth_time is int;
     }
-    function isOwner(uid) {
-      return isAuthenticated() && request.auth.uid == uid;
+    function self(uid) { return verified() && request.auth.uid == uid; }
+    function recent() { return request.time.toMillis() - request.auth.token.auth_time * 1000 < 300000; }
+    function profile(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function mine() { return get(profile(request.auth.uid)).data; }
+    function owner() { return get(/databases/$(database)/documents/appConfig/owner).data.uid; }
+    function settings() { return /databases/$(database)/documents/appConfig/settings; }
+    function open() { return !exists(settings()) || !get(settings()).data.maintenance; }
+    function current(u) {
+      return u.email == request.auth.token.email && request.auth.token.auth_time > u.get('revoked',0)
+        && (!('blockedAt' in u) || request.auth.token.auth_time * 1000 > u.blockedAt.toMillis());
     }
-    function sameSession(d) {
-      return d.email == request.auth.token.email && d.authTime == request.auth.token.auth_time;
+    function active(u) { return u.state == 'active' && current(u); }
+    function admin() {
+      return verified() && request.auth.uid == owner() && active(mine()) && mine().role == 'admin';
     }
-    function validRequest(d) {
-      return d.keys().hasOnly(['phase','nonce','command','body','created','email','authTime','role','version'])
-        && d.phase == 'queued' && d.created == request.time
-        && d.nonce is string && d.nonce.matches('^[a-f0-9]{32}$')
-        && d.body is string && d.body.size() <= 16384
-        && d.command in ['state','apply','revoke','decision','remove','read','export',
-          'device','rename','directory','history','flags','board','publish']
-        && d.authTime is int && d.email is string && sameSession(d)
-        && d.role is string && d.role == request.auth.token.get('frbRole','none')
-        && d.version is int && d.version == request.auth.token.get('frbVersion',0)
-        && (!(d.command in ['decision','directory','history','flags']) || d.role == 'admin');
+    function erased() { return mine().state == 'deleted' && recent(); }
+    function validLine(s,n) {
+      return s is string && s.size() > 0 && s.size() <= n && s.matches('.*[^\\s].*')
+        && !s.matches('.*[\\p{Cc}\\p{Cf}].*');
     }
-    function matchesUser(uid,d) {
-      let path = /databases/$(database)/documents/users/$(uid);
-      return (!exists(path) && d.version == 0)
-        || (exists(path) && get(path).data.version == d.version
-          && get(path).data.get('revoked',0) < request.auth.token.auth_time
-          && get(path).data.email == request.auth.token.email);
+    function key(s) { return s is string && s.matches('^[a-fA-F0-9-]{36}$'); }
+    function site(s) { return s in ['Belpasso','Biancavilla','Paternò']; }
+    function group(s) {
+      return s is string && s.size() <= 50 &&
+        s.matches('^(Belpasso|Biancavilla|Paternò)\\|[1-5][A-Z]{1,2}\\|(Informatica|Elettronica|ITIS|IPSIA|IPSASR|Liceo)$');
     }
-    function matchesConfig(d) {
-      let path = /databases/$(database)/documents/appConfig/settings;
-      return (!exists(path) && d.config == '')
-        || (exists(path) && get(path).data.get('revision','') == d.config);
+    function declared(d) { return d.site + '|' + d.section + '|' + d.track; }
+    function validProfile(d) {
+      return d.keys().hasOnly(['first','last','email','requested','site','section','track','privacy',
+        'role','state','reason','classes','material','version','created','updated','revoked',
+        'blockedAt','operation','action','authorized'])
+        && validLine(d.first,80) && validLine(d.last,80) && d.email is string && d.email.size() <= 320
+        && d.requested in ['teacher','student','representative'] && d.privacy in [5,6]
+        && d.role in ['student','teacher','representative','none','admin']
+        && d.state in ['active','pending','rejected','correction','suspended']
+        && d.reason is string && d.reason.size() <= 240
+        && d.classes is list && d.classes.size() <= 30 && d.material is bool
+        && d.site is string && d.section is string && d.track is string
+        && d.version is int && d.version >= 1 && d.created is timestamp && d.updated == request.time
+        && d.get('revoked',0) is int && d.get('blockedAt',request.time) is timestamp
+        && d.get('authorized',false) is bool;
     }
-    function readable(uid,d) {
-      return sameSession(d) && request.time < d.created + duration.value(90,'s')
-        && (d.phase in ['queued','working']
-          || (d.phase == 'done' && ((d.version == -1 && d.result == '{}')
-            || (matchesUser(uid,d) && matchesConfig(d)))));
+    function noticePath(uid,id) { return /databases/$(database)/documents/notifications/$(uid)/items/$(id); }
+    function application(uid,d) {
+      return open() && uid != owner() && d.email == request.auth.token.email
+        && d.privacy == 6 && key(d.operation) && d.authorized == false && !d.material
+        && d.classes.size() == 0 && d.reason == ''
+        && (d.requested == 'teacher' ? (d.site == '' || site(d.site)) && d.track == '' && d.section == ''
+            : group(declared(d)))
+        && (d.requested == 'student'
+          ? d.role == 'student' && d.state == 'active' && d.action == 'activate'
+            && getAfter(noticePath(uid,d.operation)).data.created == request.time
+          : d.role == 'none' && d.state == 'pending' && d.action == 'apply');
     }
-    match /frbJobs/{uid} {
-      allow create: if isOwner(uid) && validRequest(request.resource.data);
-      allow update: if isOwner(uid) && validRequest(request.resource.data)
-        && request.resource.data.nonce != resource.data.nonce
-        && (resource.data.phase == 'done' || request.time > resource.data.created + duration.value(30,'s'));
-      allow get: if isOwner(uid) && (resource == null || readable(uid,resource.data));
-      allow list, delete: if false;
+    function personal(uid,d,p,fields) {
+      return current(p) && (
+        (fields.hasOnly(['first','last','updated']) && p.state == 'active' && (open() || admin()))
+        || (fields.hasOnly(['blockedAt','updated']) && d.blockedAt == request.time && recent())
+        || (p.state in ['rejected','correction'] && p.role == 'none'
+          && d.created == p.created && d.version == p.version + 1
+          && !fields.hasAny(['revoked','blockedAt']) && application(uid,d)));
     }
-    match /signals/{uid} {
-      allow get: if isOwner(uid) && (resource == null || resource.data.keys().hasOnly(['revision']));
+    function validGroups(a) {
+      let joined = a.join('#');
+      let pattern = '(Belpasso|Biancavilla|Paternò)\\|[1-5][A-Z]{1,2}\\|(Informatica|Elettronica|ITIS|IPSIA|IPSASR|Liceo)';
+      // Round trip rejects embedded delimiters and non-string members.
+      return a.size() == 0 || (a.toSet().size() == a.size() && joined.size() <= 1500
+        && joined.split('#') == a && joined.matches('^' + pattern + '(#' + pattern + ')*$'));
     }
-    match /frbMeta/config {
-      allow get: if isAuthenticated() && (resource == null || resource.data.keys().hasOnly(['revision']));
+    function assign(d,p) {
+      return d.state == 'active' && d.authorized == true && d.reason == ''
+        && (d.action == 'approve' ? p.state == 'pending' && d.role == p.requested
+            : d.action == 'assign' && p.state == 'active')
+        && (d.role == 'teacher'
+          ? d.section == '' && d.track == '' && d.site == '' && validGroups(d.classes)
+          : d.role in ['representative','student'] && !d.material && group(declared(d))
+            && d.classes == [declared(d)] && (d.action != 'approve' || declared(d) == declared(p)));
     }
-    match /{document=**} {
-      allow read, write: if false;
+    function transition(d,p,fields) {
+      return (d.action in ['reject','correction'] && p.state == 'pending'
+          && d.state == (d.action == 'reject' ? 'rejected' : 'correction')
+          && validLine(d.reason,240) && fields.hasOnly(['state','reason']))
+        || (d.action == 'suspend' && p.state == 'active' && d.state == 'suspended'
+          && d.blockedAt == request.time && validLine(d.reason,240)
+          && fields.hasOnly(['state','reason','blockedAt']))
+        || (d.action == 'restore' && p.state == 'suspended' && d.state == 'active'
+          && d.reason == '' && fields.hasOnly(['state','reason']))
+        || (d.action == 'revokeRole' && p.state == 'active' && d.role == 'student'
+          && d.classes == [] && !d.authorized && !d.material && d.reason == ''
+          && fields.hasOnly(['role','classes','authorized','material','reason']))
+        || (fields.hasOnly(['role','state','reason','classes','site','section','track','material','authorized'])
+          && assign(d,p));
     }
+    function logPath(id) { return /databases/$(database)/documents/auditLogs/$(id); }
+    function logged(id,action,uid) {
+      let log = getAfter(logPath(id)).data;
+      return log.created == request.time && log.actor == request.auth.uid && log.action == action && log.target == uid;
+    }
+    function decision(uid,d,p,fields) {
+      return admin() && uid != request.auth.uid && p.role != 'admin'
+        && key(d.operation) && d.version == p.version + 1
+        && transition(d,p,fields.difference(['version','updated','action','operation'].toSet()))
+        && logged(d.operation,d.action,uid) && getAfter(noticePath(uid,d.operation)).data.created == request.time;
+    }
+    function validChange(uid,d,p) {
+      let fields = d.diff(p).affectedKeys();
+      return validProfile(d) && (request.auth.uid == uid ? personal(uid,d,p,fields) : decision(uid,d,p,fields));
+    }
+    function tombstone(uid,d) {
+      return self(uid) && recent() && uid != owner() && current(resource.data) && resource.data.role != 'admin'
+        && d.keys().hasOnly(['state','updated']) && d.state == 'deleted' && d.updated == request.time;
+    }
+    match /users/{uid} {
+      allow get: if verified() && (request.auth.uid == uid
+        ? resource == null || resource.data.state == 'deleted' || current(resource.data)
+        : admin());
+      allow list: if admin();
+      allow create: if self(uid) && validProfile(request.resource.data)
+        && !request.resource.data.keys().hasAny(['blockedAt','revoked'])
+        && request.resource.data.version == 1 && request.resource.data.created == request.time
+        && application(uid,request.resource.data);
+      allow update: if verified() && resource.data.state != 'deleted'
+        && (request.resource.data.state == 'deleted' ? tombstone(uid,request.resource.data)
+          : validChange(uid,request.resource.data,resource.data));
+    }
+    function validSettings(d) {
+      return d.keys().hasOnly(['maintenance','boards','revision','updated'])
+        && d.maintenance is bool && d.boards is bool && key(d.revision) && d.updated == request.time
+        && logged(d.revision,'flags',request.auth.uid);
+    }
+    match /appConfig/settings {
+      allow get: if verified();
+      allow create,update: if admin() && validSettings(request.resource.data);
+    }
+    function decisionLog(id,d) {
+      let after = getAfter(profile(d.target)).data;
+      return after.updated == request.time && after.operation == id && after.action == d.action
+        && after.role == d.after && get(profile(d.target)).data.role == d.before;
+    }
+    function validLog(id,d) {
+      return key(id) && d.keys().hasOnly(['actor','target','action','before','after','outcome','created'])
+        && d.actor == request.auth.uid && d.target is string && d.target.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && d.created == request.time && d.outcome == 'ok'
+        && (d.target == d.actor ? d.before == 'admin' && d.after == 'admin' &&
+          ((d.action == 'flags' && getAfter(settings()).data.revision == id && getAfter(settings()).data.updated == request.time)
+           || (d.action == 'publish' && getAfter(/databases/$(database)/documents/announcements/$(id)).data.created == request.time))
+          : d.action in ['assign','approve','reject','correction','suspend','restore','revokeRole'] && decisionLog(id,d));
+    }
+    match /auditLogs/{id} {
+      allow read: if admin();
+      allow create: if admin() && validLog(id,request.resource.data);
+    }
+    function validNotice(uid,id,d) {
+      let u = getAfter(profile(uid)).data;
+      return key(id) && d.keys().hasOnly(['action','title','read','created','classId'])
+        && d.created == request.time && d.read == false && d.classId == ''
+        && u.operation == id && u.updated == request.time && u.action == d.action
+        && (d.action == 'activate' ? request.auth.uid == uid && d.title == 'Account studente attivo'
+          : admin() && d.title == "Stato dell’account aggiornato");
+    }
+    function inboxAccess() {
+      let u = mine();
+      return u.state == 'deleted' ? recent() : current(u) && u.state != 'suspended' && (open() || admin());
+    }
+    match /notifications/{uid}/items/{id} {
+      allow create: if verified() && validNotice(uid,id,request.resource.data);
+      allow read: if self(uid) && inboxAccess();
+      allow update: if self(uid) && inboxAccess() && resource.data.read == false
+        && request.resource.data.read == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if self(uid) && erased();
+    }
+    function boards() { return exists(settings()) && get(settings()).data.boards && (open() || admin()); }
+    function granted(u) {
+      return u.get('authorized',false) || u.role in ['teacher','representative'];
+    }
+    function audience(u,id) {
+      return active(u) && boards() && (id == 'all' || (site(id) && (u.site == id || admin()
+          || (u.role == 'teacher' && u.classes.join('#').matches('(^|.*#)' + id + '[|].*'))))
+        || (granted(u) && id in u.classes));
+    }
+    function publisher(id,d,u) {
+      return u.role == 'admin'
+        ? admin() && (d.classId == 'all' || site(d.classId)) && d.kind == 'notice'
+          && logged(id,'publish',request.auth.uid)
+        : group(d.classId) && d.classId in u.classes && granted(u)
+          && ((u.role == 'representative' && d.kind in ['notice','collection','deadline','reminder'])
+            || (u.role == 'teacher' && (d.kind == 'notice' ||
+              (u.material && d.kind == 'material' && d.body.matches('^https://[a-zA-Z0-9.-]+(/[^\\s]*)?$')))));
+    }
+    function validPost(id,d,u) {
+      return key(id) && d.keys().hasOnly(['author','title','body','kind','role','classId','due','created','version'])
+        && d.author == request.auth.uid && d.role == u.role && d.created == request.time
+        && d.version == u.version && validLine(d.title,120) && validLine(d.body,1200)
+        && d.due is int && (d.kind in ['deadline','reminder'] ? d.due > request.time.toMillis() && d.due < 253402300800000 : d.due == 0)
+        && active(u) && boards() && publisher(id,d,u);
+    }
+    function ownArchive() {
+      return mine().state == 'deleted' ? recent() : current(mine()) && mine().state != 'suspended' && (open() || admin());
+    }
+    match /announcements/{id} {
+      allow read: if verified() && ((resource.data.author == request.auth.uid && ownArchive())
+        || audience(mine(),resource.data.classId));
+      allow create: if verified() && validPost(id,request.resource.data,mine());
+      allow delete: if verified() && resource.data.author == request.auth.uid && erased();
+    }
+    match /deviceTokens/{id} {
+      allow read,delete: if verified() && resource.data.uid == request.auth.uid && erased();
+    }
+    match /registrationRequests/{uid} {
+      allow get: if self(uid) && ownArchive();
+    }
+    match /{legacy}/{uid} {
+      allow delete: if legacy in ['registrationRequests','classMemberships','signals']
+        && self(uid) && recent() && getAfter(profile(uid)).data.state == 'deleted';
+    }
+    match /{document=**} { allow read,write: if false; }
   }
 }
