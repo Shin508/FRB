@@ -1,5 +1,7 @@
 """Offline tests. Never use a desktop account, Windows tasks or a live project."""
 import io
+import subprocess
+import sys
 import plistlib
 import hashlib
 import zipfile
@@ -15,7 +17,14 @@ import windows_host as host
 
 
 class WindowsTests(unittest.TestCase):
-    def test_auto_start(self):
+    def test_retired_entry_points(self):
+        for action in ("worker", "menu", "setup", "start", "deploy", "owner"):
+            run = subprocess.run([sys.executable, "-I", str(Path(host.__file__)), action],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn(b"dismesso", run.stdout)
+
+    def test_legacy_task_xml(self):
         path = Path("FRB & test/scripts/windows_host.py")
         root = ElementTree.fromstring(host.task_xml("PC\\Test", "pythonw.exe", path))
         fields = {e.tag.split("}")[-1]: e.text for e in root.iter()}

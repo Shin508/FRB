@@ -1,7 +1,4 @@
-"""FRB Windows host. Interacts only with the selected Firebase project.
-The PC is an outbound worker. It never publishes an HTTP port.
-"""
-import argparse
+"""Inactive Windows host. Historical rollback code and tests only."""
 import threading
 import json
 import os
@@ -431,27 +428,14 @@ def menu():
 def stop():
     DATA.mkdir(parents=True,exist_ok=True)
     PAUSE.touch()
-    print("Arresto dell’attività richiesto. Se usi la voce 10, premi Ctrl+C nella finestra di avvio manuale.")
+    print("Arresto del vecchio gestore richiesto.")
 
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=["menu","setup","worker","status","owner","stop","start","deploy"])
-    command=parser.parse_args().action
-    try:
-        {"menu":menu,"setup":setup,"worker":worker,"status":status,"owner":owner,
-         "stop":stop,"start":schedule,"deploy":deploy}[command]()
-    except (OSError,ValueError,Problem,subprocess.TimeoutExpired,EOFError) as error:
-        if command=="worker":
-            record("Errore di avvio. Apri FRB-Host e verifica lo stato.")
-        else:
-            if isinstance(error,Problem):
-                print(str(error))
-            elif isinstance(error,OSError):
-                print("Errore Windows",getattr(error,"winerror",None) or error.errno,
-                      "su",Path(error.filename).name if error.filename else "file o programma",error.strerror or "")
-            elif isinstance(error,subprocess.TimeoutExpired):
-                print("Tempo scaduto durante",Path(error.cmd[0]).name,". Verifica la rete e riprova.")
-            else:
-                print("Dati incompleti o non validi. Controlla accesso e file.")
-        sys.exit(1)
+if __name__ == "__main__":
+    # Archived implementation. A scheduled task left on another machine must
+    # never start the old privileged relay or republish its configuration.
+    if sys.argv[1:] == ["stop"]:
+        stop()
+    else:
+        print("Gestore dismesso. Per il ripristino controllato consulta docs/Firebase.md.")
+        sys.exit(2)

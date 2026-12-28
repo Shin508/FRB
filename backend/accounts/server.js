@@ -3,21 +3,21 @@ import {initializeApp} from 'firebase-admin/app'
 import {getAuth} from 'firebase-admin/auth'
 import {getAppCheck} from 'firebase-admin/app-check'
 import {getFirestore} from 'firebase-admin/firestore'
-import {getMessaging} from 'firebase-admin/messaging'
 import {accounts} from './service.js'
 import {relay} from './relay.js'
 import {Denied,check} from './policy.js'
 
 const env = process.env
 const demo = env.GCLOUD_PROJECT === 'demo-frb'
-if (demo) {
-  check(env.FIREBASE_AUTH_EMULATOR_HOST === '127.0.0.1:9099' && env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:8080')
-} else {
-  check(env.GCLOUD_PROJECT === 'frb-francesco-redi' && !env.FIREBASE_AUTH_EMULATOR_HOST && !env.FIRESTORE_EMULATOR_HOST)
+// Rollback reference only. Never run the old purge on a Spark tombstone.
+if (!demo) {
+  console.error('FRB Windows worker retired. See docs/Firebase.md.')
+  process.exit(2)
 }
+check(env.FIREBASE_AUTH_EMULATOR_HOST === '127.0.0.1:9099' && env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:8080')
 initializeApp({projectId:env.GCLOUD_PROJECT})
 const auth = getAuth(), db = getFirestore()
-const service = accounts({db,auth,messaging:!demo && env.FRB_FCM === '1' ? getMessaging():null})
+const service = accounts({db,auth,messaging:null})
 if (['owner','owner-candidate','owner-pending'].includes(process.argv[2])) {
   try {
     if (process.argv[2] === 'owner-candidate') {

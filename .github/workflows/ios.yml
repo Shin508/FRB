@@ -48,7 +48,9 @@ jobs:
           set -o pipefail
           npx -y firebase-tools@16.0.1 emulators:exec --project demo-frb --only auth,firestore \
             'curl -fsS -X PATCH -H "Authorization: Bearer owner" -H "Content-Type: application/json" --data @scripts/demo-owner.json "http://127.0.0.1:8080/v1/projects/demo-frb/databases/(default)/documents/appConfig/owner" && bash scripts/test-ios.sh check' \
-            2>&1 | sed -E '/oobCode=|[Dd]ebug token:|[Aa]pp [Cc]heck token:/d'
+            2>&1 | sed -E '/oobCode=|[Dd]ebug token:|[Aa]pp [Cc]heck token:/d' | tee "$RUNNER_TEMP/frb-unit.log"
+          # The simulator integration test is conditional. A missing test is not a pass.
+          grep -E "Test Case .*testFirebaseWithoutWorker.* passed [(]" "$RUNNER_TEMP/frb-unit.log"
       - name: Interfaccia su iPhone e iPad
         run: bash scripts/test-ios.sh ui
   build_ipa:

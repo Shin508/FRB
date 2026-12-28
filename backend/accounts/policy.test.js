@@ -1,4 +1,6 @@
 import test from 'node:test'
+import {spawnSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 import {application, administrator, decide, current, post, audience, classKey, Denied} from './policy.js'
 const form = {first:'Ada',last:'Test',requested:'student',site:'Belpasso',section:'3C',track:'Informatica',privacy:5}
@@ -88,4 +90,11 @@ test('Deletion requires confirmation and leaves no profile data',()=>{
   const tombstone=decide(user,{action:'delete',version:2,confirm:true})
   assert.equal(tombstone.email,undefined)
   assert.equal(current(token,tombstone),false)
+})
+
+test('Retired worker refuses any connection to production',()=>{
+  const result=spawnSync(process.execPath,[fileURLToPath(new URL('./server.js',import.meta.url)),'worker'],
+    {env:{GCLOUD_PROJECT:'frb-francesco-redi'},timeout:10000,encoding:'utf8'})
+  assert.equal(result.status,2)
+  assert.match(result.stderr,/retired/)
 })
