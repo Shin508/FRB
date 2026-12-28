@@ -291,6 +291,6 @@ private struct PortalSupport: View {
             responses = Dictionary(grouping: replies.documents, by: { $0.data()["ticket"] as? String ?? "" })
                 .mapValues { $0.map(SupportEntry.init) }
             error = ""
-        } catch { error = "Impossibile aggiornare le segnalazioni. Riprova." }
+        } catch { self.error = "Impossibile aggiornare le segnalazioni. Riprova." }
     }
 }

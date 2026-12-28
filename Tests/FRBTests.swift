@@ -45,6 +45,38 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(account.user?.id,uid)
         try await account.inbox()
         XCTAssertEqual(account.unread,0)
+        // Simulate an approved teacher and an admin post only on the local demo project.
+        // Reads go through the iOS SDK with the user's own credentials and actual rules.
+        func fixture(_ path: String, _ fields: [String: Any]) async throws {
+            let origin = "http://127.0.0.1:8080/v1/projects/demo-frb/databases/(default)/documents/"
+            let target = try XCTUnwrap(URL(string: origin + path))
+            var request = URLRequest(url: target)
+            request.httpMethod = "PATCH"
+            request.setValue("Bearer owner", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["fields": fields])
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
+        try await fixture("users/" + uid + "?updateMask.fieldPaths=state&updateMask.fieldPaths=role", [
+            "state": ["stringValue": "active"], "role": ["stringValue": "teacher"]
+        ])
+        let approved: SchoolStatus = try await account.fetch("state")
+        let receiver = try XCTUnwrap(approved.user)
+        XCTAssertEqual(receiver.role, .teacher)
+        let messageID = UUID().uuidString
+        let routing: [String: Any] = [
+            "status": ["stringValue": "published"], "priority": ["stringValue": "Urgente"],
+            "audience": ["stringValue": "uid:" + uid], "start": ["integerValue": "1"], "end": ["integerValue": "0"]
+        ]
+        try await fixture("dispatch/" + messageID, routing)
+        var bulletin = routing
+        bulletin["title"] = ["stringValue": "Prova di consegna"]
+        bulletin["body"] = ["stringValue": "Solo emulatore"]
+        try await fixture("bulletins/" + messageID, bulletin)
+        let delivered = try await SchoolStore.portalMail(for: receiver, urgentOnly: true)
+        XCTAssertEqual(delivered.first?.id, messageID)
+        XCTAssertEqual(delivered.first?.body, "Solo emulatore")
         NSLog("FRB demo · remove")
         try await SchoolStore.remove(uid:uid)
         try await account.refresh()
