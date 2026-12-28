@@ -2,6 +2,7 @@ name: Test account FRB
 on:
   push:
     paths:
+      - 'admin-web/**'
       - 'backend/accounts/**'
       - 'firestore.*'
       - 'firebase.json'
@@ -27,4 +28,12 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p "test*host*.py"
       - run: npm --prefix backend/accounts install --ignore-scripts
       - run: npm --prefix backend/accounts test
-      - run: npx -y firebase-tools@latest emulators:exec --project demo-frb --only auth,firestore "npm --prefix backend/accounts run integration"
+      - run: npm --prefix admin-web ci
+      - run: npm --prefix admin-web test
+      - name: Prepara Chromium per il portale
+        working-directory: admin-web
+        run: npx playwright install --with-deps chromium
+      - name: Account e portale con dati sintetici
+        run: |
+          npx -y firebase-tools@16.0.1 emulators:exec --project demo-frb --only auth,firestore \
+            "npm --prefix backend/accounts run integration && npm --prefix admin-web run integration"

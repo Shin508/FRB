@@ -1,5 +1,18 @@
 # FRB su Firebase Spark
 
+## Portale web e app 2.1 build 9
+
+Il [portale](../admin-web/README.md) usa lo stesso progetto, lo stesso database e lo stesso proprietario dell’app. Il browser chiede una lettura amministrativa al server prima di aprire il pannello. Sessione e cache Firestore restano in memoria. Le scritture amministrative richiedono conferma nel portale. Le regole verificano identità, stato, versione e registro. La [scheda tecnica](../admin-web/TECNICA.md) descrive collaudo, quote condivise e ripristino.
+
+| Percorso | Flusso e permessi |
+|---|---|
+| appConfig/settings e configHistory | Il proprietario salva le opzioni portal e la revisione con registro atomico. Le impostazioni sono leggibili dagli utenti verificati. La cronologia resta riservata al proprietario. La build 9 conserva le opzioni quando modifica i due interruttori da iOS. |
+| school | Catalogo riservato al proprietario. Le concessioni di accesso restano in users. Prima del cambio di coorte verificare le assegnazioni e i contenuti precedenti. |
+| dispatch e bulletins | Metadati per destinatario e contenuto separato. Il server verifica il destinatario e l’intervallo al momento di leggere il testo. In Scuola si consultano i messaggi, in Oggi il primo urgente se il controllo è attivo. |
+| tickets, replies e privateNotes | L’utente attivo invia una richiesta propria. Il proprietario aggiorna lo stato e risponde con registro nello stesso commit. Le note sono riservate al proprietario. Esportazione e cancellazione personali comprendono richieste e risposte. Rivedere a parte note, registro e backup. |
+
+Distribuire prima gli indici nuovi e attenderne la disponibilità. Verificare regole, backup privato e build prima di aggiornare le sole regole. Installare la build 9 prima di salvare la prima configurazione. Il passaggio dal worker descritto più sotto è storico. Un ritorno alla versione senza portale usa la base `ba59c95`, previa verifica dei dati successivi, e mantiene spento il worker.
+
 ## Matrice prima della migrazione
 
 | Funzione | Dipendenza rilevata | Soluzione | Spark e limiti | Verifica |
@@ -74,7 +87,7 @@ Riprodurre con `python scripts/spark-cost.py`. Ogni cella indica letture / scrit
 
 Il database esistente usa le regole dirette. Dopo il confronto con la copia privata, la coda risultava vuota e i dati e i permessi del proprietario risultavano invariati. Sono pronti i tre indici composti. Il worker è stato fermato e la sua attività disabilitata. FRB-Host.cmd informa della dismissione, il punto di ingresso Python accetta soltanto l’arresto e il vecchio processo Node rifiuta il progetto reale prima di inizializzare Admin SDK. La definizione dell’attività e l’identità tecnica sono conservate per il ripristino controllato.
 
-Per l’aggiornamento usare la copia privata FRB 2.1 build 8. Rifirmare entrambi i target e aggiornare senza disinstallare. Controllare sul dispositivo la sessione del proprietario, la visibilità di Scuola → Amministrazione, l’apertura di directory e registro, la continuità dell’archivio e la lettura del widget. Ripetere su rete mobile con il PC spento. Un cambio di firma può modificare i permessi sul gruppo o sul Portachiavi. Le regole chiudono l’accesso tramite la vecchia coda.
+La migrazione iniziale usava la build 8. Per il portale usare la copia privata FRB 2.1 build 9. Rifirmare entrambi i target e aggiornare senza disinstallare. Controllare sul dispositivo la sessione del proprietario, la visibilità di Scuola → Amministrazione, l’apertura di directory e registro, la continuità dell’archivio e la lettura del widget. Ripetere su rete mobile con il PC spento. Un cambio di firma può modificare i permessi sul gruppo o sul Portachiavi. Le regole chiudono l’accesso tramite la vecchia coda.
 
 ## Manutenzione, backup e ritorno alla versione precedente
 

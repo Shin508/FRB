@@ -1,0 +1,24 @@
+{
+  "score": 4,
+  "summary": "Revisione del ramo portale eseguita sullo schema FRB e sulle operazioni autorizzate. Confrontati creazione, aggiornamento, ruoli, campi, lunghezze e query. I test su demo-frb coprono le decisioni atomiche, i permessi di consegna e l’assistenza. La valutazione è preliminare e richiede una revisione indipendente prima dell’uso esteso.",
+  "findings": [
+    {
+      "check": "Storage abuse",
+      "severity": "minor",
+      "issue": "I limiti su testo e campi non limitano il numero di richieste distinte di un utente attivo. Gli avvisi già consegnati restano sui dispositivi.",
+      "recommendation": "Monitorare consumi e segnalazioni, sospendere le nuove richieste dal portale se necessario e valutare App Check dopo il collaudo delle firme."
+    },
+    {
+      "check": "Business logic",
+      "severity": "minor",
+      "issue": "Il catalogo non certifica l’identità o l’anno delle vecchie assegnazioni. L’autorizzazione alle bacheche usa una chiave senza anno scolastico.",
+      "recommendation": "Prima della transizione chiudere le bacheche, ritirare le comunicazioni del ciclo precedente e verificare tutte le assegnazioni. Non sovrapporre due coorti sulla stessa chiave."
+    },
+    {
+      "check": "Authority source",
+      "severity": "minor",
+      "issue": "La provenienza e le motivazioni del registro sono dati di client. Per compatibilità alcune operazioni iOS preesistenti non richiedono un login recente nelle regole.",
+      "recommendation": "Conservare la riautenticazione nel portale. Non usare il registro come prova forense. Rivedere i client e i privilegi IAM insieme al proprietario prima della distribuzione."
+    }
+  ]
+}

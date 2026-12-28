@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.zip
+*.log
+.cache/
+integration/
+src/config/firebase.local.json
+.env*
+test-results/
+playwright-report/

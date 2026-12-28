@@ -22,7 +22,7 @@ SYMBOLS = {
 }
 
 
-def declarations(path, data):
+def declarations(path, data, blob):
     if path.suffix not in SYMBOLS:
         return
     pattern = re.compile(SYMBOLS[path.suffix])
@@ -31,10 +31,14 @@ def declarations(path, data):
             continue
         match = pattern.search(line)
         if match:
-            yield f"[{match[1]}](https://github.com/Shin508/FRB/blob/main/{quote(path.relative_to(ROOT).as_posix())}#L{number})"
+            yield f"[{match[1]}]({blob}/{quote(path.relative_to(ROOT).as_posix())}#L{number})"
 
 
 def inventory(files, references):
+    ref = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, text=True).strip()
+    if ref == "HEAD":
+        ref = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    blob = f"https://github.com/Shin508/FRB/blob/{quote(ref)}"
     lines = ["---", "tags: [frb, frb/codice]", "---", MARKER, "", "# Inventario tecnico", "",
              f"[[Indice]] · {len(files)} file versionati · [[{CANVAS}|Apri la mappa]]", "",
              "Ogni voce rimanda alle note che spiegano la funzione. Espandi il riquadro per cercare tipi, "
@@ -49,14 +53,14 @@ def inventory(files, references):
             current = group
         path = ROOT / name
         data = path.read_bytes()
-        if path.suffix != ".png":
+        if b"\0" not in data:
             data = data.replace(b"\r\n", b"\n")
         digest = hashlib.sha256(data).hexdigest()[:12]
         links = " · ".join(f"[[{area}]]" for area in sorted(references[name]))
         lines.extend([f"### {name}", "", f"[Apri file]({path.as_uri()}) · "
-                      f"[GitHub](https://github.com/Shin508/FRB/blob/main/{quote(name)}) · `{digest}`", "",
+                      f"[GitHub]({blob}/{quote(name)}) · `{digest}`", "",
                       links, ""])
-        names = list(declarations(path, data))
+        names = list(declarations(path, data, blob))
         if names:
             lines.extend([f"> [!example]- Simboli e test ({len(names)})", "> " + " · ".join(names), ""])
     return "\n".join(lines)

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com; frame-src 'none'; object-src 'none'; form-action 'none'"
+    />
+    <title>FRB | Portale di Amministrazione</title>
+    <link rel="icon" href="./public/mark.svg" />
+    <style>
+      @keyframes mostraGuida { from { visibility: hidden } to { visibility: visible } }
+      #guida-avvio { animation: mostraGuida 0s 1.5s backwards }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <main id="guida-avvio" style="max-width:34rem;margin:12vh auto;padding:1.5rem;font:1rem/1.6 system-ui;color:#123765">
+        <strong style="color:#075eb7">FRB · Francesco Redi</strong>
+        <h1 style="line-height:1.2">Portale di Amministrazione</h1>
+        <p id="avvio">Se hai aperto un file HTML, torna nella cartella del progetto e fai doppio clic su
+          <strong>Avvia FRB.cmd</strong>. In VS Code puoi aprire la cartella del sito e premere <strong>F5</strong>.</p>
+        <p>Se sei già sul sito, ricarica la pagina. Se il problema continua, verifica di aver caricato
+          anche la cartella <strong>assets</strong> insieme a <strong>index.html</strong>.</p>
+      </main>
+    </div>
+    <noscript>Per accedere al portale FRB abilita JavaScript.</noscript>
+    <script src="./scripts/avvio.js"></script>
+  </body>
+</html>
