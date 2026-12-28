@@ -5,30 +5,21 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
-    @MainActor func testFirestoreRequestUsesOnlySessionMetadata() throws {
-        let claims: [String:Any] = ["auth_time":NSNumber(value:123), "email":"test@example.invalid",
-                                    "unrelated":"excluded"]
-        let name = "projects/demo-frb/databases/(default)/documents/frbJobs/example"
-        let nonce = String(repeating:"a",count:32)
-        func make(_ values:[String:Any]) throws -> Data {
-            try CloudAccount.relayCommit("state",values,claims:claims,name:name,nonce:nonce)
-        }
-        let data = try make([:])
-        let commit = try XCTUnwrap(try JSONSerialization.jsonObject(with:data) as? [String:Any])
-        let writes = try XCTUnwrap(commit["writes"] as? [[String:Any]])
-        XCTAssertEqual(writes.count,1)
-        let update = try XCTUnwrap(writes[0]["update"] as? [String:Any])
-        XCTAssertEqual(update["name"] as? String,name)
-        let fields = try XCTUnwrap(update["fields"] as? [String:[String:String]])
-        XCTAssertEqual(fields.keys.sorted(),["authTime","body","command","email","nonce","phase","role","version"])
-        XCTAssertEqual(fields["role"]?["stringValue"],"none")
-        XCTAssertEqual(fields["authTime"]?["integerValue"],"123")
-        XCTAssertEqual(fields["nonce"]?["stringValue"],nonce)
-        let transforms = try XCTUnwrap(writes[0]["updateTransforms"] as? [[String:String]])
-        XCTAssertEqual(transforms,[["fieldPath":"created","setToServerValue":"REQUEST_TIME"]])
-        XCTAssertThrowsError(try make(["password":"x"]))
-        XCTAssertThrowsError(try make(["idToken":"x"]))
-        XCTAssertThrowsError(try make(["body":String(repeating:"a",count:16384)]))
+    func testDirectRegistrationAndDecision() throws {
+        let data = SchoolStore.registration(["first":" A ", "last":"B","requested":"student","site":"Belpasso",
+            "section":"2A","track":"ITIS","privacy":6,"password":"excluded","role":"admin"],
+            email:"test@example.invalid",previous:nil,operation:"example")
+        XCTAssertNil(data["password"])
+        XCTAssertEqual(data["first"] as? String,"A")
+        XCTAssertEqual(data["role"] as? String,"student")
+        XCTAssertEqual(data["classes"] as? [String],[])
+        XCTAssertEqual(data["authorized"] as? Bool,false)
+        let groups = ["Belpasso|2A|ITIS","Paternò|2A|ITIS"]
+        let decision: [String:Any] = ["version":1,"operation":"example","action":"assign","role":"teacher","classes":groups]
+        let changes = try SchoolStore.decision(decision,previous:data)
+        XCTAssertEqual(changes["classes"] as? [String],groups)
+        XCTAssertEqual(changes["version"] as? Int,2)
+        XCTAssertThrowsError(try SchoolStore.decision(decision,previous:changes))
     }
 
     @MainActor func testCloudRegistrationValidation() {

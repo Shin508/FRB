@@ -18,6 +18,9 @@ struct AccountLinks:View {
                     }
                 }
                 if account.admin {
+                    if account.hasPending {
+                        NavigationLink("Richieste in attesa") { Administration(queue:true) }
+                    }
                     NavigationLink { Administration() } label: { SettingsLabel("Amministrazione","shield.lefthalf.filled") }
                 }
                 if status.boards && !account.offline {
@@ -34,6 +37,12 @@ struct SchoolInbox:View {
     @ObservedObject private var account = CloudAccount.shared
     var body:some View {
         List {
+            if account.admin && account.hasPending {
+                NavigationLink("Nuove richieste da verificare") { Administration(queue:true) }
+            }
+            if account.status?.boards == true && !account.offline {
+                NavigationLink("Avvisi delle bacheche") { BoardList() }
+            }
             if account.status?.notices.isEmpty != false {
                 ContentUnavailableView("Nessuna notifica",systemImage:"bell")
             }
@@ -65,7 +74,13 @@ struct SchoolInbox:View {
                     } icon: { Image(systemName:item.read ? "envelope.open":"envelope.badge.fill") }
                 }.accessibilityValue(item.read ? "Letta" : "Da leggere")
             }
-        }.frbNavigation("Notifiche").refreshable { try? await account.refresh() }
+        }.frbNavigation("Notifiche")
+        .task(id:account.status?.revision) { await loadInbox() }
+        .refreshable { await loadInbox() }
+    }
+    private func loadInbox() async {
+        do { try await account.inbox() }
+        catch { if !Task.isCancelled { account.error = "Avvisi non disponibili. Riprova quando sei online." } }
     }
 }
 
@@ -89,6 +104,15 @@ private struct Administration:View {
     @State private var loading = false
     @State private var message = ""
     @State private var reload = UUID()
+    @State private var cursor = ""
+    @State private var totals: [String:Int] = [:]
+    @State private var trend: [Date:Int] = [:]
+    @State private var computing = false
+    private var queryRole: String {
+        if role.isEmpty { return "" }
+        if ["pending","rejected","correction"].contains(state) { return "none" }
+        return state.isEmpty && ["teacher","representative"].contains(role) ? "" : role
+    }
     init(queue:Bool=false) { _state = State(initialValue:queue ? "pending":"") }
     private var filtered:[SchoolUser] {
         users.filter { u in
@@ -112,12 +136,12 @@ private struct Administration:View {
                     Section("Strumenti") {
                         NavigationLink("Registro amministrativo") { History() }
                         NavigationLink("Gestisci servizi") { FeatureControls() }
-                        Button("Richieste in attesa (\(users.filter{$0.state == "pending"}.count))") {
+                        Button("Richieste in attesa") {
                             state="pending"; role=""; site=""; section=""; search=""
                         }
                     }
                     filters
-                    Section("Risultati · \(filtered.count)") {
+                    Section("Risultati caricati · \(filtered.count)") {
                         ForEach(filtered) { user in
                             NavigationLink {
                                 UserReview(user:user) { reload=UUID() }
@@ -130,26 +154,54 @@ private struct Administration:View {
                             }
                         }
                     }
+                    if !cursor.isEmpty {
+                        Button("Carica altri utenti") { Task { await load(more:true) } }.disabled(loading)
+                    }
+                    Text("Nome, email, plesso e classe filtrano le pagine caricate. Seleziona stato e ruolo per restringere l’elenco.").font(.footnote)
                 }.searchable(text:$search,prompt:"Nome, cognome o email")
-                .task(id:(account.status?.revision ?? "")+reload.uuidString) { await load() }
+                .task(id:state+role+reload.uuidString) { await load() }
                 .refreshable { await load() }
             } else { ContentUnavailableView("Accesso riservato",systemImage:"lock.shield") }
         }.frbNavigation("Amministrazione")
     }
     private var overview:some View {
         Section("Panoramica") {
-            LabeledContent("Utenti registrati",value:"\(users.count)")
-            ForEach(SchoolRole.publicChoices,id:\.self) { value in
-                LabeledContent(value.label,value:"\(users.filter{$0.role == value && $0.state == "active"}.count)")
+            Button(computing ? "Calcolo in corso…" : "Aggiorna statistiche") {
+                Task { await statistics() }
+            }.disabled(computing)
+            if let total = totals["all"] {
+                LabeledContent("Utenti registrati",value:"\(total)")
+                ForEach(SchoolRole.publicChoices,id:\.self) { value in
+                    LabeledContent(value.label,value:"\(totals[value.rawValue] ?? 0)")
+                }
+                LabeledContent("Sospesi",value:"\(totals["suspended"] ?? 0)")
+                LabeledContent("In attesa",value:"\(totals["pending"] ?? 0)")
+                LabeledContent("Registrazioni di oggi",value:"\(trend[calendar.startOfDay(for:.now)] ?? 0)")
+                Chart(days,id:\.self) { day in
+                    BarMark(x:.value("Giorno",day,unit:.day),
+                            y:.value("Registrazioni",trend[day] ?? 0))
+                        .foregroundStyle(FRBStyle.blue)
+                }.frame(height:145).accessibilityLabel("Registrazioni negli ultimi 14 giorni")
             }
-            LabeledContent("Sospesi",value:"\(users.filter{$0.state == "suspended"}.count)")
-            LabeledContent("Registrazioni di oggi",value:"\(users.filter{calendar.isDateInToday($0.date)}.count)")
-            Chart(days,id:\.self) { day in
-                BarMark(x:.value("Giorno",day,unit:.day),
-                        y:.value("Registrazioni",users.filter{calendar.isDate($0.date,inSameDayAs:day)}.count))
-                    .foregroundStyle(FRBStyle.blue)
-            }.frame(height:145).accessibilityLabel("Registrazioni negli ultimi 14 giorni")
         }
+    }
+    private func statistics() async {
+        computing = true
+        defer { computing = false }
+        do {
+            var counts: [String:Int] = [:], history: [Date:Int] = [:]
+            counts["all"] = try await SchoolStore.count([:]) - SchoolStore.count(["state":"deleted"])
+            for item in SchoolRole.publicChoices {
+                counts[item.rawValue] = try await SchoolStore.count(["role":item.rawValue,"state":"active"])
+            }
+            for item in ["suspended","pending"] { counts[item] = try await SchoolStore.count(["state":item]) }
+            for day in days {
+                guard account.admin else { return }
+                history[day] = try await SchoolStore.count([:],from:day,to:calendar.date(byAdding:.day,value:1,to:day))
+            }
+            totals = counts
+            trend = history
+        } catch { message = "Statistiche non disponibili." }
     }
     private var filters:some View {
         Section("Filtri") {
@@ -172,18 +224,19 @@ private struct Administration:View {
             TextField("Classe",text:$section).textInputAutocapitalization(.characters)
         }
     }
-    private func load() async {
+    private func load(more:Bool = false) async {
+        let selection = state+role+reload.uuidString
+        if !more { users=[]; cursor=""; totals=[:] }
         loading=true
-        defer { loading=false }
+        defer { if selection == state+role+reload.uuidString { loading=false } }
         do {
-            var next="", result:[SchoolUser]=[]
-            repeat {
-                let page:PageResult<SchoolUser> = try await account.fetch("directory",["cursor":next])
-                try Task.checkCancellation()
-                next=page.cursor ?? ""
-                result += page.items
-            } while !next.isEmpty
-            users=result.sorted{$0.date > $1.date}
+            let page:PageResult<SchoolUser> = try await account.fetch("directory",[
+                "cursor":cursor,"state":state,"role":queryRole])
+            try Task.checkCancellation()
+            guard selection == state+role+reload.uuidString, account.admin else { return }
+            cursor = page.cursor ?? ""
+            let known = Set(users.map(\.id))
+            users += page.items.filter { $0.state != "deleted" && !known.contains($0.id) }
             message=""
         } catch { if !Task.isCancelled { message="Aggiornamento non riuscito. Trascina per riprovare." } }
     }
@@ -222,7 +275,6 @@ private struct UserReview:View {
     @State private var track=StudyTrack.informatica
     @State private var reason=""
     @State private var material=false
-    @State private var confirm=false
     var body:some View {
         Form {
             if account.admin {
@@ -245,26 +297,30 @@ private struct UserReview:View {
                         }
                         if user.state == "active" {
                             Button("Salva ruolo e classi") { decide("assign") }
+                            if user.role != .student || !user.groups.isEmpty {
+                                Button("Revoca ruolo e classi",role:.destructive) { decide("revokeRole") }
+                            }
                             Button("Sospendi",role:.destructive) { decide("suspend") }.disabled(reason.isEmpty)
                         }
                         if user.state == "suspended" { Button("Riattiva") { decide("restore") } }
-                        Button("Elimina account",role:.destructive) { confirm=true }
-                            .confirmationDialog("Eliminare definitivamente l’account di \(user.name)?",isPresented:$confirm,titleVisibility:.visible) {
-                                Button("Elimina definitivamente",role:.destructive) { decide("delete") }
-                            }
+                        Text("La sospensione blocca i dati FRB. Per disabilitare o cancellare un altro account Authentication usa la console Firebase.").font(.footnote)
+                        Link("Apri Firebase Authentication",destination:URL(string:"https://console.firebase.google.com/project/frb-francesco-redi/authentication/users")!)
                     }
                 }
             }
         }.disabled(account.busy).frbNavigation("Scheda utente").onAppear {
             role=user.displayRole
-            groups=user.classes
-            if user.state=="pending" && role != .teacher { groups=[[user.site,user.section,user.track].joined(separator:"|")] }
+            groups=user.groups
+            if (user.state=="pending" || role == .student && groups.isEmpty) && role != .teacher { groups=[[user.site,user.section,user.track].joined(separator:"|")] }
             material=user.material
         }
     }
     private var memberships:some View {
         Section("Associazioni autorizzate") {
             if user.state=="active" {
+                if user.role == .student && user.groups.isEmpty {
+                    Text("Classe dichiarata. Verifica l’appartenenza prima di concedere l’accesso.").font(.footnote)
+                }
                 Picker("Ruolo",selection:$role) {
                     ForEach(SchoolRole.publicChoices,id:\.self) { Text($0.label).tag($0) }
                 }
@@ -301,7 +357,7 @@ private struct UserReview:View {
         account.run {
             try await account.change("decision",["uid":user.id,"action":action,"version":user.version,
                 "classes":groups,"role":role.rawValue,"reason":reason,"material":material,
-                "confirm":action=="delete","operation":operation])
+                "operation":operation])
             reload()
             dismiss()
         }
@@ -330,7 +386,7 @@ private struct History:View {
     }
     private func more() {
         account.run {
-            let result:PageResult<HistoryEntry> = try await account.fetch("history",["cursor":cursor])
+            let result:PageResult<HistoryEntry> = try await account.fetch("history",["cursor":cursor,"target":target ?? ""])
             entries += result.items
             cursor=result.cursor ?? ""
         }
@@ -350,7 +406,7 @@ private struct BoardList:View {
                 } else if !user.site.isEmpty {
                     NavigationLink(user.site) { ClassBoard(group:user.site) }
                 }
-                ForEach(user.classes,id:\.self) { group in
+                ForEach(user.groups,id:\.self) { group in
                     NavigationLink(group.replacingOccurrences(of:"|",with:" · ")) { ClassBoard(group:group) }
                 }
             }
@@ -372,19 +428,19 @@ private struct ClassBoard:View {
     @State private var bodyText=""
     @State private var due=Date.now.addingTimeInterval(86400)
     private var canWrite:Bool {
-        account.admin || (account.user?.classes.contains(group) == true &&
+        account.admin || (account.user?.groups.contains(group) == true &&
             (account.user?.role == .teacher || account.user?.role == .representative))
     }
     var body:some View {
         List {
-            if account.status?.boards == true && !account.offline {
+            if account.status?.boards == true && !account.offline && (account.admin || group == "all" || group == account.user?.site || account.user?.groups.contains(group) == true) {
                 Section(group=="all" ? "Istituto" : group.replacingOccurrences(of:"|",with:" · ")) {
                     if canWrite { compose }
                     ForEach(posts) { item in
                         VStack(alignment:.leading,spacing:6) {
                             Text(item.title).bold()
                             if item.mine { Text("Pubblicato da te").font(.caption) }
-                            if item.kind == "material", let url=URL(string:item.body) { Link("Apri materiale",destination:url) }
+                            if item.kind == "material", let url=URL(string:item.body), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil { Link("Apri materiale",destination:url) }
                             else { Text(item.body) }
                             if item.due>0 { Text(Date(timeIntervalSince1970:item.due/1000),format:.dateTime).foregroundStyle(.secondary) }
                         }
@@ -422,8 +478,9 @@ private struct ClassBoard:View {
     }
     private func load() async {
         do {
-            let result:PageResult<BoardPost> = try await account.fetch("board",["classId":group])
-            posts=result.items
+            let items: [BoardPost] = try await account.fetch("board",["classId":group])
+            try Task.checkCancellation()
+            posts=items
         } catch { posts=[]; if !Task.isCancelled { account.error="Bacheca non disponibile per questa classe." } }
     }
 }

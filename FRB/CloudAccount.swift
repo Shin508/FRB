@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import Combine
 import FirebaseCore
+import FirebaseFirestore
 import FirebaseAuth
 import FirebaseMessaging
 import FirebaseAppCheck
@@ -28,16 +29,12 @@ enum CloudSettings {
         false
         #endif
     }()
-    static let enabled = emulator || formTest || !setting("FRBAccountURL").isEmpty ||
+    static let enabled = emulator || formTest || !setting("FRBFirebaseAppID").isEmpty ||
         UserDefaults.standard.bool(forKey:"frb.accountBound")
     static let attest = !emulator && setting("FRBAttest") == "YES"
     static let messaging = !emulator && setting("FRBMessaging") == "YES"
-    static let pcHost = !emulator && setting("FRBAccountURL") == "firestore"
-    static let endpoint = emulator ? URL(string:"http://127.0.0.1:8787") : Server.validEndpoint(setting("FRBAccountURL"))
-
     @MainActor static func configure() throws {
         if formTest { return }
-        guard pcHost || endpoint != nil else { throw FRBError("Questa build richiede il servizio account FRB configurato.") }
         if FirebaseApp.app() != nil { return }
         let appID = emulator ? "1:1234567890:ios:0123456789abcdef" : setting("FRBFirebaseAppID")
         let sender = emulator ? "1234567890" : setting("FRBFirebaseSender")
@@ -48,7 +45,16 @@ enum CloudSettings {
         options.apiKey = key
         options.projectID = emulator ? "demo-frb" : "frb-francesco-redi"
         FirebaseApp.configure(options:options)
-        if emulator { Auth.auth().useEmulator(withHost:"127.0.0.1",port:9099) }
+        let db = Firestore.firestore()
+        let settings = db.settings
+        settings.cacheSettings = MemoryCacheSettings()
+        db.settings = settings
+        #if DEBUG && targetEnvironment(simulator)
+        if emulator {
+            Auth.auth().useEmulator(withHost:"127.0.0.1",port:9099)
+            db.useEmulator(withHost:"127.0.0.1",port:8080)
+        }
+        #endif
         Auth.auth().languageCode = "it"
     }
 }
@@ -126,6 +132,8 @@ struct SchoolUser: Decodable, Identifiable, Equatable {
     let requested, role: SchoolRole
     let classes: [String]
     let material: Bool
+    let authorized: Bool?
+    var groups: [String] { role == .student && authorized != true ? [] : classes }
     let version: Int
     let created: Double
     var date: Date { Date(timeIntervalSince1970:created/1000) }
@@ -150,8 +158,8 @@ struct FRBNotice: Decodable, Identifiable {
 }
 struct SchoolStatus: Decodable {
     let user: SchoolUser?
-    let admin, refresh, boards, paused, maintenance: Bool
-    let notices: [FRBNotice]
+    let admin, boards, paused, maintenance: Bool
+    var notices: [FRBNotice]
     let revision: String
 }
 
@@ -195,7 +203,10 @@ struct SchoolStatus: Decodable {
     @Published var draft = RegistrationData()
     private var epoch = UUID()
     private var refreshID = UUID()
-    private var watcher: Task<Void,Never>?
+    private var watchers: [ListenerRegistration] = []
+    private var watchID = UUID()
+    private var background = false
+    @Published var hasPending = false
     private var lastAttempt = Date.distantPast
     private var failures = 0
     private var currentToken: String?
@@ -275,132 +286,9 @@ struct SchoolStatus: Decodable {
     func request(_ command:String,_ input:[String:Any] = [:]) async throws -> Data {
         guard let identity = Auth.auth().currentUser else { throw CancellationError() }
         let stamp = epoch
-        if CloudSettings.pcHost { return try await firebaseCall(command,input,identity:identity,stamp:stamp) }
-        guard let base = CloudSettings.endpoint else { throw CancellationError() }
-        var req = URLRequest(url:base.appendingPathComponent("v1").appendingPathComponent(command))
-        req.httpMethod = "POST"
-        req.timeoutInterval = command == "watch" ? 60 : 25
-        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.setValue("Bearer " + (try await identity.getIDToken()),forHTTPHeaderField:"Authorization")
-        if CloudSettings.attest {
-            let attestation = try await AppCheck.appCheck().token(forcingRefresh:false)
-            req.setValue(attestation.token,forHTTPHeaderField:"X-Firebase-AppCheck")
-        }
-        req.httpBody = try JSONSerialization.data(withJSONObject:input)
-        guard stamp == epoch else { throw CancellationError() }
-        let (data,response) = try await HTTP.session.data(for:req)
-        guard stamp == epoch else { throw CancellationError() }
-        return try checkedResponse((response as? HTTPURLResponse)?.statusCode,data)
-    }
-    private func checkedResponse(_ code:Int?,_ data:Data) throws -> Data {
-        switch code {
-        case 200: return data
-        case 401: signOut(); throw FRBError("Sessione scaduta. Accedi nuovamente.")
-        case 403: throw FRBError("Operazione non autorizzata. Verifica il tuo account.")
-        case 409: throw FRBError("I dati sono cambiati. Aggiorna la schermata.")
-        case 429: throw FRBError("Troppi tentativi. Attendi un minuto.")
-        case 408: throw FRBError("Richiesta scaduta. Aggiorna lo stato.")
-        case 413: throw FRBError("Esportazione troppo grande per il servizio di prova.")
-        case 400: throw FRBError("Controlla i campi e la classe selezionata.")
-        default: throw FRBError("Servizio account temporaneamente non disponibile.")
-        }
-    }
-    // On the PC deployment, only Firebase endpoints receive network traffic.
-    // Use non-persistent REST calls so iOS never queues an offline administrative action.
-    static func relayCommit(_ command:String,_ input:[String:Any],claims:[String:Any],
-                            name:String,nonce:String) throws -> Data {
-        guard input["password"] == nil, input["idToken"] == nil, input["refreshToken"] == nil else {
-            throw FRBError("Credenziali non ammesse nella richiesta.")
-        }
-        let data=try JSONSerialization.data(withJSONObject:input)
-        guard data.count <= 16384, let email=claims["email"] as? String,
-              let login=claims["auth_time"] as? NSNumber else { throw FRBError("Controlla i dati e l’accesso.") }
-        let version=(claims["frbVersion"] as? NSNumber)?.stringValue ?? "0"
-        let values:[String:[String:String]] = [
-            "phase":["stringValue":"queued"],"nonce":["stringValue":nonce],
-            "command":["stringValue":command],"body":["stringValue":String(decoding:data,as:UTF8.self)],
-            "email":["stringValue":email],"authTime":["integerValue":login.stringValue],
-            "version":["integerValue":version],"role":["stringValue":claims["frbRole"] as? String ?? "none"]
-        ]
-        let update:[String:Any]=["name":name,"fields":values]
-        let transform=["fieldPath":"created","setToServerValue":"REQUEST_TIME"]
-        let write:[String:Any]=["update":update,"updateTransforms":[transform]]
-        return try JSONSerialization.data(withJSONObject:["writes":[write]])
-    }
-    private var sending = false
-    private func firebaseCall(_ command:String,_ input:[String:Any],identity:FirebaseAuth.User,
-                              stamp:UUID) async throws -> Data {
-        guard identity.uid.range(of:"^[A-Za-z0-9_-]{1,128}$",options:.regularExpression) != nil else {
-            throw FRBError("Identificativo Firebase non supportato.")
-        }
-        let watch = command == "watch"
-        if watch { try await Task.sleep(for:.seconds(20)) }
-        else {
-            while sending { try await Task.sleep(for:.milliseconds(100)) }
-            sending = true
-        }
-        defer { if !watch { sending=false } }
-        try Task.checkCancellation()
-        guard stamp == epoch else { throw CancellationError() }
-        let result = try await identity.getIDTokenResult(forcingRefresh:false)
-        let root = "projects/frb-francesco-redi/databases/(default)/documents"
-        let slot = "/frbJobs/" + identity.uid
-        func send(_ path:String,body:Data? = nil) async throws -> [String:Any] {
-            try Task.checkCancellation()
-            guard stamp == epoch, let url = URL(string:"https://firestore.googleapis.com/v1/"+root+path) else {
-                throw CancellationError()
-            }
-            var req=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:10)
-            req.setValue("Bearer "+result.token,forHTTPHeaderField:"Authorization")
-            if CloudSettings.attest {
-                let attestation = try await AppCheck.appCheck().token(forcingRefresh:false)
-                req.setValue(attestation.token,forHTTPHeaderField:"X-Firebase-AppCheck")
-            }
-            if let body {
-                req.httpMethod="POST"
-                req.httpBody=body
-                req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            }
-            guard stamp == epoch else { throw CancellationError() }
-            let (data,response) = try await HTTP.session.data(for:req)
-            guard stamp == epoch else { throw CancellationError() }
-            switch (response as? HTTPURLResponse)?.statusCode {
-            case 200:
-                return try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
-            case 404 where body == nil: return [:]
-            case 401: signOut(); throw FRBError("Sessione scaduta. Accedi nuovamente.")
-            case 403: throw FRBError("Richiesta non consentita o già in corso. Aggiorna lo stato prima di riprovare.")
-            case 429: throw FRBError("Limite Firebase raggiunto. Riprova più tardi.")
-            default: throw FRBError("Firebase non disponibile. Controlla la connessione.")
-            }
-        }
-        func fields(_ path:String) async throws -> [String:[String:String]] {
-            let doc = try await send(path)
-            return doc["fields"] as? [String:[String:String]] ?? [:]
-        }
-        if watch {
-            let signal = try await fields("/signals/"+identity.uid)["revision"]?["stringValue"] ?? ""
-            let config = try await fields("/frbMeta/config")["revision"]?["stringValue"] ?? ""
-            let changed = (signal+":"+config) != (input["revision"] as? String)
-            return try JSONSerialization.data(withJSONObject:["changed":changed])
-        }
-        let nonce=UUID().uuidString.lowercased().replacingOccurrences(of:"-",with:"")
-        let commit=try Self.relayCommit(command,input,claims:result.claims,name:root+slot,nonce:nonce)
-        _ = try await send(":commit",body:commit)
-        let deadline = Date().addingTimeInterval(24)
-        for milliseconds in [350,650,1000,1500,2200,3200,4100,5000,5200] {
-            try await Task.sleep(for:.milliseconds(milliseconds))
-            if Date() > deadline { break }
-            let doc = try await fields(slot)
-            guard doc["nonce"]?["stringValue"] == nonce else {
-                throw FRBError("Richiesta sostituita o scaduta. Controlla lo stato prima di riprovare.")
-            }
-            if doc["phase"]?["stringValue"] == "done",
-               let code=doc["code"]?["integerValue"], let payload=doc["result"]?["stringValue"] {
-                return try checkedResponse(Int(code),Data(payload.utf8))
-            }
-        }
-        throw FRBError("Il PC di FRB non risponde. Aggiorna lo stato prima di riprovare.")
+        let result = try await SchoolStore.perform(command,input,uid:identity.uid,email:identity.email ?? "")
+        guard stamp == epoch, Auth.auth().currentUser?.uid == identity.uid else { throw CancellationError() }
+        return result
     }
     func fetch<T:Decodable>(_ command:String,_ input:[String:Any] = [:]) async throws -> T {
         try JSONDecoder().decode(T.self,from:await request(command,input))
@@ -408,7 +296,11 @@ struct SchoolStatus: Decodable {
     func change(_ command:String,_ input:[String:Any]) async throws {
         _ = try await request(command,input)
         if command == "apply" { draft = RegistrationData() }
-        try await refresh()
+        switch command {
+        case "decision", "publish": break
+        case "read": try await inbox()
+        default: try await refresh()
+        }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
     func refresh() async throws {
@@ -416,13 +308,16 @@ struct SchoolStatus: Decodable {
         let stamp = epoch
         let ticket = UUID()
         refreshID = ticket
-        var latest:SchoolStatus = try await fetch("state")
-        if latest.refresh {
-            _ = try await identity.getIDToken(forcingRefresh:true)
-            latest = try await fetch("state")
+        var latest:SchoolStatus
+        do { latest = try await fetch("state") }
+        catch {
+            if ticket == refreshID && stamp == epoch { failure(error) }
+            throw error
         }
-        guard ticket == refreshID, stamp == epoch, !latest.refresh else { throw CancellationError() }
+        guard ticket == refreshID, stamp == epoch else { throw CancellationError() }
         offline = false
+        if let old = status, old.user?.id == latest.user?.id, !latest.paused,
+           latest.user?.state != "suspended" { latest.notices = old.notices }
         status = latest
         if let user = latest.user, user.state == "active", !latest.paused {
             guard user.id == identity.uid else { closeSpace(); throw CancellationError() }
@@ -488,6 +383,8 @@ struct SchoolStatus: Decodable {
         status = nil
         draft = RegistrationData()
         error = ""
+        hasPending = false
+        offline = false
         currentToken = nil
         if CloudSettings.messaging && ready {
             Messaging.messaging().isAutoInitEnabled = false
@@ -514,40 +411,70 @@ struct SchoolStatus: Decodable {
         } catch { self.error = "FCM non disponibile. Il centro notifiche resta attivo." }
     }
     func disableMessaging() async {
-        if let currentToken { _ = try? await request("device",["token":currentToken,"remove":true]) }
+
         currentToken = nil
         try? await Messaging.messaging().deleteToken()
     }
     func device(_ token:String) async {
         guard signedIn, verified, FRBSpace.defaults.bool(forKey:"frb.push") else { return }
-        do {
-            _ = try await request("device",["token":token])
-            currentToken = token
-        } catch { self.error = "Push non registrate. Consulta il centro notifiche." }
+        currentToken = token
     }
-    func stopWatching() { watcher?.cancel(); watcher = nil }
+    func inbox() async throws {
+        let items: [FRBNotice] = try await fetch("inbox")
+        status?.notices = items
+    }
+    func setBackground(_ value:Bool) {
+        background = value
+        if value { stopWatching() }
+        else if verified { listen() }
+    }
+    func stopWatching() {
+        watchID = UUID()
+        watchers.forEach { $0.remove() }
+        watchers.removeAll()
+    }
     func listen() {
-        guard watcher == nil, verified else { return }
-        watcher = Task {
-            while !Task.isCancelled && verified {
-                do {
-                    if offline { try await refresh() }
-                    let data = try await request("watch",["revision":status?.revision ?? ""])
-                    try Task.checkCancellation()
-                    if (try JSONSerialization.jsonObject(with:data) as? [String:Bool])?["changed"] == true {
-                        try await refresh()
+        guard watchers.isEmpty, verified, !background, let uid = Auth.auth().currentUser?.uid else { return }
+        let db = Firestore.firestore()
+        let key = watchID
+        for path in ["users/"+uid, "appConfig/settings"] {
+            watchers.append(db.document(path).addSnapshotListener(includeMetadataChanges:true) { [weak self] snap, problem in
+                Task { @MainActor in
+                    guard let self, self.watchID == key else { return }
+                    if let problem { self.failure(problem); return }
+                    guard let snap, !snap.metadata.hasPendingWrites else { return }
+                    if snap.metadata.isFromCache {
+                        if !self.watchers.isEmpty && snap.exists { self.offline = true }
+                        return
                     }
-                } catch {
-                    if Task.isCancelled || !verified { break }
-                    failure(error)
-                    try? await Task.sleep(for:.seconds(15))
+                    let data = snap.data() ?? [:]
+                    let revision = self.status?.revision.components(separatedBy:"/") ?? []
+                    let index = path.hasPrefix("users/") ? 0 : 1
+                    if self.offline || revision.count != 2 || revision[index] != SchoolStore.revision(data) {
+                        try? await self.refresh()
+                    }
                 }
-            }
+            })
+        }
+        if admin {
+            watchers.append(db.collection("users").whereField("state",isEqualTo:"pending").limit(to:1)
+                .addSnapshotListener { [weak self] snap, _ in
+                    Task { @MainActor in
+                        guard let self, self.watchID == key else { return }
+                        self.hasPending = snap?.isEmpty == false
+                    }
+                })
         }
     }
     func failure(_ problem:Error) {
         if problem is CancellationError { return }
-        if (problem as NSError).domain == "FIRAuthErrorDomain" { signOut(); return }
+        let code = problem as NSError
+        if code.domain == "FIRFirestoreErrorDomain" && [7,16].contains(code.code) ||
+           code.domain == "FIRAuthErrorDomain" && [17005,17011,17017,17021].contains(code.code) {
+            signOut()
+            error = "Sessione scaduta o revocata. Accedi nuovamente."
+            return
+        }
         offline = true
         error = "Impossibile aggiornare l’account. Riprova quando sei online."
     }

@@ -412,7 +412,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 5
+    nonisolated static let version = 6
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -426,10 +426,10 @@ struct PrivacyNotice: View {
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Se usi un account FRB") {
-                Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. L’amministratore esamina la richiesta e registra le decisioni. Per un docente le classi si assegnano separatamente.")
+                Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. Lo studente accede subito. L’amministratore verifica ruoli speciali e accessi alle bacheche di classe. Per un docente le classi si assegnano separatamente.")
                 Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
                 Text("Le push facoltative usano un identificatore del dispositivo tramite Firebase Cloud Messaging e Apple. Con firma compatibile App Check può verificare l’app. Nessuna pubblicità o profilazione.")
-                Text("Profilo e richiesta restano fino all’eliminazione. Il piano di pulizia prevede 90 giorni per avvisi e dispositivi e 180 giorni per il registro delle decisioni. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
+                Text("Profilo e richiesta restano fino all’eliminazione. La rimozione conserva un segnaposto per bloccare il riuso della sessione e il registro delle decisioni. La revisione della conservazione è manuale. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
             }
             Section("Cosa resta sul dispositivo") {
                 Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi. Il widget facoltativo Circolari dal sito legge solo il feed pubblico, anche con il blocco attivo. Il sito riceve la richiesta e l’indirizzo IP.")

@@ -57,9 +57,9 @@ struct CloudRoot:View {
                 }
                 .task { if !account.ready { await account.start() } }
                 .onChange(of:phase) { _, value in
-                    if value == .background { account.stopWatching() }
+                    if value == .background { account.setBackground(true) }
                     if value == .active, account.verified {
-                        account.run { try await account.refresh() }
+                        account.setBackground(false)
                     }
                 }
             }
@@ -267,7 +267,9 @@ struct CloudAccess:View {
             if ["correction","rejected"].contains(user.state) {
                 action("Correggi e reinvia") { account.draft.load(user); editing=true }
             }
-            if user.state != "suspended" {
+            if user.state == "deleted" || user.state == "suspended" {
+                NavigationLink("Gestisci account") { AccountControls() }
+            } else {
                 NavigationLink("Notifiche (\(account.unread))") { SchoolInbox() }
                 NavigationLink("Gestisci account") { AccountControls() }
                 Link("Circolari pubbliche",destination:URL(string:"https://www.isfrancescoredi.edu.it/circolare/")!)
@@ -318,6 +320,8 @@ struct AccountControls:View {
     @State private var first = ""
     @State private var last = ""
     @State private var password = ""
+    @State private var newPassword = ""
+    @State private var repeatPassword = ""
     @AppStorage("frb.push") private var push = false
     var body:some View {
         Form {
@@ -332,8 +336,10 @@ struct AccountControls:View {
                             account.run { try await account.change("rename",["first":first,"last":last]) }
                         }
                     }
-                    Button("Esporta dati Firebase") {
+                    if user.state != "deleted" {
+                        Button("Esporta dati Firebase") {
                         account.run { output = DataExport(try await account.request("export")); exporting = true }
+                    }
                     }
                     Text("Il file JSON è in chiaro. Esporta i dati locali separatamente da Archivio ed esportazione.").font(.footnote)
                 }
@@ -354,7 +360,19 @@ struct AccountControls:View {
                 Section("Sessioni") {
                     Button("Disconnetti questo dispositivo") { account.run { await account.logout() } }
                     PasswordField(label:"Password attuale",text:$password)
-                    Button("Disconnetti tutte le sessioni") {
+                    PasswordField(label:"Nuova password",text:$newPassword,new:true)
+                    PasswordField(label:"Conferma nuova password",text:$repeatPassword,new:true)
+                    Text("Almeno 12 caratteri, una maiuscola, una minuscola e un numero.").font(.footnote)
+                    Button("Cambia password") {
+                        account.run {
+                            try await reauthenticate()
+                            guard let identity = Auth.auth().currentUser else { throw CancellationError() }
+                            try await identity.updatePassword(to:newPassword)
+                            newPassword=""; repeatPassword=""
+                            account.signOut()
+                        }
+                    }.disabled(password.isEmpty || !CloudAccount.strong(newPassword) || newPassword != repeatPassword)
+                    Button("Revoca le sessioni di accesso ai dati FRB") {
                         account.run {
                             try await reauthenticate()
                             _ = try await account.request("revoke")
@@ -370,8 +388,13 @@ struct AccountControls:View {
                                         let space = account.school
                                         account.stopWatching()
                                         do {
-                                            _ = try await account.request("remove",["version":user.version,"confirm":true,"operation":UUID().uuidString])
-                                        } catch { account.listen(); throw error }
+                                            guard let identity = Auth.auth().currentUser, identity.uid == user.id else { throw CancellationError() }
+                                            try await SchoolStore.remove(uid:user.id)
+                                            try await identity.delete()
+                                        } catch {
+                                            account.signOut()
+                                            throw FRBError("Cancellazione interrotta. Accedi di nuovo per completarla e controlla anche l’archivio sul dispositivo.")
+                                        }
                                         defer { account.signOut() }
                                         if let space {
                                             try await space.session.deleteLocalData(space.store.mainContext,agenda:space.agenda,localOnly:true)
@@ -379,7 +402,7 @@ struct AccountControls:View {
                                         }
                                     }
                                 }
-                            } message: { Text("Esporta prima i dati. Restano copie esterne, permessi Apple e registro amministrativo a durata limitata.") }
+                            } message: { Text("Esporta prima i dati. Restano copie esterne, permessi Apple, registro e un segnaposto di sicurezza.") }
                     }
                 }
             }
