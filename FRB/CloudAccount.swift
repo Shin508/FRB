@@ -163,7 +163,7 @@ struct SchoolUser: Decodable, Identifiable, Equatable {
 }
 struct FRBNotice: Decodable, Identifiable {
     let id, title, action, classId: String
-    let read: Bool
+    var read: Bool
     let created: Double
 }
 struct SchoolStatus: Decodable {
@@ -222,7 +222,21 @@ struct SchoolStatus: Decodable {
     private var lastAttempt = Date.distantPast
     private var failures = 0
     var admin: Bool { status?.admin == true && school != nil && !offline }
-    var unread: Int { status?.notices.filter { !$0.read }.count ?? 0 }
+    @Published private(set) var unread = 0
+    private var countedRevision: String?
+    private var validated = Set<String>()
+
+    func countUnread() async {
+        guard let revision = status?.revision, countedRevision != revision, !offline,
+              let uid = user?.id, user?.state != "suspended", user?.state != "deleted" else { return }
+        let stamp = epoch
+        do {
+            let count = try await SchoolStore.unread(uid:uid)
+            guard stamp == epoch, status?.revision == revision, !Task.isCancelled else { return }
+            unread = count
+            countedRevision = revision
+        } catch { /* The full inbox can be retried on demand. */ }
+    }
     var user: SchoolUser? { status?.user }
     var address: String { ready && !CloudSettings.formTest ? Auth.auth().currentUser?.email ?? "" : "" }
 
@@ -239,7 +253,17 @@ struct SchoolStatus: Decodable {
             do { try await action() }
             catch is CancellationError {}
             catch let failure as FRBError { error = failure.localizedDescription }
-            catch { self.error = "Operazione non riuscita. Controlla i dati e la connessione, poi riprova." }
+            catch {
+                let problem = error as NSError
+                if problem.domain.lowercased().contains("firestore") {
+                    switch problem.code {
+                    case 7: self.error = "Operazione non autorizzata. Verifica stato, ruolo e dati inseriti."
+                    case 8: self.error = "Quota Firebase raggiunta. Riprova più tardi."
+                    case 10: self.error = "Dati aggiornati da un altro dispositivo. Riapri la scheda."
+                    default: self.error = "Operazione non confermata. Controlla la rete e aggiorna lo stato."
+                    }
+                } else { self.error = "Operazione non riuscita. Controlla i dati e la connessione, poi riprova." }
+            }
         }
     }
     func start() async {
@@ -309,7 +333,12 @@ struct SchoolStatus: Decodable {
         if command == "apply" { draft = RegistrationData() }
         switch command {
         case "decision", "publish": break
-        case "read": try await inbox()
+        case "read":
+            if let id = input["item"] as? String,
+               let index = status?.notices.firstIndex(where:{ $0.id == id && !$0.read }) {
+                status?.notices[index].read = true
+                unread = max(0,unread-1)
+            }
         default: try await refresh()
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -395,6 +424,8 @@ struct SchoolStatus: Decodable {
         draft = RegistrationData()
         error = ""
         hasPending = false
+        unread = 0
+        countedRevision = nil
         offline = false
         if CloudSettings.messaging && ready {
             Messaging.messaging().isAutoInitEnabled = false
@@ -420,12 +451,18 @@ struct SchoolStatus: Decodable {
         } catch { self.error = "FCM non disponibile. Il centro notifiche resta attivo." }
     }
     func disableMessaging() async {
-
         try? await Messaging.messaging().deleteToken()
     }
     func inbox() async throws {
         let items: [FRBNotice] = try await fetch("inbox")
         status?.notices = items
+        if items.count < 50 {
+            unread = items.filter { !$0.read }.count
+            countedRevision = status?.revision
+        } else {
+            countedRevision = nil
+            await countUnread()
+        }
     }
     func setBackground(_ value:Bool) {
         background = value
@@ -439,6 +476,7 @@ struct SchoolStatus: Decodable {
         watchID = UUID()
         watchers.forEach { $0.remove() }
         watchers.removeAll()
+        validated.removeAll()
     }
     private func reloadFromServer() async {
         if updating { refreshPending = true; return }
@@ -460,15 +498,21 @@ struct SchoolStatus: Decodable {
                     if let problem { self.failure(problem); return }
                     guard let snap, !snap.metadata.hasPendingWrites else { return }
                     if snap.metadata.isFromCache {
-                        if !self.watchers.isEmpty && snap.exists { self.offline = true }
+                        self.validated.remove(path)
+                        self.offline = true
                         return
                     }
                     let data = snap.data() ?? [:]
                     let revision = self.status?.revision.components(separatedBy:"/") ?? []
                     let index = path.hasPrefix("users/") ? 0 : 1
-                    if self.offline || revision.count != 2 || revision[index] != SchoolStore.revision(data) {
+                    if revision.count != 2 || revision[index] != SchoolStore.revision(data) {
                         await self.reloadFromServer()
                     }
+                    let confirmed = self.status?.revision.components(separatedBy:"/") ?? []
+                    guard key == self.watchID, confirmed.count == 2,
+                          confirmed[index] == SchoolStore.revision(data) else { return }
+                    self.validated.insert(path)
+                    if self.validated.count == 2 && self.status != nil { self.offline = false }
                 }
             })
         }

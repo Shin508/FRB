@@ -283,8 +283,14 @@ final class FRBNavigationTests:XCTestCase {
         app.tabBars.buttons["Scuola"].tap()
         app.buttons["Raccolte di classe"].tap()
         app.buttons["Nuova raccolta"].tap()
-        app.textFields["Nome raccolta"].tap()
-        app.textFields["Nome raccolta"].typeText("Gita")
+        let name = app.textFields["Nome raccolta"]
+        guard name.waitForExistence(timeout:12), name.wait(for:\.isHittable,toEqual:true,timeout:10) else {
+            return XCTFail("Il modulo della raccolta non è pronto")
+        }
+        name.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout:3) && name.isHittable { name.tap() }
+        name.typeText("Gita")
+        XCTAssertTrue(app.buttons["Crea raccolta"].wait(for:\.isEnabled,toEqual:true,timeout:8))
         app.buttons["Crea raccolta"].tap()
         app.buttons["Gita"].tap()
         XCTAssertTrue(app.staticTexts["Totale raccolto"].waitForExistence(timeout:3))

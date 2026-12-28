@@ -11,8 +11,8 @@ def estimate(users, level):
     # One cold open: two server gets, two listener snapshots.
     # Return from background: two reattachments with no profile changes.
     reads = users * (4 + 2 * (sessions - 1))
-    # Profile and settings checks. Marking rereads the list after committing.
-    reads += users * ((inbox + marked) * (max(notices, 1) + 2) + 2 * marked)
+    # One unread aggregate when opening School. Mark-read updates the row in memory.
+    reads += users * (inbox * (max(notices, 1) + 2) + 2 * marked + (3 if inbox else 0))
     reads += ceil(users * boards) * (max(posts, 1) + 2)
     # Owner: one session, pending listener, four pages and one statistics request.
     reads += 4 + 3 + 4 * (26 + 2) + 3 * 3 + 21 * (2 + ceil(users / 1000))

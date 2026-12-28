@@ -161,6 +161,11 @@ enum SchoolStore {
         return ["items":docs.prefix(size).map { row($0) }, "cursor":docs.count > size ? docs[size-1].documentID : ""]
     }
 
+    static func unread(uid: String) async throws -> Int {
+        let items = Firestore.firestore().collection("notifications").document(uid).collection("items")
+        return try await items.whereField("read",isEqualTo:false).count.getAggregation(source:.server).count.intValue
+    }
+
     static func count(_ filters: [String:String], from: Date? = nil, to: Date? = nil) async throws -> Int {
         var query: Query = Firestore.firestore().collection("users")
         for (key,value) in filters { query = query.whereField(key,isEqualTo:value) }

@@ -9,11 +9,22 @@ device="${SIMULATOR_ID:-$(xcrun simctl list devices available -j | python3 -c 'i
 if [[ "${GITHUB_ACTIONS:-}" == true && -z "${SIMULATOR_ID:-}" ]]; then
   xcrun simctl bootstatus "$device" -b
 fi
+mode="${1:-all}"
+if [[ "$mode" != ui ]]; then
 flags=()
 if [[ "${FIRESTORE_EMULATOR_HOST:-}" == 127.0.0.1:8080 && "${FIREBASE_AUTH_EMULATOR_HOST:-}" == 127.0.0.1:9099 ]]; then
     flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG FRB_INTEGRATION')
 fi
-xcodebuild test "${flags[@]}" -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+xcodebuild build-for-testing ${flags[@]+"${flags[@]}"} -project FRB.xcodeproj -scheme FRB -destination "platform=iOS Simulator,id=$device,arch=$arch" -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+
+xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
+  -destination "platform=iOS Simulator,id=$device,arch=$arch" \
+  -only-testing:FRBTests -parallel-testing-enabled NO -derivedDataPath build/DerivedData
+fi
+if [[ "$mode" == unit ]]; then exit 0; fi
+xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
+  -destination "platform=iOS Simulator,id=$device,arch=$arch" \
+  -only-testing:FRBUITests -parallel-testing-enabled NO -derivedDataPath build/DerivedData
 
 # Controlla anche le azioni locali e le fonti della chat su iPad.
 if [[ -z "${SIMULATOR_ID:-}" ]]; then

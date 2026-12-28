@@ -29,6 +29,7 @@ struct AccountLinks:View {
                     }
                 }
             }.padding(16).modifier(HomeSurface())
+            .task(id:status.revision+(account.offline ? "-offline" : "")) { await account.countUnread() }
         }
     }
 }

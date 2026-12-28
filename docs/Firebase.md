@@ -60,15 +60,15 @@ Riprodurre con `python scripts/spark-cost.py`. Ogni cella indica letture / scrit
 
 | Utenti | Leggero | Ordinario | Intenso |
 |---:|---:|---:|---:|
-| 100 | 1091 / 30 | 2691 / 130 | 11391 / 230 |
-| 500 | 2691 / 30 | 10691 / 530 | 54191 / 1030 |
-| 1000 | 4691 / 30 | 20691 / 1030 | 107691 / 2030 |
-| 1500 | 6712 / 30 | 30712 / 1530 | 161212 / 3030 |
-| 2000 | 8712 / 30 | 40712 / 2030 | 214712 / 4030 |
+| 100 | 1091 / 30 | 2591 / 130 | 9691 / 230 |
+| 500 | 2691 / 30 | 10191 / 530 | 45691 / 1030 |
+| 1000 | 4691 / 30 | 19691 / 1030 | 90691 / 2030 |
+| 1500 | 6712 / 30 | 29212 / 1530 | 135712 / 3030 |
+| 2000 | 8712 / 30 | 38712 / 2030 | 180712 / 4030 |
 
-- Un avvio a freddo vale due get e due snapshot, ogni rientro due riagganci senza variazioni. Il caso leggero si ferma qui. Per l'ordinario si aggiungono un rientro, apertura di due notifiche, un segna letto con rilettura e una bacheca di sei voci per metà degli utenti. Per l'intenso si considerano cinque sessioni, due aperture di otto avvisi, due conferme e tre bacheche da 15. Preventivate due letture di regole per query o cambio lettura. Il codice limita a 50 sia gli avvisi sia i post.
+- Un avvio a freddo vale due get e due snapshot, ogni rientro due riagganci senza variazioni. Il caso leggero si ferma qui. Per l'ordinario si aggiungono un rientro, apertura di due notifiche, un segna letto con aggiornamento locale e una bacheca di sei voci per metà degli utenti. Per l'intenso si considerano cinque sessioni, due aperture di otto avvisi, due conferme e tre bacheche da 15. Incluso un conteggio delle non lette nella scheda Scuola per uso ordinario e intenso. Preventivate due letture di regole per query o cambio lettura. Il codice limita a 50 sia gli avvisi sia i post.
 - Inclusi un amministratore, quattro pagine, una panoramica da 21 aggregazioni, dieci decisioni con tre scritture e margine di 50 letture ciascuna. In aggiunta ogni nuova registrazione studente scrive due documenti, una speciale uno, un avviso di classe uno e un avviso amministrativo due. Una rimozione scrive il segnaposto ed elimina i riferimenti e i risultati delle query personali.
-- Picco di 2.000 avvii in cinque minuti pari a circa 8.000 letture iniziali, 27 al secondo in media, senza comprendere rinnovi, retry, variazioni di stato, rete instabile, consultazioni, export o abuso. Una seconda apertura a freddo per tutti aggiunge circa 8.000 letture. Bastano cinque letture aggiuntive per persona per superare la quota nello scenario ordinario. La simulazione locale misura la logica, non le prestazioni di produzione. Monitorare attività, dimensione effettiva di documenti e indici e traffico in console. Nessuna garanzia di capienza per tutti i carichi. Su Spark il servizio può rifiutare operazioni fino al ripristino delle quote.
+- Picco di 2.000 avvii in cinque minuti pari a circa 8.000 letture iniziali, 27 al secondo in media, senza comprendere rinnovi, retry, variazioni di stato, rete instabile, consultazioni, export o abuso. Una seconda apertura a freddo per tutti aggiunge circa 8.000 letture. Bastano sei letture aggiuntive per persona per superare la quota nello scenario ordinario. La simulazione locale misura la logica, non le prestazioni di produzione. Monitorare attività, dimensione effettiva di documenti e indici e traffico in console. Nessuna garanzia di capienza per tutti i carichi. Su Spark il servizio può rifiutare operazioni fino al ripristino delle quote.
 
 ## Manutenzione, backup e ritorno alla versione precedente
 
