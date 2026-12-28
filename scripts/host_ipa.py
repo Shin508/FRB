@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build" / "FRB-privata" / "FRB-Spark-5-da-rifirmare.ipa"
+OUT = ROOT / "build" / "FRB-privata" / "FRB-Spark-6-da-rifirmare.ipa"
 CONFIG = ROOT / "Config" / "GoogleService-Info.plist"
 BUNDLE = "it.personale.stefy"
 APP = "Payload/FRB.app/"
@@ -47,7 +47,7 @@ def make(archive, settings, output, digest):
                 and info["FRBAppGroup"]==widget["FRBAppGroup"]=="group."+BUNDLE and info["MinimumOSVersion"]=="17.0",
                 "Identificativi dei target non compatibili con questa versione.")
         require(all(not info.get(k) for k in [*CLIENT,"FRBAccountURL"]),"Il pacchetto contiene già impostazioni private.")
-        require("FRBAccountURL" not in info and info["CFBundleVersion"] == widget["CFBundleVersion"] == "5", "Build Spark richiesta.")
+        require("FRBAccountURL" not in info and info["CFBundleVersion"] == widget["CFBundleVersion"] == "6", "Build Spark richiesta.")
         info.update(values,FRBAttest="NO",FRBMessaging="NO",FRBPushURL="")
         patched = plistlib.dumps(info,fmt=plistlib.FMT_BINARY,sort_keys=False)
         output.parent.mkdir(exist_ok=True,parents=True)

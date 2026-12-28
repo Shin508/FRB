@@ -44,8 +44,12 @@ enum CloudSettings {
         if FirebaseApp.app() != nil { return }
         let appID = emulator ? "1:1234567890:ios:0123456789abcdef" : setting("FRBFirebaseAppID")
         let sender = emulator ? "1234567890" : setting("FRBFirebaseSender")
-        let key = emulator ? "demo-frb" : setting("FRBFirebaseKey")
-        guard !appID.isEmpty, !sender.isEmpty, !key.isEmpty else { throw FRBError("Configurazione Firebase incompleta.") }
+        // Firebase Installations validates the shape even with Auth and Firestore on loopback.
+        let key = emulator ? "A" + String(repeating:"0",count:38) : setting("FRBFirebaseKey")
+        guard !sender.isEmpty, appID.hasPrefix("1:" + sender + ":ios:"),
+              key.range(of:"^A[A-Za-z0-9_-]{38}$",options:.regularExpression) != nil else {
+            throw FRBError("Controlla la configurazione Firebase di questa versione.")
+        }
         if !emulator && attest { AppCheck.setAppCheckProviderFactory(FRBAttestation()) }
         let options = FirebaseOptions(googleAppID:appID, gcmSenderID:sender)
         options.apiKey = key

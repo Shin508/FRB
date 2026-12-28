@@ -8,6 +8,7 @@ final class FRBTests: XCTestCase {
     #if DEBUG && FRB_INTEGRATION && targetEnvironment(simulator)
     @MainActor func testFirebaseWithoutWorker() async throws {
         // Only the two local emulators exist in this isolated CI test.
+        NSLog("FRB demo · configure")
         try CloudSettings.configure(testing:true)
         let account = CloudAccount()
         account.ready = true
@@ -16,6 +17,7 @@ final class FRBTests: XCTestCase {
         let address = UUID().uuidString.lowercased()+"@example.org"
         let password = UUID().uuidString+"Aa1"
         account.draft = RegistrationData(first:"Ada",last:"Prova",role:.teacher,accepted:true)
+        NSLog("FRB demo · signup")
         try await account.login(address,password,create:true)
         XCTAssertFalse(account.verified)
         let base = "http://127.0.0.1:9099"
@@ -30,6 +32,7 @@ final class FRBTests: XCTestCase {
         confirm.httpBody = try JSONSerialization.data(withJSONObject:["oobCode":code])
         let (_,reply) = try await URLSession.shared.data(for:confirm)
         XCTAssertEqual((reply as? HTTPURLResponse)?.statusCode,200)
+        NSLog("FRB demo · verify and submit")
         try await account.verify()
         let uid = try XCTUnwrap(account.user?.id)
         XCTAssertEqual(account.user?.state,"pending")
@@ -37,10 +40,12 @@ final class FRBTests: XCTestCase {
         XCTAssertNil(account.school)
         account.signOut()
         try await Task.sleep(for:.seconds(1.1))
+        NSLog("FRB demo · sign back in")
         try await account.login(address,password,create:false)
         XCTAssertEqual(account.user?.id,uid)
         try await account.inbox()
         XCTAssertEqual(account.unread,0)
+        NSLog("FRB demo · remove")
         try await SchoolStore.remove(uid:uid)
         try await account.refresh()
         XCTAssertEqual(account.user?.state,"deleted")
