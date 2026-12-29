@@ -307,9 +307,15 @@ try {
     assert.equal((await getDoc(doc(owner, 'users', uid(k)))).data().state, 'active')
   }
   await person('student')
+  const suspension = doc(as('student'), 'suspensionNotices', uid('student'))
   await action('Sospendi', true)
+  assert.equal((await getDoc(suspension)).get('reason'), 'Verifica')
   await person('student')
   await action('Riattiva')
+  await assertFails(getDoc(suspension))
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    assert.equal((await getDoc(doc(ctx.firestore(), 'suspensionNotices', uid('student')))).exists(), false)
+  })
   await person('student')
   await btn('Salva ruolo e classi').click()
   await label('Plesso', page.locator('dialog')).selectOption('Paternò')

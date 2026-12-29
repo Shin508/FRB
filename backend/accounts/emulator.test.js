@@ -24,6 +24,7 @@ const client=(uid,claims={})=>env.authenticatedContext(uid,{email:email(uid),ema
   firebase:{sign_in_provider:'password'},auth_time:Math.floor(Date.now()/1000),...claims}).firestore()
 const owner=client('owner')
 const user=(db,id)=>doc(db,'users',id)
+const suspension=(db,id)=>doc(db,'suspensionNotices',id)
 const group=(key)=>{const [site,section,track]=key.split('|');return {site,section,track}}
 const form=(uid,requested='student',changes={})=>({
   first:'Ada',last:'Prova',email:email(uid),requested,privacy:6,
@@ -50,6 +51,10 @@ async function decide(uid,action,patch={},opts={}){
   const data={action,operation,version:before.version+1,updated:now(),reason:'',...patch}
   const batch=writeBatch(owner)
   batch.update(ref,data)
+  if(action==='suspend') batch.set(suspension(owner,uid),{
+    reason:patch.reason,created:now(),validAfter:before.blockedAt??null,...opts.suspension
+  })
+  if(action==='restore') batch.delete(suspension(owner,uid))
   if(!opts.noLog) audit(batch,operation,uid,action,before.role,opts.fake?'admin':patch.role??before.role)
   if(!opts.noNotice) notice(batch,owner,uid,operation,action)
   await batch.commit()
@@ -205,8 +210,19 @@ test('Multi-campus teacher, HTTPS materials and publication, maintenance and sta
 })
 test('Suspension invalidates the previous session after restoration, self revoke and immutable owner',async()=>{
   const uid='student', db=client(uid,{auth_time:1000})
+  const patch={state:'suspended',reason:'Controllo',blockedAt:now()}
+  await assertFails(decide(uid,'suspend',patch,{suspension:{reason:'Diverso'}}))
+  await assertFails(decide(uid,'suspend',patch,{suspension:{extra:'Privato'}}))
   await decide(uid,'suspend',{state:'suspended',reason:'Controllo',blockedAt:now()})
   await assertFails(getDocFromServer(user(db,uid)))
+  assert.equal((await getDocFromServer(suspension(db,uid))).get('reason'),'Controllo')
+  await assertFails(getDocFromServer(suspension(client('other'),uid)))
+  await assertFails(getDocFromServer(suspension(client(uid,{email_verified:false}),uid)))
+  await assertFails(getDocFromServer(suspension(client(uid,{email:email('other')}),uid)))
+  await assertFails(getDocs(collection(db,'suspensionNotices')))
+  await assertFails(updateDoc(suspension(db,uid),{reason:'Cambio'}))
+  await assertFails(deleteDoc(suspension(db,uid)))
+  await assertFails(updateDoc(suspension(owner,uid),{reason:'Cambio'}))
   await assertFails(board(db,'all'))
   const fresh=client(uid,{auth_time:Math.floor(Date.now()/1000)+5})
   assert.equal((await getDoc(user(fresh,uid))).get('state'),'suspended')
@@ -214,6 +230,8 @@ test('Suspension invalidates the previous session after restoration, self revoke
   await assertFails(updateDoc(user(fresh,uid),{state:'active',updated:now()}))
   await assertFails(board(fresh,a))
   await decide(uid,'restore',{state:'active'})
+  await assertFails(getDocFromServer(suspension(db,uid)))
+  await assertFails(getDocFromServer(user(db,uid)))
   await assertFails(board(db,a))
   await board(fresh,a)
   const other=client('teacher')
@@ -223,6 +241,22 @@ test('Suspension invalidates the previous session after restoration, self revoke
   await updateDoc(user(owner,'owner'),{first:'Nuovo',updated:now()})
   assert.equal((await getDoc(user(owner,'owner'))).get('role'),'admin')
   await assertFails(decide('owner','suspend',{state:'suspended',reason:'Test',blockedAt:now()}))
+})
+test('A later suspension never discloses its reason to a previously revoked session',async()=>{
+  const uid='secondSuspension', db=client(uid)
+  await apply(db,uid)
+  await updateDoc(user(db,uid),{blockedAt:now(),updated:now()})
+  const patch={state:'suspended',reason:'Controllo successivo',blockedAt:now()}
+  await assertFails(decide(uid,'suspend',patch,{suspension:{validAfter:null}}))
+  await decide(uid,'suspend',patch)
+  await assertFails(getDocFromServer(suspension(db,uid)))
+  const fresh=client(uid,{auth_time:Math.floor(Date.now()/1000)+5})
+  assert.equal((await getDocFromServer(suspension(fresh,uid))).get('reason'),patch.reason)
+  const batch=writeBatch(fresh)
+  batch.set(user(fresh,uid),{state:'deleted',updated:now()})
+  batch.delete(suspension(fresh,uid))
+  await batch.commit()
+  await assertFails(getDocFromServer(suspension(fresh,uid)))
 })
 test('Admin flags, posts and audit history are atomic and scoped',async()=>{
   await assertFails(post(owner,'owner','admin','all'))

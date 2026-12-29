@@ -11,6 +11,8 @@ rules_version = '2';
 // tickets/{uuid}: immutable uid, topic and body, priority, status. replies and
 // privateNotes use the admin revision as ID. Only replies are visible to the sender.
 // Each mutable portal record has server created/updated, revision and matching audit.
+// suspensionNotices/{uid}: reason (1..240), created (suspension timestamp),
+// validAfter (previous revocation timestamp or null). No profile or private notes.
 service cloud.firestore {
   match /databases/{database}/documents {
     function verified() {
@@ -154,6 +156,30 @@ service cloud.firestore {
       allow update: if verified() && resource.data.state != 'deleted'
         && (request.resource.data.state == 'deleted' ? tombstone(uid,request.resource.data)
           : validChange(uid,request.resource.data,resource.data));
+    }
+    // A session that was valid immediately before suspension can read only
+    // its own current reason. The profile, inbox and boards stay revoked.
+    function validSuspensionNotice(uid,n) {
+      let before = get(profile(uid)).data;
+      let after = getAfter(profile(uid)).data;
+      return before.state == 'active' && after.state == 'suspended' && after.action == 'suspend'
+        && after.updated == request.time && after.blockedAt == request.time
+        && n.keys().hasOnly(['reason','created','validAfter']) && n.created == request.time
+        && n.validAfter == before.get('blockedAt',null) && validLine(n.reason,240) && n.reason == after.reason;
+    }
+    function visibleSuspension(n) {
+      let u = mine();
+      return u.state == 'suspended' && u.email == request.auth.token.email
+        && u.blockedAt == n.created && u.reason == n.reason
+        && request.auth.token.auth_time > u.get('revoked',0)
+        && (n.validAfter == null || request.auth.token.auth_time * 1000 > n.validAfter.toMillis());
+    }
+    match /suspensionNotices/{uid} {
+      allow get: if self(uid) && resource != null && visibleSuspension(resource.data);
+      allow create,update: if admin() && validSuspensionNotice(uid,request.resource.data);
+      allow delete: if (admin() && getAfter(profile(uid)).data.state == 'active'
+          && getAfter(profile(uid)).data.action == 'restore' && getAfter(profile(uid)).data.updated == request.time)
+        || (self(uid) && getAfter(profile(uid)).data.state == 'deleted');
     }
     function url(s) { return s is string && s.size() <= 600 && (s == '' || s.matches('^https://[a-zA-Z0-9.-]+(/[^\\s]*)?$')); }
     function text(s,n) { return s is string && s.size() <= n; }

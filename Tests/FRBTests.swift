@@ -77,6 +77,32 @@ final class FRBTests: XCTestCase {
         let delivered = try await SchoolStore.portalMail(for: receiver, urgentOnly: true)
         XCTAssertEqual(delivered.first?.id, messageID)
         XCTAssertEqual(delivered.first?.body, "Solo emulatore")
+        // Il profilo viene bloccato durante la sessione. La lettura separata
+        // dell'avviso deve funzionare senza una seconda autenticazione.
+        let blocked = ISO8601DateFormatter().string(from: Date.now)
+        try await fixture("suspensionNotices/" + uid, [
+            "reason": ["stringValue": "Prova di sospensione"], "created": ["timestampValue": blocked],
+            "validAfter": ["nullValue": NSNull()]
+        ])
+        try await fixture("users/" + uid + "?updateMask.fieldPaths=state&updateMask.fieldPaths=reason&updateMask.fieldPaths=blockedAt", [
+            "state": ["stringValue": "suspended"], "reason": ["stringValue": "Prova di sospensione"],
+            "blockedAt": ["timestampValue": blocked]
+        ])
+        try await account.refresh()
+        XCTAssertTrue(account.signedIn)
+        XCTAssertNil(account.user)
+        XCTAssertNil(account.school)
+        XCTAssertEqual(account.suspensionReason, "Prova di sospensione")
+        // Simula anche la sessione successiva al blocco, poi verifica la pulizia.
+        try await fixture("users/" + uid + "?updateMask.fieldPaths=blockedAt", [
+            "blockedAt": ["timestampValue": "2020-01-01T00:00:00Z"]
+        ])
+        try await account.refresh()
+        XCTAssertNil(account.suspensionReason)
+        XCTAssertEqual(account.user?.reason, "Prova di sospensione")
+        XCTAssertEqual(AccessStage.resolve(verified: account.verified, migration: account.migration,
+                                           status: account.status, editing: false), .suspended)
+        XCTAssertNil(account.school)
         NSLog("FRB demo · remove")
         try await SchoolStore.remove(uid:uid)
         try await account.refresh()
@@ -139,8 +165,45 @@ final class FRBTests: XCTestCase {
         draft.site = "Paternò"
         draft.track = "Informatica"
         XCTAssertTrue(draft.valid)
+        draft.section = " 3c "
+        XCTAssertTrue(draft.valid)
+        XCTAssertEqual(draft.payload["section"] as? String, "3C")
+        draft.first = "   "
+        XCTAssertFalse(draft.validNames)
+        draft.first = String(repeating: "A", count: 81)
+        XCTAssertFalse(draft.valid)
+        draft.first = "Ada"
+        draft.section = "6A"
+        XCTAssertFalse(draft.validSection)
+        draft.section = "3C"
         draft.accepted = false
         XCTAssertFalse(draft.valid)
+    }
+
+    func testRecoveryRequiresPasswordResetLink() {
+        let link = "https://example.invalid/action?mode=resetPassword&oobCode="
+        XCTAssertNil(RecoveryLink.code(in: link))
+        XCTAssertNil(RecoveryLink.code(in: link + "%20"))
+        XCTAssertNil(RecoveryLink.code(in: "https://example.invalid/?mode=verifyEmail&oobCode=sample"))
+        XCTAssertEqual(RecoveryLink.code(in: " \n" + link + "sample&lang=it\n"), "sample")
+    }
+
+    func testSuspensionTakesPriorityOverMaintenanceAndEdits() {
+        func stage(_ state: String, paused: Bool = false) -> AccessStage {
+            let user = SchoolUser(id: "fixture", first: "", last: "", email: "", state: state, reason: "",
+                                  site: "", section: "", track: "", requested: .student, role: .student,
+                                  classes: [], material: false, authorized: nil, version: 1, created: 0)
+            let status = SchoolStatus(user: user, admin: false, boards: false, paused: paused,
+                                      maintenance: paused, portal: nil, readOnly: false, notices: [], revision: "")
+            return AccessStage.resolve(verified: true, migration: false, status: status, editing: true)
+        }
+        XCTAssertEqual(stage("suspended"), .suspended)
+        XCTAssertEqual(stage("suspended", paused: true), .suspended)
+        XCTAssertEqual(stage("active", paused: true), .maintenance)
+        XCTAssertEqual(stage("pending"), .profile)
+        XCTAssertEqual(stage("deleted"), .profile)
+        XCTAssertEqual(stage("correction"), .complete)
+        XCTAssertEqual(AccessStage.resolve(verified: true, migration: false, status: nil, editing: false), .retry)
     }
 
     @MainActor func testPrivateArchiveMigrationAndIsolation() throws {

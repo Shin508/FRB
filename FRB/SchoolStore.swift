@@ -115,6 +115,13 @@ enum SchoolStore {
                     let before = previous["role"] as? String ?? "none"
                     let action = changes["action"] as? String ?? ""
                     tx.updateData(changes,forDocument:profile)
+                    let suspension = db.collection("suspensionNotices").document(target)
+                    if action == "suspend" {
+                        tx.setData(["reason":changes["reason"] ?? "", "created":now,
+                                    "validAfter":previous["blockedAt"] ?? NSNull()], forDocument:suspension)
+                    } else if action == "restore" {
+                        tx.deleteDocument(suspension)
+                    }
                     audit(action,before,changes["role"] as? String ?? before)
                     notify(action)
                 case "flags":
@@ -172,6 +179,13 @@ enum SchoolStore {
         let items = page.filter { !directory || $0["state"] as? String != "deleted" }
         let cursor = rows.count > size ? (page.last?["id"] as? String ?? "") : ""
         return ["items":items, "cursor":cursor]
+    }
+
+    static func suspensionReason(uid: String) async throws -> String? {
+        let doc = try await Firestore.firestore().collection("suspensionNotices").document(uid)
+            .getDocument(source: .server)
+        guard let reason = doc.get("reason") as? String, !reason.isEmpty else { return nil }
+        return reason
     }
 
     static func unread(uid: String) async throws -> Int {
@@ -291,6 +305,9 @@ enum SchoolStore {
                 let current = try tx.getDocument(profile)
                 if current.get("state") as? String != "deleted" {
                     tx.setData(["state":"deleted","updated":FieldValue.serverTimestamp()],forDocument:profile)
+                    if current.get("state") as? String == "suspended" {
+                        tx.deleteDocument(db.collection("suspensionNotices").document(uid))
+                    }
                     for name in ["registrationRequests","classMemberships","signals"] {
                         tx.deleteDocument(db.collection(name).document(uid))
                     }

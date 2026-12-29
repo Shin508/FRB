@@ -114,7 +114,7 @@ struct AppGate: View {
                     if !error.isEmpty { Text(error) }
                 }
             }
-            if phase != .active { Color(uiColor:.systemBackground).ignoresSafeArea() }
+            if phase != .active { SchoolCover().accessibilityHidden(true) }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:session.state,initial:true) { _, state in
@@ -171,8 +171,7 @@ struct AppGate: View {
                 .id(account.tutorialStep != nil)
                 .modifier(ProfileCirculars(student: session.student))
         case .signingOut:
-            ProgressView("Disconnessione in corso…")
-                .tint(FRBStyle.blue)
+            SchoolCover(message: "Disconnessione in corso…")
                 .task {
                     pendingRoute = nil
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }

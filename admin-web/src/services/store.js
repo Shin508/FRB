@@ -138,6 +138,15 @@ export async function decide(user, action, values = {}, batch = '') {
       updated: serverTimestamp(),
       ...(action === 'suspend' ? { blockedAt: serverTimestamp() } : {}),
     })
+    if (action === 'suspend') {
+      tx.set(ref('suspensionNotices', uid), {
+        reason: changes.reason,
+        created: serverTimestamp(),
+        validAfter: before.blockedAt ?? null,
+      })
+    } else if (action === 'restore') {
+      tx.delete(ref('suspensionNotices', uid))
+    }
     log(
       tx,
       operation,

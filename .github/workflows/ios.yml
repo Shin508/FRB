@@ -12,8 +12,7 @@ on:
           - macos-26
   push:
     branches:
-      - main
-      - master
+      - frb-app
     paths-ignore:
       - 'backend/**'
       - 'firestore.*'

@@ -2,7 +2,7 @@
 
 ## Sorgenti e pacchetto
 
-Il ramo `codex/frb-portale-byethost` raccoglie i sorgenti in `FRB/admin-web`, le regole e gli indici alla radice e il codice iOS 2.1 build 9. La cartella di lavoro separata su Windows si chiama `SitoFRB`. Per trasferire aggiornamenti tra le due cartelle confrontare solo i sorgenti, escludendo dati locali, file compilati, log, dipendenze e vecchie copie di integrazione. La pubblicazione ByetHost è a cura del proprietario, secondo [README.md](README.md).
+Il ramo `frb-app` riceve tutti i push iOS, compresa la build 10 e la relativa integrazione in `FRB/admin-web`. Il ramo `codex/frb-portale-byethost` conserva la base web della build 9. Prima di pubblicare il portale aggiornato verifica le regole per `suspensionNotices` descritte in `FRB/docs/Firebase.md`. La cartella di lavoro separata su Windows si chiama `SitoFRB`. Per trasferire aggiornamenti tra le due cartelle confrontare solo i sorgenti, escludendo dati locali, file compilati, log, dipendenze e vecchie copie di integrazione. La pubblicazione ByetHost è a cura del proprietario, secondo [README.md](README.md).
 
 L’HTML della radice distingue l’avvio da un server statico locale e quello da Vite. Con Live Server nella cartella del progetto si serve direttamente `dist`. Se un server statico locale serve la radice, `scripts/avvio.js` verifica la presenza della build prima di aprirla. Con Vite viene usato `src/main.jsx`. L’anteprima di produzione funziona senza leggere la configurazione sorgente. La verifica del pacchetto esclude la configurazione locale, i riferimenti agli emulatori e le mappe dei sorgenti. Per identificare lo ZIP corrente usare `Get-FileHash -LiteralPath FRB-Admin-Web.zip`. Le date interne dei file possono cambiare a ogni compilazione.
 

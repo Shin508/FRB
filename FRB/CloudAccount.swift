@@ -206,11 +206,25 @@ struct SchoolStatus: Decodable {
     }
 }
 
+struct PasswordRequirements {
+    let length, uppercase, lowercase, digit: Bool
+    init(_ value: String) {
+        length = (12...4096).contains(value.count)
+        uppercase = value.contains { $0.isASCII && $0.isUppercase }
+        lowercase = value.contains { $0.isASCII && $0.isLowercase }
+        digit = value.utf8.contains { (48...57).contains($0) }
+    }
+    var satisfied: Bool { length && uppercase && lowercase && digit }
+}
+
 @MainActor final class CloudAccount: ObservableObject {
     static let shared = CloudAccount()
     @Published var status: SchoolStatus?
     @Published var school: PrivateSchool?
     @Published var signedIn = false
+    @Published private(set) var sessionInterrupted = false
+    @Published private(set) var suspensionReason: String?
+    @Published private(set) var checkingSuspension = false
     @Published var verified = false
     @Published var migration = false
     @Published var error = ""
@@ -250,8 +264,7 @@ struct SchoolStatus: Decodable {
     var address: String { ready && !CloudSettings.formTest ? Auth.auth().currentUser?.email ?? "" : "" }
 
     static func strong(_ value:String) -> Bool {
-        (12...4096).contains(value.count) && value.contains(where: { $0.isASCII && $0.isUppercase }) &&
-        value.contains(where: { $0.isASCII && $0.isLowercase }) && value.utf8.contains { (48...57).contains($0) }
+        PasswordRequirements(value).satisfied
     }
     func run(_ action:@escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
@@ -304,6 +317,7 @@ struct SchoolStatus: Decodable {
                 identity = try await Auth.auth().signIn(withEmail:email,password:password).user
             }
             failures = 0
+            sessionInterrupted = false
             signedIn = true
             verified = identity.isEmailVerified
             if create { try await identity.sendEmailVerification() }
@@ -354,18 +368,24 @@ struct SchoolStatus: Decodable {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
     func refresh() async throws {
-        guard verified, let identity = Auth.auth().currentUser else { return }
+        guard verified, !checkingSuspension, let identity = Auth.auth().currentUser else { return }
         let stamp = epoch
         let ticket = UUID()
         refreshID = ticket
         var latest:SchoolStatus
         do { latest = try await fetch("state") }
         catch {
-            if ticket == refreshID && stamp == epoch { failure(error) }
+            guard ticket == refreshID, stamp == epoch else { throw CancellationError() }
+            if Self.permissionDenied(error) {
+                await checkSuspension(uid: identity.uid)
+                return
+            }
+            failure(error)
             throw error
         }
         guard ticket == refreshID, stamp == epoch else { throw CancellationError() }
         offline = false
+        suspensionReason = nil
         if let old = status, old.user?.id == latest.user?.id, !latest.paused,
            latest.user?.state == "active" { latest.notices = old.notices }
         status = latest
@@ -429,6 +449,9 @@ struct SchoolStatus: Decodable {
         epoch = UUID()
         closeSpace()
         signedIn = false
+        sessionInterrupted = false
+        suspensionReason = nil
+        checkingSuspension = false
         verified = false
         status = nil
         draft = RegistrationData()
@@ -516,7 +539,12 @@ struct SchoolStatus: Decodable {
             watchers.append(db.document(path).addSnapshotListener(includeMetadataChanges:true) { [weak self] snap, problem in
                 Task { @MainActor in
                     guard let self, self.watchID == key else { return }
-                    if let problem { self.failure(problem); return }
+                    if let problem {
+                        if path.hasPrefix("users/"), Self.permissionDenied(problem) {
+                            await self.checkSuspension(uid: uid)
+                        } else { self.failure(problem) }
+                        return
+                    }
                     guard let snap, !snap.metadata.hasPendingWrites else { return }
                     if snap.metadata.isFromCache {
                         self.validated.remove(path)
@@ -547,13 +575,46 @@ struct SchoolStatus: Decodable {
                 })
         }
     }
+    private static func permissionDenied(_ error: Error) -> Bool {
+        let code = error as NSError
+        return code.domain.lowercased().contains("firestore") && code.code == 7
+    }
+
+    // Il blocco invalida la lettura del profilo anche su un dispositivo già
+    // connesso. Chiudi prima i dati privati, poi verifica l'avviso sul server.
+    private func checkSuspension(uid: String) async {
+        guard !checkingSuspension, verified, Auth.auth().currentUser?.uid == uid else { return }
+        checkingSuspension = true
+        stopWatching()
+        epoch = UUID()
+        let stamp = epoch
+        closeSpace()
+        status = nil
+        hasPending = false
+        unread = 0
+        countedRevision = nil
+        error = ""
+        defer { if epoch == stamp { checkingSuspension = false } }
+        do {
+            let reason = try await SchoolStore.suspensionReason(uid: uid)
+            guard epoch == stamp, Auth.auth().currentUser?.uid == uid else { return }
+            guard let reason else { signOut(); sessionInterrupted = true; return }
+            suspensionReason = reason
+            offline = false
+        } catch {
+            guard epoch == stamp, Auth.auth().currentUser?.uid == uid else { return }
+            // Una revoca ordinaria non ha avviso. Se manca la rete si può riprovare.
+            failure(error)
+        }
+    }
+
     func failure(_ problem:Error) {
         if problem is CancellationError { return }
         let code = problem as NSError
         if code.domain.lowercased().contains("firestore") && [7,16].contains(code.code) ||
            code.domain == "FIRAuthErrorDomain" && [17005,17011,17017,17021].contains(code.code) {
             signOut()
-            error = "Sessione scaduta o revocata. Accedi nuovamente."
+            sessionInterrupted = true
             return
         }
         offline = true

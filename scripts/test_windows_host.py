@@ -214,7 +214,7 @@ class IPATests(unittest.TestCase):
         binary = io.BytesIO()
         with zipfile.ZipFile(binary,"w") as bundle:
             for prefix, suffix, exe in [(ipa.APP,"","FRB"),(ipa.WIDGET,".widget","FRBWidget")]:
-                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,"CFBundleVersion":"9",
+                bundle.writestr(prefix+"Info.plist",plistlib.dumps({"CFBundleIdentifier":ipa.BUNDLE+suffix,"CFBundleVersion":ipa.BUILD,
                     "FRBAppGroup":"group."+ipa.BUNDLE,"MinimumOSVersion":"17.0"}))
                 file = zipfile.ZipInfo(prefix+exe)
                 file.external_attr = 0o100755 << 16
@@ -222,6 +222,11 @@ class IPATests(unittest.TestCase):
         with zipfile.ZipFile(self.archive,"w") as outer:
             outer.writestr("FRB-da-firmare.ipa",binary.getvalue())
         self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_build_matches_app_and_widget(self):
+        for folder in ("FRB", "Widget"):
+            info = plistlib.loads((ipa.ROOT / folder / "Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleVersion"], ipa.BUILD)
 
     def test_only_client_configuration_changes(self):
         ipa.make(self.archive,self.config,self.out,self.digest)

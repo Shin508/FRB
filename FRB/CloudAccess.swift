@@ -26,11 +26,17 @@ struct RegistrationData {
          "section":role == .teacher ? "" : section.trimmingCharacters(in:.whitespaces).uppercased(),
          "track":role == .teacher ? "" : track,"privacy":accepted ? PrivacyNotice.version : 0]
     }
+    static func validName(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.count <= 80
+    }
+    var validNames: Bool { Self.validName(first) && Self.validName(last) }
+    var validSection: Bool {
+        section.trimmingCharacters(in: .whitespaces).uppercased()
+            .range(of: "^[1-5][A-Z]{1,2}$", options: .regularExpression) != nil
+    }
     var valid:Bool {
-        !first.trimmingCharacters(in:.whitespaces).isEmpty && !last.trimmingCharacters(in:.whitespaces).isEmpty &&
-        first.count <= 80 && last.count <= 80 && accepted && SchoolRole.publicChoices.contains(role) &&
-        (role == .teacher || (!site.isEmpty && !track.isEmpty &&
-         section.uppercased().range(of:"^[1-5][A-Z]{1,2}$",options:.regularExpression) != nil))
+        validNames && accepted && SchoolRole.publicChoices.contains(role) &&
+        (role == .teacher || (!site.isEmpty && !track.isEmpty && validSection))
     }
 }
 
@@ -45,7 +51,7 @@ struct CloudRoot:View {
                 NavigationStack { PrivacyNotice(onContinue:{notice = PrivacyNotice.version}) }
             } else {
                 Group {
-                    if account.loading { ProgressView("Verifica della sessione…") }
+                    if account.loading || account.checkingSuspension { SchoolCover(message: "Verifica dell’accesso in corso…") }
                     else if let school = account.school {
                         AuthenticatedSpace(school:school)
                             .modelContainer(school.store)
@@ -53,7 +59,10 @@ struct CloudRoot:View {
                             .environmentObject(school.agenda)
                             .defaultAppStorage(FRBSpace.defaults)
                             .id(school.key)
-                    } else { NavigationStack { CloudAccess() } }
+                    } else {
+                        NavigationStack { CloudAccess(account: account) }
+                            .id(account.user?.state == "suspended")
+                    }
                 }
                 .task { if !account.ready { await account.start() } }
                 .task(id: (account.status?.revision ?? "") + (phase == .active ? "active" : "")) {
@@ -68,7 +77,7 @@ struct CloudRoot:View {
             }
         }
         .overlay {
-            if phase != .active { Color(uiColor:.systemBackground).ignoresSafeArea() }
+            if phase != .active { SchoolCover().accessibilityHidden(true) }
         }
         .alert("Account FRB",isPresented:Binding(get:{ !account.error.isEmpty },set:{ if !$0 {account.error=""} })) {
             Button("OK") { account.error="" }
@@ -105,9 +114,38 @@ private struct PasswordField:View {
     }
 }
 
-struct CloudAccess:View {
+enum AccessStage: Equatable {
+    case verify, migration, maintenance, retry, complete, suspended, profile
+
+    // La sospensione riguarda la persona anche se è in corso una manutenzione generale.
+    static func resolve(verified: Bool, migration: Bool, status: SchoolStatus?, editing: Bool) -> Self {
+        guard verified else { return .verify }
+        if status?.user?.state == "suspended" { return .suspended }
+        if migration { return .migration }
+        guard let status else { return .retry }
+        if status.paused { return .maintenance }
+        guard let user = status.user else { return .complete }
+        if user.state == "active" { return .retry }
+        if editing && ["correction", "rejected"].contains(user.state) { return .complete }
+        return .profile
+    }
+}
+
+enum RecoveryLink {
+    static func code(in text: String) -> String? {
+        let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: link), let items = url.queryItems,
+              items.contains(where: { $0.name == "mode" && $0.value == "resetPassword" }),
+              let value = items.first(where: { $0.name == "oobCode" })?.value,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+}
+
+struct CloudAccess: View {
     private enum Page { case login, create, school, forgot, reset }
-    @ObservedObject private var account = CloudAccount.shared
+    private enum Field { case first, last, email, password, repeated, link, section }
+    @ObservedObject var account: CloudAccount
     @State private var page = Page.login
     @State private var email = ""
     @State private var password = ""
@@ -115,212 +153,487 @@ struct CloudAccess:View {
     @State private var resetLink = ""
     @State private var information = ""
     @State private var editing = false
+    @State private var signingOut = false
     @State private var resendAfter = Date.distantPast
+    @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduce
-    private var address:String { email.trimmingCharacters(in:.whitespacesAndNewlines) }
-    private var matches:Bool { CloudAccount.strong(password) && password == repeated }
-    private var newPassword:some View {
+
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var emailValid: Bool { LocalAccount.validEmail(address) }
+    private var matches: Bool { CloudAccount.strong(password) && password == repeated }
+    private var stage: AccessStage {
+        .resolve(verified: account.verified, migration: account.migration, status: account.status, editing: editing)
+    }
+
+    var body: some View {
         Group {
-            PasswordField(label:"Nuova password",text:$password,new:true)
-            PasswordField(label:"Conferma password",text:$repeated,new:true)
-            Label("Almeno 12 caratteri, una maiuscola, una minuscola e un numero.",
-                  systemImage:CloudAccount.strong(password) ? "checkmark.circle.fill":"lock.shield")
-                .font(.footnote).foregroundStyle(.secondary)
-            if !repeated.isEmpty && password != repeated { Text("Le password non coincidono.").foregroundStyle(.red) }
-        }
-    }
-    private var emailField:some View {
-        TextField("Indirizzo email",text:$email).accessibilityIdentifier("frb.email")
-            .keyboardType(.emailAddress).textContentType(.username).autocorrectionDisabled().textInputAutocapitalization(.never)
-    }
-    private func action(_ title:String, disabled:Bool = false, perform:@escaping ()->Void) -> some View {
-        Button(action:perform) { Text(title).modifier(PrimaryAction()) }
-            .buttonStyle(SchoolPressStyle()).disabled(disabled).opacity(disabled ? 0.55:1)
-    }
-    private func changePage(_ next:Page) {
-        information = ""
-        if next != .school && !(page == .school && next == .create) { password=""; repeated="" }
-        withAnimation(reduce ? nil : FRBStyle.arrival) { page=next }
-    }
-    var body:some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:18) {
-                SchoolTitle(title:"Francesco Redi")
-                SchoolTricolor().frame(width:86,height:4).accessibilityHidden(true)
-                if !account.ready {
-                    ContentUnavailableView("Servizio non configurato",systemImage:"network.slash")
-                    Button("Riprova") { Task { await account.start() } }
-                } else if account.signedIn {
-                    authenticated
-                    Button("Disconnetti",systemImage:"rectangle.portrait.and.arrow.right") {
-                        account.run { await account.logout(); editing=false; changePage(.login) }
+            if !account.ready {
+                AccessPage(title: "Servizio non disponibile", detail: "Non è stato possibile avviare i servizi FRB.") {
+                    action("Riprova", symbol: "arrow.clockwise") {
+                        account.run { await account.start() }
                     }
-                } else { entry }
-                if !information.isEmpty { Text(information).font(.callout).accessibilityAddTraits(.isStaticText) }
-                if account.busy { ProgressView().frame(maxWidth:.infinity) }
+                }
+            } else if let reason = account.suspensionReason {
+                AccessPage(title: "Stato dell’account", detail: "Servizi scolastici FRB") {
+                    suspension(reason)
+                    refresh
+                    signOut
+                }
+            } else if account.signedIn {
+                authenticated
+            } else {
+                entry.id(page)
             }
-            .textFieldStyle(.roundedBorder)
-            .padding(22).frame(maxWidth:560).frame(maxWidth:.infinity)
         }
-        .background(FRBStyle.canvas).disabled(account.busy)
-        .onChange(of:account.signedIn) { _,_ in password=""; repeated=""; page = .login; information=""
-            email=""; resetLink=""; editing=false
+        .disabled(account.busy)
+        .accessibilityHidden(account.busy)
+        .overlay {
+            if account.busy { SchoolCover(message: activity) }
+        }
+        .onChange(of: account.busy) { _, working in if working { focus = nil } }
+        .onChange(of: account.signedIn) { _, _ in
+            password = ""; repeated = ""; page = .login; information = ""
+            email = ""; resetLink = ""; editing = false; resendAfter = .distantPast
         }
     }
-    @ViewBuilder private var entry:some View {
+
+    private var activity: String {
+        if signingOut { return "Disconnessione in corso…" }
+        if account.signedIn {
+            return account.verified ? "Verifica dell’account in corso…" : "Verifica dell’email in corso…"
+        }
+        switch page {
+        case .forgot: return "Invio del link in corso…"
+        case .reset: return "Aggiornamento della password…"
+        case .school: return "Creazione dell’account…"
+        default: return "Accesso in corso…"
+        }
+    }
+
+    private func changePage(_ next: Page) {
+        focus = nil
+        information = ""
+        resetLink = ""
+        if next != .school && !(page == .school && next == .create) { password = ""; repeated = "" }
+        withAnimation(reduce ? nil : FRBStyle.arrival) { page = next }
+    }
+
+    private func action(_ title: String, symbol: String = "arrow.right", disabled: Bool = false,
+                        perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 10) {
+                Text(title)
+                Image(systemName: symbol).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8).modifier(PrimaryAction())
+        }
+        .accessibilityLabel(title)
+        .buttonStyle(SchoolPressStyle()).disabled(disabled).opacity(disabled ? 0.58 : 1)
+    }
+
+    private func secondary(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Label(title, systemImage: symbol).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(FRBStyle.blue) }
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(FRBStyle.blue).accessibilityLabel(title).buttonStyle(SchoolPressStyle())
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if !information.isEmpty {
+            Label(information, systemImage: "checkmark.circle.fill")
+                .font(.callout).foregroundStyle(FRBStyle.success)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(FRBStyle.success.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    @ViewBuilder private var entry: some View {
         switch page {
         case .login:
-            ServiceBanner(symbol:"person.badge.key.fill",title:"Accedi a FRB",detail:"Usa il tuo account scolastico FRB. Gmail resta separato.")
-            emailField
-            PasswordField(label:"Password",text:$password)
-            action("Accedi",disabled:address.isEmpty || password.isEmpty) {
-                account.run { try await account.login(address,password,create:false) }
+            AccessPage(title: "Accedi a FRB", detail: "Usa il tuo account FRB. L’accesso a Gmail è separato.") {
+                if account.sessionInterrupted {
+                    Label("Sessione interrotta. Accedi di nuovo per verificare lo stato del tuo account.",
+                          systemImage: "lock.circle.fill")
+                        .font(.callout).foregroundStyle(FRBStyle.heading)
+                        .padding(12).background(FRBStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                }
+                feedback
+                emailField
+                AccessField(title: "Password", symbol: "lock", focused: focus == .password) {
+                    PasswordField(label: "Password", text: $password)
+                        .focused($focus, equals: .password).submitLabel(.go).onSubmit { signIn() }
+                }
+                Button("Password dimenticata?") { changePage(.forgot) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                action("Accedi", disabled: !emailValid || password.isEmpty, perform: signIn)
+                Divider()
+                secondary("Crea account", symbol: "person.badge.plus") { changePage(.create) }
+                    .accessibilityIdentifier("frb.create")
             }
-            Button("Password dimenticata?") { changePage(.forgot) }
-            Divider()
-            Button("Crea account",systemImage:"person.badge.plus") { changePage(.create) }.accessibilityIdentifier("frb.create")
         case .create:
-            ServiceBanner(symbol:"person.text.rectangle",title:"I tuoi dati",detail:"Passaggio 1 di 2 · Identità e accesso")
-            names
-            emailField
-            newPassword
-            action("Continua",disabled:!matches || !LocalAccount.validEmail(address) || account.draft.first.isEmpty || account.draft.last.isEmpty) {
-                changePage(.school)
+            AccessPage(title: "Crea account", detail: "Inserisci i tuoi dati e scegli una password per FRB.",
+                       step: 1, back: { account.draft = RegistrationData(); changePage(.login) }) {
+                names
+                emailField
+                newPassword
+                action("Continua", disabled: !matches || !emailValid || !account.draft.validNames) {
+                    changePage(.school)
+                }
             }
-            Button("Torna ad Accedi") { account.draft=RegistrationData(); changePage(.login) }
         case .school:
-            ServiceBanner(symbol:"building.columns",title:"La tua scuola",detail:"Passaggio 2 di 2 · Scegli il ruolo e completa i dati.")
-            schoolFields
-            action("Crea account",disabled:!account.draft.valid || !matches) {
-                account.run { try await account.login(address,password,create:true) }
+            AccessPage(title: "La tua scuola", detail: "Scegli il tuo ruolo e completa i dati scolastici.",
+                       step: 2, backTitle: "Indietro", back: { changePage(.create) }) {
+                schoolFields
+                action("Crea account", symbol: "person.badge.plus", disabled: !account.draft.valid || !matches || !emailValid) {
+                    account.run { try await account.login(address, password, create: true) }
+                }
             }
-            Button("Indietro") { changePage(.create) }
         case .forgot:
-            ServiceBanner(symbol:"envelope",title:"Password dimenticata",detail:"Ricevi il link personale per scegliere una nuova password.")
-            emailField
-            action("Invia link",disabled:!LocalAccount.validEmail(address)) {
-                account.run {
-                    guard !CloudSettings.formTest else { return }
-                    try await Auth.auth().sendPasswordReset(withEmail:address)
-                    changePage(.reset)
-                    information="Se l’account esiste, controlla la posta e lo spam."
-                }
+            AccessPage(title: "Password dimenticata", detail: "Riceverai un link per scegliere una nuova password.",
+                       back: { changePage(.login) }) {
+                emailField
+                action("Invia link", symbol: "paperplane", disabled: !emailValid, perform: sendLink)
+                Divider()
+                secondary("Ho già il link", symbol: "link") { changePage(.reset) }
             }
-            Button("Ho già il link") { changePage(.reset) }
-            Button("Torna ad Accedi") { changePage(.login) }
         case .reset:
-            ServiceBanner(symbol:"key.fill",title:"Reimposta password",detail:"Incolla il link di Firebase oppure aprilo nel browser.")
-            TextField("Link ricevuto per email",text:$resetLink).autocorrectionDisabled().textInputAutocapitalization(.never)
-            newPassword
-            action("Salva la nuova password",disabled:!matches || resetLink.isEmpty) {
-                account.run {
-                    guard !CloudSettings.formTest, let items=URLComponents(string:resetLink)?.queryItems,
-                          items.contains(where:{$0.name=="mode" && $0.value=="resetPassword"}),
-                          let code=items.first(where:{$0.name=="oobCode"})?.value else { throw FRBError("Link non valido.") }
-                    _ = try await Auth.auth().verifyPasswordResetCode(code)
-                    try await Auth.auth().confirmPasswordReset(withCode:code,newPassword:password)
-                    resetLink=""
-                    changePage(.login)
-                    information="Password aggiornata. Accedi con le nuove credenziali."
+            AccessPage(title: "Reimposta password", detail: "Incolla qui il link ricevuto per email oppure aprilo nel browser.",
+                       back: { changePage(.login) }) {
+                feedback
+                AccessField(title: "Link ricevuto per email", symbol: "link", focused: focus == .link,
+                            problem: resetLink.isEmpty || RecoveryLink.code(in: resetLink) != nil ? nil : "Incolla il link completo per reimpostare la password.") {
+                    TextField("Link ricevuto per email", text: $resetLink, prompt: Text("https://…"))
+                        .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .privacySensitive().focused($focus, equals: .link).submitLabel(.next)
+                        .onSubmit { focus = .password }
                 }
+                newPassword
+                action("Salva la nuova password", symbol: "checkmark", disabled: !matches || RecoveryLink.code(in: resetLink) == nil,
+                       perform: resetPassword)
+                Button("Richiedi un altro link") { changePage(.forgot) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            Button("Torna ad Accedi") { resetLink=""; changePage(.login) }
         }
     }
-    @ViewBuilder private var authenticated:some View {
-        if !account.verified {
-            ServiceBanner(symbol:"envelope.badge",title:"Verifica la tua email",detail:account.address)
-            Text("Apri il link ricevuto e torna qui per completare la registrazione.")
-            action("Ho verificato l’email") { account.run { try await account.verify() } }
-            Button("Invia un altro link") {
-                account.run {
-                    guard Date.now >= resendAfter else { throw FRBError("Attendi un minuto prima di chiedere un altro link.") }
-                    try await Auth.auth().currentUser?.sendEmailVerification()
-                    resendAfter = .now.addingTimeInterval(60)
-                    information="Nuovo link inviato."
+
+    private func signIn() {
+        guard emailValid, !password.isEmpty else { return }
+        account.run { try await account.login(address, password, create: false) }
+    }
+
+    private func sendLink() {
+        guard emailValid else { return }
+        account.run {
+            guard !CloudSettings.formTest else { return }
+            try await Auth.auth().sendPasswordReset(withEmail: address)
+            changePage(.reset)
+            information = "Se l’account esiste, troverai un link nella posta in arrivo. Controlla anche lo spam."
+        }
+    }
+
+    private func resetPassword() {
+        guard matches, let code = RecoveryLink.code(in: resetLink) else { return }
+        account.run {
+            guard !CloudSettings.formTest else { return }
+            do {
+                _ = try await Auth.auth().verifyPasswordResetCode(code)
+                try await Auth.auth().confirmPasswordReset(withCode: code, newPassword: password)
+            } catch {
+                throw FRBError("Non è stato possibile aggiornare la password. Controlla la connessione o richiedi un nuovo link se è scaduto.")
+            }
+            changePage(.login)
+            information = "Password aggiornata. Accedi con la nuova password."
+        }
+    }
+
+    private var emailField: some View {
+        AccessField(title: "Indirizzo email", symbol: "envelope", focused: focus == .email,
+                    problem: email.isEmpty || emailValid || focus == .email ? nil : "Inserisci un indirizzo email valido.") {
+            TextField("Indirizzo email", text: $email, prompt: Text("nome@esempio.it"))
+                .accessibilityIdentifier("frb.email")
+                .keyboardType(.emailAddress).textContentType(.username)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .focused($focus, equals: .email).submitLabel(page == .forgot ? .send : .next)
+                .onSubmit { if page == .forgot { sendLink() } else { focus = .password } }
+        }
+    }
+
+    private var newPassword: some View {
+        let rules = PasswordRequirements(password)
+        return VStack(alignment: .leading, spacing: 12) {
+            AccessField(title: "Nuova password", symbol: "lock", focused: focus == .password) {
+                PasswordField(label: "Nuova password", text: $password, new: true)
+                    .focused($focus, equals: .password).submitLabel(.next)
+                    .onSubmit { focus = .repeated }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                requirement(password.count > 4096 ? "Massimo 4096 caratteri" : "Almeno 12 caratteri", rules.length)
+                requirement("Una maiuscola e una minuscola", rules.uppercase && rules.lowercase)
+                requirement("Un numero", rules.digit)
+            }
+            AccessField(title: "Conferma password", symbol: "lock", focused: focus == .repeated,
+                        problem: repeated.isEmpty || password == repeated ? nil : "Le password non coincidono.") {
+                PasswordField(label: "Conferma password", text: $repeated, new: true)
+                    .focused($focus, equals: .repeated).submitLabel(.done).onSubmit { focus = nil }
+            }
+        }
+    }
+
+    private func requirement(_ title: String, _ met: Bool) -> some View {
+        Label(title, systemImage: met ? "checkmark.circle.fill" : "circle")
+            .font(.footnote).foregroundStyle(met ? FRBStyle.success : FRBStyle.heading)
+            .accessibilityValue(met ? "Requisito soddisfatto" : "Da completare")
+    }
+
+    @ViewBuilder private var authenticated: some View {
+        switch stage {
+        case .verify:
+            AccessPage(title: "Verifica la tua email", detail: "Apri il link ricevuto e poi torna in FRB.") {
+                Label(account.address, systemImage: "envelope").font(.headline)
+                feedback
+                action("Ho verificato l’email", symbol: "checkmark") {
+                    account.run { try await account.verify() }
                 }
+                secondary("Invia un altro link", symbol: "paperplane") {
+                    account.run {
+                        guard Date.now >= resendAfter else { throw FRBError("Attendi un minuto prima di chiedere un altro link.") }
+                        try await Auth.auth().currentUser?.sendEmailVerification()
+                        resendAfter = .now.addingTimeInterval(60)
+                        information = "Nuovo link inviato."
+                    }
+                }
+                signOut
             }
-        } else if account.migration {
-            ServiceBanner(symbol:"externaldrive.badge.person.crop",title:"Archivio su questo dispositivo",detail:account.address)
-            Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. Non verranno caricati su Firebase. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
-            action("Collega il mio archivio") { account.run { try await account.chooseArchive(true) } }
-            Button("Inizia con un archivio separato") { account.run { try await account.chooseArchive(false) } }
-        } else if account.status?.paused == true {
-            ServiceBanner(symbol:"wrench.and.screwdriver",title:account.status?.portal?.heading ?? "Manutenzione",
-                          detail:account.status?.portal?.message ?? "Il servizio è temporaneamente sospeso.")
-            if let options = account.status?.portal {
-                if !options.restricted.isEmpty { Text(options.restricted) }
-                if options.end > 0 { Text(Date(timeIntervalSince1970:Double(options.end)/1000),format:.dateTime) }
+        case .migration:
+            AccessPage(title: "Archivio sul dispositivo", detail: account.address) {
+                Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. Non verranno caricati su Firebase. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
+                action("Collega il mio archivio") { account.run { try await account.chooseArchive(true) } }
+                secondary("Inizia con un archivio separato", symbol: "folder.badge.plus") {
+                    account.run { try await account.chooseArchive(false) }
+                }
+                signOut
             }
-            refresh
-        } else if account.status == nil || account.user?.state == "active" {
-            ServiceBanner(symbol:"network",title:"Controllo dell’account",detail:"Serve una connessione per verificare l’accesso.")
-            refresh
-        } else if account.user == nil || editing {
-            ServiceBanner(symbol:"doc.text",title:"Completa la registrazione",detail:account.address)
-            names
-            schoolFields
-            let unavailable = account.status?.portal?.allows(account.draft.role) == false || account.status?.readOnly == true
-            if unavailable { Text("Registrazioni temporaneamente sospese per questo ruolo.") }
-            action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",disabled:!account.draft.valid || unavailable) {
-                account.run { try await account.change("apply",account.draft.payload); editing=false }
+        case .maintenance:
+            AccessPage(title: account.status?.portal?.heading ?? "Manutenzione",
+                       detail: account.status?.portal?.message ?? "Il servizio è temporaneamente indisponibile.") {
+                if let options = account.status?.portal {
+                    if !options.restricted.isEmpty { Text(options.restricted) }
+                    if options.end > 0 { Text(Date(timeIntervalSince1970: Double(options.end) / 1000), format: .dateTime) }
+                }
+                refresh
+                signOut
             }
-        } else if let user = account.user {
-            ServiceBanner(symbol:"person.badge.clock",title:user.label,detail:user.name + " · " + user.displayRole.label)
-            Text(user.email)
+        case .retry:
+            AccessPage(title: "Verifica dell’accesso", detail: "Controlla la connessione e riprova per aprire il tuo profilo.") {
+                refresh
+                signOut
+            }
+        case .complete:
+            AccessPage(title: "Completa la registrazione", detail: account.address) {
+                names
+                schoolFields
+                let unavailable = account.status?.portal?.allows(account.draft.role) == false || account.status?.readOnly == true
+                if unavailable { Text("Registrazioni temporaneamente sospese per questo ruolo.") }
+                action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",
+                       disabled: !account.draft.valid || unavailable) {
+                    account.run { try await account.change("apply", account.draft.payload); editing = false }
+                }
+                signOut
+            }
+        case .suspended, .profile:
+            if let user = account.user { profile(user) }
+        }
+    }
+
+    @ViewBuilder private func suspension(_ reason: String) -> some View {
+        SuspensionBanner(reason: reason)
+        Text("Per chiarimenti contatta l’amministratore FRB. Dopo la riattivazione aggiorna lo stato e accedi di nuovo.")
+            .font(.callout)
+    }
+
+    private func profile(_ user: SchoolUser) -> some View {
+        let suspended = user.state == "suspended"
+        return AccessPage(title: suspended ? "Stato dell’account" : user.label,
+                          detail: user.name + " · " + user.displayRole.label) {
+            if suspended {
+                suspension(user.reason)
+            } else if !user.reason.isEmpty {
+                Text(user.reason)
+            }
+            Label(user.email, systemImage: "envelope").font(.callout)
             if CloudSettings.emulator {
                 Text("UID di prova").font(.caption).foregroundStyle(.secondary)
                 Text(user.id).font(.footnote.monospaced()).textSelection(.enabled)
             }
-            if !user.section.isEmpty { Text([user.site,user.section,user.track].joined(separator:" · ")) }
-            if !user.reason.isEmpty { Text(user.reason) }
-            if ["correction","rejected"].contains(user.state) {
-                action("Correggi e reinvia") { account.draft.load(user); editing=true }
-            }
-            if user.state == "deleted" || user.state == "suspended" {
-                NavigationLink("Gestisci account") { AccountControls() }
-            } else {
-                NavigationLink("Notifiche (\(account.unread))") { SchoolInbox() }
-                NavigationLink("Gestisci account") { AccountControls() }
-                Link("Circolari pubbliche",destination:URL(string:"https://www.isfrancescoredi.edu.it/circolare/")!)
+            if !user.section.isEmpty { Text([user.site, user.section, user.track].joined(separator: " · ")) }
+            if ["correction", "rejected"].contains(user.state) {
+                action("Correggi e reinvia") { account.draft.load(user); editing = true }
             }
             refresh
+            if user.state != "deleted" && !suspended {
+                NavigationLink("Notifiche (\(account.unread))") { SchoolInbox() }
+                Link("Circolari pubbliche", destination: URL(string: "https://www.isfrancescoredi.edu.it/circolare/")!)
+            }
+            NavigationLink { AccountControls() } label: {
+                Label("Gestisci account", systemImage: "person.crop.circle").frame(minHeight: 44)
+            }
+            signOut
         }
     }
-    private var refresh:some View {
-        Button("Aggiorna stato",systemImage:"arrow.clockwise") { account.run { try await account.refresh() } }
+
+    private var refresh: some View {
+        action("Aggiorna stato", symbol: "arrow.clockwise") { account.run { try await account.refresh() } }
     }
-    private var names:some View {
-        Group {
-            TextField("Nome",text:$account.draft.first).textContentType(.givenName)
-            TextField("Cognome",text:$account.draft.last).textContentType(.familyName)
+
+    private var signOut: some View {
+        Button("Disconnetti", systemImage: "rectangle.portrait.and.arrow.right") {
+            account.run {
+                signingOut = true
+                defer { signingOut = false }
+                await account.logout()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+
+    private func name(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
+        let invalid = !text.wrappedValue.isEmpty && !RegistrationData.validName(text.wrappedValue)
+        return AccessField(title: title, symbol: "person", focused: focus == field,
+                           problem: invalid ? "Inserisci da 1 a 80 caratteri." : nil) {
+            TextField(title, text: text)
+                .textContentType(field == .first ? .givenName : .familyName)
+                .textInputAutocapitalization(.words).autocorrectionDisabled()
+                .focused($focus, equals: field)
+                .submitLabel(field == .last && account.signedIn ? .done : .next)
+                .onSubmit { focus = field == .first ? .last : account.signedIn ? nil : .email }
         }
     }
-    private var schoolFields:some View {
-        VStack(alignment:.leading,spacing:16) {
-            Picker("Ruolo richiesto",selection:$account.draft.role) {
-                ForEach(SchoolRole.publicChoices,id:\.self) { Text($0.label).tag($0) }
-            }.pickerStyle(.inline)
+
+    @ViewBuilder private var names: some View {
+        name("Nome", $account.draft.first, .first)
+        name("Cognome", $account.draft.last, .last)
+    }
+
+    private var schoolFields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            rolePicker
+            selection("Sede", symbol: "mappin.and.ellipse", value: $account.draft.site,
+                      placeholder: account.draft.role == .teacher ? "Facoltativa" : "Scegli una sede",
+                      options: SchoolSite.allCases.map(\.rawValue))
+            if account.draft.role != .teacher {
+                AccessField(title: "Classe", symbol: "person.3", focused: focus == .section,
+                            problem: account.draft.section.isEmpty || account.draft.validSection || focus == .section
+                                ? nil : "Indica l’anno e la sezione, ad esempio 3C.") {
+                    TextField("Classe", text: $account.draft.section, prompt: Text("Es. 3C"))
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .focused($focus, equals: .section).submitLabel(.done).onSubmit { focus = nil }
+                }
+                selection("Indirizzo di studi", symbol: "book.closed", value: $account.draft.track,
+                          placeholder: "Scegli indirizzo", options: StudyTrack.allCases.map(\.rawValue))
+            }
+            Divider()
+            NavigationLink { PrivacyNotice() } label: {
+                Label("Leggi l’informativa", systemImage: "doc.text").frame(minHeight: 44)
+            }
+            Toggle("Ho letto l’informativa sulla privacy", isOn: $account.draft.accepted)
+                .font(.callout).tint(FRBStyle.action)
+        }
+    }
+
+    private var rolePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Ruolo richiesto").font(.headline).foregroundStyle(FRBStyle.heading)
+            ForEach(SchoolRole.publicChoices, id: \.self) { role in
+                let selected = account.draft.role == role
+                Button {
+                    focus = nil
+                    account.draft.role = role
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(FRBStyle.blue).accessibilityHidden(true)
+                        Text(role.label).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(FRBStyle.heading)
+                    .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 48)
+                    .background(FRBStyle.blue.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? FRBStyle.blue : FRBStyle.line) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SchoolPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+            }
             Text(account.draft.role == .student
-                 ? "Dopo la verifica dell’email puoi accedere subito come studente."
+                 ? "Puoi accedere subito dopo la verifica dell’email."
                  : "Dopo la verifica dell’email il ruolo richiede l’approvazione dell’amministratore.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Picker("Sede",selection:$account.draft.site) {
-                Text(account.draft.role == .teacher ? "Facoltativa" : "Scegli una sede").tag("")
-                ForEach(SchoolSite.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
-            }
-            if account.draft.role != .teacher {
-                TextField("Classe, ad esempio 3C",text:$account.draft.section).textInputAutocapitalization(.characters)
-                Picker("Indirizzo di studi",selection:$account.draft.track) {
-                    Text("Scegli indirizzo").tag("")
-                    ForEach(StudyTrack.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
+        }
+    }
+
+    private func selection(_ title: String, symbol: String, value: Binding<String>,
+                           placeholder: String, options: [String]) -> some View {
+        AccessField(title: title, symbol: symbol) {
+            Menu {
+                Picker(title, selection: value) {
+                    Text(placeholder).tag("")
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
                 }
+            } label: {
+                HStack {
+                    Text(value.wrappedValue.isEmpty ? placeholder : value.wrappedValue).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.footnote)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            NavigationLink("Leggi l’informativa") { PrivacyNotice() }
-            Toggle("Ho letto l’informativa sulla privacy",isOn:$account.draft.accepted)
+            .accessibilityLabel(title).accessibilityValue(value.wrappedValue.isEmpty ? placeholder : value.wrappedValue)
         }
     }
 }
+
+private struct SuspensionBanner: View {
+    let reason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Account sospeso", systemImage: "pause.circle.fill")
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("frb.suspension")
+            Text("L’accesso ai servizi FRB è temporaneamente bloccato.")
+            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Divider().overlay(.white.opacity(0.5))
+                Text("Motivo della sospensione").font(.subheadline.bold())
+                Text(reason).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .foregroundStyle(.white).padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 0.68, green: 0.08, blue: 0.15), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+#if DEBUG
+#Preview("Accesso") {
+    let account: CloudAccount = {
+        let value = CloudAccount()
+        value.ready = true
+        return value
+    }()
+    NavigationStack { CloudAccess(account: account) }
+}
+
+#Preview("Connessione") { SchoolCover(message: "Verifica dell’accesso in corso…") }
+
+#Preview("Sospensione") {
+    AccessPage(title: "Stato dell’account", detail: "Studente") {
+        SuspensionBanner(reason: "Contatta l’amministratore per verificare i dati della classe.")
+    }.preferredColorScheme(.dark)
+}
+#endif
 
 struct AccountControls:View {
     @ObservedObject private var account = CloudAccount.shared

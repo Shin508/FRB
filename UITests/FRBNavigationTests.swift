@@ -9,6 +9,9 @@ final class FRBNavigationTests:XCTestCase {
         // la navigazione locale se la schermata di partenza è ancora attiva.
         func navigate(_ title:String, to destination:XCUIElement) -> Bool {
             let button = app.buttons[title]
+            if button.waitForExistence(timeout: 8), button.frame.maxY > app.frame.maxY - 20, !button.isHittable {
+                app.swipeUp()
+            }
             guard button.wait(for:\.isHittable, toEqual:true, timeout:15) else {
                 XCTFail("Pulsante non raggiungibile: \(title)")
                 return false
@@ -22,9 +25,12 @@ final class FRBNavigationTests:XCTestCase {
             }
             return true
         }
+        XCTAssertTrue(app.textFields["frb.email"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Accedi"].isEnabled)
         guard navigate("Password dimenticata?", to:app.buttons["Ho già il link"]),
               navigate("Ho già il link", to:app.buttons["Salva la nuova password"]) else { return }
         XCTAssertFalse(app.buttons["Salva la nuova password"].isEnabled)
+        XCTAssertTrue(app.buttons["Richiedi un altro link"].waitForExistence(timeout: 8))
         guard navigate("Torna ad Accedi", to:app.buttons["frb.create"]),
               navigate("frb.create", to:app.textFields["Nome"]) else { return }
         XCTAssertTrue(app.buttons["Continua"].waitForExistence(timeout:8))

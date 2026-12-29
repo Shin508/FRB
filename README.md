@@ -1,5 +1,7 @@
 # FRB per iPhone e iPad
 
+Il ramo di lavoro e di pubblicazione dell’app e dei widget è [`frb-app`](https://github.com/Shin508/FRB/tree/frb-app). Raccogli le modifiche in un solo push finale su `origin/frb-app`. Attendi la conclusione di entrambi i job iOS per lo stesso commit e recupera **FRB-da-firmare** da [GitHub Actions per frb-app](https://github.com/Shin508/FRB/actions/workflows/ios.yml?query=branch%3Afrb-app).
+
 FRB include l’indice delle circolari pubblicate nell’archivio della scuola e lo aggiorna tramite HTTPS. La ricerca per numero e titolo copre tutte le pagine. Ogni pagina mostra fino a 20 risultati. Aprendo una voce, l’app recupera testo e allegati dal sito ufficiale.
 
 Progetto SwiftUI per iOS 17 e successivi. Le cinque schede principali usano una barra compatta traslucida con il logo della scuola. Se lo spazio è ridotto, la barra dà priorità al titolo e ai comandi.
@@ -20,7 +22,7 @@ Riferimenti per la verifica con l’istituto — [GDPR, in particolare artt. 2, 
 
 ## Stato della consegna
 
-Il pacchetto contiene un progetto Xcode apribile, sette widget, le suite XCTest e XCUITest, il backend Python, la configurazione di esportazione e un workflow macOS che si avvia su push al ramo principale o manualmente. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions) compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
+Il pacchetto contiene un progetto Xcode, sette widget, le suite XCTest e XCUITest, il backend Python e la configurazione di esportazione. Il workflow [Test e compilazione iOS](https://github.com/Shin508/FRB/actions/workflows/ios.yml?query=branch%3Afrb-app) parte sui push dell’app a `frb-app`, compila la Release per dispositivo e verifica l’app sui simulatori. L’IPA richiede una firma per l’installazione. Le prove su dispositivi fisici e le misure delle prestazioni restano separate.
 
 ### Verifiche eseguite il 6 dicembre 2026
 
@@ -75,7 +77,8 @@ La distribuzione privata usa direttamente Firebase Authentication email/password
 - Dopo la verifica lo studente entra subito. Il plesso e la classe indicati nel modulo personalizzano il profilo. Solo una classe convalidata dall'amministratore abilita la relativa bacheca riservata. I rappresentanti richiedono una classe, i docenti possono richiedere senza classe. In caso di chiusura prima della conferma accedere di nuovo e ricompilare i dati mancanti.
 - Da Scuola → Amministrazione si esaminano richieste e utenti. Per disabilitazione o eliminazione Auth di terzi serve la console Firebase. I dati scolastici sul dispositivo sono separati per UID. Non disinstallare una versione con dati locali prima della migrazione.
 - Il [portale del proprietario](admin-web/README.md) condivide il database dell’app. Dalla build 9 la prima configurazione salvata sul portale abilita in Scuola le informazioni, le comunicazioni e l’assistenza configurate. Oggi può mostrare un banner e un avviso urgente. Le notifiche a dispositivo chiuso restano separate.
-- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 9 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
+- La verifica della connessione usa lo sfondo FRB. In **Password dimenticata?** richiedi il link oppure seleziona **Ho già il link**. **Crea account** separa i dati personali dalla scelta del ruolo e della scuola. In caso di sospensione dal portale aggiornato o dalla build 10, il motivo compare nel riquadro rosso senza ripetere il login. Dopo la riattivazione usa **Aggiorna stato** e accedi nuovamente se la sessione è stata revocata.
+- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 10 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
 - La CI genera lo ZIP pubblico privo dei parametri Firebase privati. Per la copia da rifirmare salvare il plist client in Config/GoogleService-Info.plist e usare `python scripts/host_ipa.py PERCORSO_ZIP SHA256_GITHUB` con il digest della build verificata. Output separato in build/FRB-privata. Su Mac è possibile generare Config/Accounts.xcconfig con `python3 scripts/accounts-config.py`. Non pubblicare configurazione o copia personalizzata. Mantenere bundle e App Group su entrambi i target. Il pacchetto da rifirmare non abilita FCM o App Attest.
 - Per ripetere i test usare Node 22+, Java 25 e gli emulatori. Il progetto demo-frb rimane isolato. Per la prova su simulatore iOS vedere il job test in .github/workflows/ios.yml. La stessa build Debug accetta -FRBEmulators. La copia Release usa esclusivamente Firebase per gli account.
 

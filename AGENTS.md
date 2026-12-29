@@ -1,5 +1,16 @@
 # FRB e Obsidian
 
+## Ramo dell’app iOS
+
+Per tutti i lavori sull’app iPhone, iPad e widget usa **`frb-app`** in
+`Shin508/FRB`. Controlla il ramo prima di iniziare. Per ogni consegna
+autorizzata fai un solo push finale su `origin/frb-app` e attendi
+**Test e compilazione iOS** per quel commit. Verifica sia i test sia
+`build_ipa` e indica l’IPA corrispondente. Non inviare modifiche dell’app a
+`main` o al ramo del portale e non avviare compilazioni duplicate.
+
+## Mappa del progetto
+
 Il progetto ha un vault Obsidian **FRB**. Su Windows si trova in
 `%USERPROFILE%\Desktop\Obsidian\FRB\FRB`. La mappa parte da
 `Mappa FRB/Indice.md` e comprende `Mappa FRB/Francesco Redi.canvas`.
