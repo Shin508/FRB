@@ -10,6 +10,7 @@ __pycache__/
 xcuserdata/
 .DS_Store
 GoogleService-Info*.plist
+FRBClient.plist
 Config/Accounts.xcconfig
 *firebase-adminsdk*.json
 service-account*.json

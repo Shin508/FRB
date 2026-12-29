@@ -1,6 +1,6 @@
 # FRB su Firebase Spark
 
-## Portale web e app 2.1 build 10
+## Portale web e app 2.1 build 11
 
 Per le modifiche e i push dell’app usa [frb-app](https://github.com/Shin508/FRB/tree/frb-app). Prima di aggiornare gli strumenti di amministrazione distribuisci le regole del ramo dopo backup e collaudo con gli emulatori.
 
@@ -13,7 +13,11 @@ Il [portale](../admin-web/README.md) usa lo stesso progetto, lo stesso database 
 | dispatch e bulletins | Metadati per destinatario e contenuto separato. Il server verifica il destinatario e l’intervallo al momento di leggere il testo. In Scuola si consultano i messaggi, in Oggi il primo urgente se il controllo è attivo. |
 | tickets, replies e privateNotes | L’utente attivo invia una richiesta propria. Il proprietario aggiorna lo stato e risponde con registro nello stesso commit. Le note sono riservate al proprietario. Esportazione e cancellazione personali comprendono richieste e risposte. Rivedere a parte note, registro e backup. |
 
-Distribuire prima gli indici nuovi e attenderne la disponibilità. Verificare regole, backup privato e build prima di aggiornare le sole regole. Installare la build 10 prima di salvare la prima configurazione. Il passaggio dal worker descritto più sotto è storico. Un ritorno alla versione senza portale usa la base `ba59c95`, previa verifica dei dati successivi, e mantiene spento il worker.
+Distribuire prima gli indici nuovi e attenderne la disponibilità. Verificare regole, backup privato e build prima di aggiornare le sole regole. Installare la build 11 prima di salvare la prima configurazione. Il passaggio dal worker descritto più sotto è storico. Un ritorno alla versione senza portale usa la base `ba59c95`, previa verifica dei dati successivi, e mantiene spento il worker.
+
+## Configurazione dopo la rifirma
+
+La build 11 privata contiene i tre parametri client in Info.plist e in FRBClient.plist, solo nell’app. Se la rifirma modifica il primo file, FRB può usare il secondo per intero. Lo ZIP pubblico non contiene i parametri. Se il dispositivo era già associato e manca una configurazione valida, la schermata **Configurazione FRB incompleta** indica di aggiornare con l’IPA privata, prima di qualsiasi richiesta di rete. Conservare i dati sul dispositivo e usare la stessa identità di firma. La verifica della sessione e del profilo resta obbligatoria.
 
 ## Matrice prima della migrazione
 
@@ -93,7 +97,7 @@ Riprodurre con `python scripts/spark-cost.py`. Ogni cella indica letture / scrit
 
 Il database esistente usa le regole dirette. Dopo il confronto con la copia privata, la coda risultava vuota e i dati e i permessi del proprietario risultavano invariati. Sono pronti i tre indici composti. Il worker è stato fermato e la sua attività disabilitata. FRB-Host.cmd informa della dismissione, il punto di ingresso Python accetta soltanto l’arresto e il vecchio processo Node rifiuta il progetto reale prima di inizializzare Admin SDK. La definizione dell’attività e l’identità tecnica sono conservate per il ripristino controllato.
 
-La migrazione iniziale usava la build 8. Per il portale usare la copia privata FRB 2.1 build 10. Rifirmare entrambi i target e aggiornare senza disinstallare. Controllare sul dispositivo la sessione del proprietario, la visibilità di Scuola → Amministrazione, l’apertura di directory e registro, la continuità dell’archivio e la lettura del widget. Ripetere su rete mobile con il PC spento. Un cambio di firma può modificare i permessi sul gruppo o sul Portachiavi. Le regole chiudono l’accesso tramite la vecchia coda.
+La migrazione iniziale usava la build 8. Per il portale usare la copia privata FRB 2.1 build 11. Rifirmare entrambi i target e aggiornare senza disinstallare. Controllare sul dispositivo la sessione del proprietario, la visibilità di Scuola → Amministrazione, l’apertura di directory e registro, la continuità dell’archivio e la lettura del widget. Ripetere su rete mobile con il PC spento. Un cambio di firma può modificare i permessi sul gruppo o sul Portachiavi. Le regole chiudono l’accesso tramite la vecchia coda.
 
 ## Manutenzione, backup e ritorno alla versione precedente
 

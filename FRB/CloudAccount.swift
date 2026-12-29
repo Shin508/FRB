@@ -12,6 +12,29 @@ import UserNotifications
 import BackgroundTasks
 
 enum CloudSettings {
+    struct Client: Codable, Equatable {
+        let appID, sender, key: String
+
+        var valid: Bool {
+            sender.range(of: "^[0-9]+$", options: .regularExpression) != nil &&
+            appID.range(of: "^1:" + sender + ":ios:[A-Za-z0-9_-]+$", options: .regularExpression) != nil &&
+            key.range(of: "^A[A-Za-z0-9_-]{38}$", options: .regularExpression) != nil
+        }
+
+        // Una rifirma può riscrivere Info.plist. Non mescolare campi di due configurazioni.
+        func resolved(backup: Data?) throws -> Client {
+            if valid { return self }
+            if let backup, let copy = try? PropertyListDecoder().decode(Client.self, from: backup), copy.valid {
+                return copy
+            }
+            throw FRBError(CloudSettings.configurationMessage)
+        }
+    }
+
+    static let configurationMessage = "Questa copia di FRB non contiene una configurazione valida per gli account. Aggiorna l’app con l’IPA privata senza disinstallarla."
+    private static let backupURL = Bundle.main.url(forResource: "FRBClient", withExtension: "plist")
+    private static let bundled = Client(appID: setting("FRBFirebaseAppID"),
+                                        sender: setting("FRBFirebaseSender"), key: setting("FRBFirebaseKey"))
     static func setting(_ name: String) -> String {
         Bundle.main.object(forInfoDictionaryKey: name) as? String ?? ""
     }
@@ -29,7 +52,8 @@ enum CloudSettings {
         false
         #endif
     }()
-    static let enabled = emulator || formTest || !setting("FRBFirebaseAppID").isEmpty ||
+    static let enabled = emulator || formTest || backupURL != nil ||
+        !bundled.appID.isEmpty || !bundled.sender.isEmpty || !bundled.key.isEmpty ||
         UserDefaults.standard.bool(forKey:"frb.accountBound")
     static let attest = !emulator && setting("FRBAttest") == "YES"
     static let messaging = !emulator && setting("FRBMessaging") == "YES"
@@ -42,18 +66,19 @@ enum CloudSettings {
         #endif
         if formTest { return }
         if FirebaseApp.app() != nil { return }
-        let appID = emulator ? "1:1234567890:ios:0123456789abcdef" : setting("FRBFirebaseAppID")
-        let sender = emulator ? "1234567890" : setting("FRBFirebaseSender")
         // Firebase Installations validates the shape even with Auth and Firestore on loopback.
-        let key = emulator ? "A" + String(repeating:"0",count:38) : setting("FRBFirebaseKey")
-        guard !sender.isEmpty, appID.hasPrefix("1:" + sender + ":ios:"),
-              key.range(of:"^A[A-Za-z0-9_-]{38}$",options:.regularExpression) != nil else {
-            throw FRBError("Controlla la configurazione Firebase di questa versione.")
+        let client: Client
+        if emulator {
+            client = Client(appID: "1:1234567890:ios:0123456789abcdef", sender: "1234567890",
+                            key: "A" + String(repeating: "0", count: 38))
+        } else {
+            let backup = backupURL.flatMap { try? Data(contentsOf: $0) }
+            client = try bundled.resolved(backup: backup)
         }
         // Do not let the SDK choose a debug provider on its own.
         AppCheck.setAppCheckProviderFactory(!emulator && attest ? FRBAttestation() : nil)
-        let options = FirebaseOptions(googleAppID:appID, gcmSenderID:sender)
-        options.apiKey = key
+        let options = FirebaseOptions(googleAppID:client.appID, gcmSenderID:client.sender)
+        options.apiKey = client.key
         options.projectID = emulator ? "demo-frb" : "frb-francesco-redi"
         FirebaseApp.configure(options:options)
         let db = Firestore.firestore()
@@ -298,7 +323,10 @@ struct PasswordRequirements {
             signedIn = true
             verified = identity.isEmailVerified
             if verified { try await refresh() }
-        } catch { failure(error) }
+        } catch {
+            // Before SDK startup CloudAccess shows the installation instructions inline.
+            if ready { failure(error) }
+        }
     }
     func login(_ email:String,_ password:String,create:Bool) async throws {
         guard ready, !CloudSettings.formTest else { throw FRBError("Accesso non disponibile in questa configurazione.") }
@@ -610,6 +638,10 @@ struct PasswordRequirements {
 
     func failure(_ problem:Error) {
         if problem is CancellationError { return }
+        if let local = problem as? FRBError {
+            error = local.message
+            return
+        }
         let code = problem as NSError
         if code.domain.lowercased().contains("firestore") && [7,16].contains(code.code) ||
            code.domain == "FIRAuthErrorDomain" && [17005,17011,17017,17021].contains(code.code) {
@@ -618,6 +650,12 @@ struct PasswordRequirements {
             return
         }
         offline = true
-        error = "Impossibile aggiornare l’account. Riprova quando sei online."
+        if code.domain.lowercased().contains("firestore") && code.code == 8 {
+            error = "Quota Firebase raggiunta. Riprova più tardi."
+        } else if problem is DecodingError {
+            error = "FRB non riesce a leggere i dati dell’account. Verifica di avere l’ultima versione dell’app."
+        } else {
+            error = "Impossibile aggiornare l’account in questo momento. Riprova tra poco."
+        }
     }
 }

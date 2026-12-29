@@ -210,7 +210,7 @@ class IPATests(unittest.TestCase):
         self.config = base/"client.plist"
         self.out = base/"copy.ipa"
         self.config.write_bytes(plistlib.dumps({"BUNDLE_ID":ipa.BUNDLE, "PROJECT_ID":"frb-francesco-redi",
-                "GOOGLE_APP_ID":"test", "API_KEY":"fake", "GCM_SENDER_ID":"123", "unrelated":"excluded"}))
+                "GOOGLE_APP_ID":"1:123:ios:abcd", "API_KEY":"A"+"0"*38, "GCM_SENDER_ID":"123", "unrelated":"excluded"}))
         binary = io.BytesIO()
         with zipfile.ZipFile(binary,"w") as bundle:
             for prefix, suffix, exe in [(ipa.APP,"","FRB"),(ipa.WIDGET,".widget","FRBWidget")]:
@@ -235,12 +235,24 @@ class IPATests(unittest.TestCase):
             self.assertEqual(output.getinfo(ipa.APP+"FRB").external_attr >> 16,0o100755)
             app = plistlib.loads(output.read(ipa.APP+"Info.plist"))
             self.assertNotIn("FRBAccountURL",app)
-            self.assertEqual(app["FRBFirebaseKey"],"fake")
+            self.assertEqual(app["FRBFirebaseKey"],"A"+"0"*38)
+            self.assertEqual(plistlib.loads(output.read(ipa.BACKUP)),
+                             dict(appID=app["FRBFirebaseAppID"],sender=app["FRBFirebaseSender"],key=app["FRBFirebaseKey"]))
+            self.assertNotIn(ipa.WIDGET+"FRBClient.plist",output.namelist())
             self.assertEqual(app["FRBMessaging"],"NO")
             self.assertNotIn("unrelated",app)
             self.assertNotIn("FRBFirebaseKey",plistlib.loads(output.read(ipa.WIDGET+"Info.plist")))
         with self.assertRaises(ValueError):
             ipa.make(self.archive,self.config,self.out,self.digest)
+
+    def test_invalid_firebase_fields(self):
+        config = plistlib.loads(self.config.read_bytes())
+        for field, value in (("API_KEY","short"),("GCM_SENDER_ID","456"),("GOOGLE_APP_ID","1:123:ios:")):
+            with self.subTest(field=field):
+                self.config.write_bytes(plistlib.dumps({**config,field:value}))
+                with self.assertRaises(ValueError):
+                    ipa.make(self.archive,self.config,self.out,self.digest)
+                self.assertFalse(self.out.exists())
 
     def test_wrong_archive_or_project(self):
         with self.assertRaises(ValueError):

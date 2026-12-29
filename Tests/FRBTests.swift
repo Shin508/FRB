@@ -5,6 +5,32 @@ import UIKit
 @testable import FRB
 
 final class FRBTests: XCTestCase {
+    func testAccountConfigurationAfterSigning() throws {
+        let client = CloudSettings.Client(appID: "1:123:ios:abcd", sender: "123", key: "A" + String(repeating: "0", count: 38))
+        let backup = try PropertyListEncoder().encode(client)
+        let missing = CloudSettings.Client(appID: "", sender: "", key: "")
+        let partial = CloudSettings.Client(appID: client.appID, sender: "456", key: client.key)
+        XCTAssertEqual(try client.resolved(backup: nil), client)
+        XCTAssertEqual(try client.resolved(backup: Data()), client)
+        XCTAssertEqual(try missing.resolved(backup: backup), client)
+        XCTAssertEqual(try partial.resolved(backup: backup), client)
+        XCTAssertThrowsError(try partial.resolved(backup: Data()))
+        XCTAssertThrowsError(try missing.resolved(backup: PropertyListEncoder().encode(partial)))
+    }
+
+    @MainActor func testMissingConfigurationIsNotANetworkFailure() {
+        let account = CloudAccount()
+        do {
+            _ = try CloudSettings.Client(appID: "", sender: "", key: "").resolved(backup: nil)
+            XCTFail("Configurazione mancante accettata")
+        } catch { account.failure(error) }
+        XCTAssertFalse(account.offline)
+        XCTAssertFalse(account.ready)
+        XCTAssertNil(account.school)
+        XCTAssertEqual(account.error, CloudSettings.configurationMessage)
+        XCTAssertTrue(account.error.contains("IPA privata"))
+    }
+
     #if DEBUG && FRB_INTEGRATION && targetEnvironment(simulator)
     @MainActor func testFirebaseWithoutWorker() async throws {
         // Only the two local emulators exist in this isolated CI test.

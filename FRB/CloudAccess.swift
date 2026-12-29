@@ -168,10 +168,9 @@ struct CloudAccess: View {
     var body: some View {
         Group {
             if !account.ready {
-                AccessPage(title: "Servizio non disponibile", detail: "Non è stato possibile avviare i servizi FRB.") {
-                    action("Riprova", symbol: "arrow.clockwise") {
-                        account.run { await account.start() }
-                    }
+                AccessPage(title: "Configurazione FRB incompleta", detail: CloudSettings.configurationMessage) {
+                    Text("Build " + CloudSettings.setting("CFBundleVersion"))
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if let reason = account.suspensionReason {
                 AccessPage(title: "Stato dell’account", detail: "Servizi scolastici FRB") {
@@ -428,7 +427,7 @@ struct CloudAccess: View {
                 signOut
             }
         case .retry:
-            AccessPage(title: "Verifica dell’accesso", detail: "Controlla la connessione e riprova per aprire il tuo profilo.") {
+            AccessPage(title: "Verifica dell’accesso", detail: "Aggiorna lo stato dell’account per aprire il tuo profilo.") {
                 refresh
                 signOut
             }

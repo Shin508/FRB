@@ -15,7 +15,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>2.1</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>11</string>
 	<key>FRBAppGroup</key>
 	<string>$(STEFY_APP_GROUP)</string>
 	<key>CFBundlePackageType</key>

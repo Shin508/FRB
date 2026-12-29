@@ -90,6 +90,7 @@ jobs:
           app = pathlib.Path(sys.argv[1])
           info = plistlib.loads((app / "Info.plist").read_bytes())
           assert not list(app.rglob("GoogleService-Info.plist"))
+          assert not list(app.rglob("FRBClient.plist"))
           for key in ("FRBAccountURL", "FRBFirebaseAppID", "FRBFirebaseSender", "FRBFirebaseKey"):
               assert not info.get(key), key
           assert info["MinimumOSVersion"] == "17.0"
