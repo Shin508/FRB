@@ -24,10 +24,7 @@ struct SchoolTitle: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                Image("Brand").resizable().scaledToFit().padding(2)
-                    .frame(width: 32, height: 32)
-                    .background(.white, in: Circle())
-                    .clipShape(Circle())
+                SchoolMark(size: 32)
                     .overlay { Circle().strokeBorder(FRBStyle.line, lineWidth: 0.75) }
                     .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
                     .accessibilityHidden(true)
@@ -94,6 +91,19 @@ struct PrimaryAction: ViewModifier {
     }
 }
 
+/// Il PNG ha un fondo bianco opaco. Il ritaglio comprende sia il fondo sia l'immagine.
+private struct SchoolMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image("Brand").renderingMode(.original).resizable().interpolation(.high)
+            .scaledToFit().padding(size * 0.06)
+            .frame(width: size, height: size)
+            .background(.white).clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 /// Copre l'intera finestra anche durante la verifica iniziale e nel selettore delle app.
 struct SchoolCover: View {
     var message: String? = nil
@@ -104,21 +114,10 @@ struct SchoolCover: View {
         let compact = height == .compact
         let size: CGFloat = compact ? 64 : 104
         ZStack {
-            FRBStyle.banner
-                .overlay(alignment: .bottomTrailing) {
-                    SchoolArcs().frame(maxWidth: 480, maxHeight: 420)
-                }
-                .overlay(alignment: .topLeading) {
-                    SchoolArcs().frame(maxWidth: 350, maxHeight: 300).rotationEffect(.degrees(180))
-                }
-                .clipped().ignoresSafeArea()
+            AccessStyle.blue.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: compact ? 12 : 20) {
-                    Image("Brand").resizable().scaledToFit().padding(6)
-                        .frame(width: size, height: size)
-                        .background(.white, in: Circle())
-                        .overlay { Circle().stroke(.white.opacity(0.4)).padding(-8) }
-                        .accessibilityHidden(true)
+                    SchoolMark(size: size)
                     Text("Francesco Redi").font(.largeTitle.bold())
                     SchoolTricolor().frame(width: 84, height: 4)
                     if let message {
@@ -145,103 +144,175 @@ struct SchoolCover: View {
     }
 }
 
-/// Testata comune alle pagine dell'account, con il modulo sovrapposto alla fascia blu.
+enum AccessStyle {
+    static let blue = Color(red: 0, green: 0.4, blue: 0.8)
+    static let subdued = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.72, green: 0.80, blue: 0.88, alpha: 1)
+            : UIColor(red: 0.27, green: 0.36, blue: 0.44, alpha: 1)
+    })
+}
+
+private struct AccessHeader: View {
+    let backTitle: String
+    let back: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let back {
+                Button(action: back) {
+                    Image(systemName: "arrow.left").font(.title3.weight(.semibold))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(SchoolPressStyle()).accessibilityLabel(backTitle)
+            }
+            HStack(spacing: 12) {
+                SchoolMark(size: 46)
+                Text("Francesco Redi").font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            if back != nil { Color.clear.frame(width: 44, height: 1) }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .background(AccessStyle.blue.ignoresSafeArea(edges: [.top, .horizontal]))
+    }
+}
+
+/// Pittogrammi decorativi. La tessera riprende i colori della scuola e il tricolore.
+enum AccessIllustration: View {
+    case identity, recovery, password, suspended, verification
+
+    var body: some View {
+        Group {
+            switch self {
+            case .identity:
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.fill").font(.system(size: 26))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Capsule().frame(width: 32, height: 3)
+                            Capsule().frame(width: 23, height: 3).opacity(0.65)
+                        }
+                    }.frame(width: 92, height: 52)
+                    SchoolTricolor().frame(width: 72, height: 4).padding(.bottom, 9)
+                }
+                .background(FRBStyle.blue.opacity(0.07))
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(lineWidth: 2.5) }
+            case .recovery: Image(systemName: "envelope.open.fill")
+            case .password: Image(systemName: "key.fill")
+            case .suspended: Image(systemName: "lock.fill").foregroundStyle(FRBStyle.missing)
+            case .verification: Image(systemName: "envelope.badge.fill")
+            }
+        }
+        .font(.system(size: 58, weight: .regular))
+        .symbolRenderingMode(.hierarchical).foregroundStyle(FRBStyle.blue)
+        .accessibilityHidden(true)
+    }
+}
+
+/// La testata occupa spazio proprio. Tutto il modulo, compresi titolo e messaggi,
+/// scorre in un'unica colonna e rimane raggiungibile con la tastiera aperta.
 struct AccessPage<Content: View>: View {
     let title: String
     let detail: String
+    var illustration: AccessIllustration? = nil
     var step: Int? = nil
     var backTitle = "Torna ad Accedi"
     var back: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    if let back {
-                        Button(action: back) {
-                            Image(systemName: "chevron.left").font(.headline)
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.accessibilityLabel(backTitle)
-                    }
-                    Image("Brand").resizable().scaledToFit().padding(2)
-                        .frame(width: 44, height: 44).background(.white, in: Circle())
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Francesco Redi").font(.headline).foregroundStyle(FRBStyle.heading)
-                        SchoolTricolor().frame(width: 72, height: 3)
-                    }
-                }
-                .padding(.vertical, 10).frame(maxWidth: 512, alignment: .leading)
-                .padding(.horizontal, 20).frame(maxWidth: .infinity)
-                .background(FRBStyle.surface)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    if let step {
-                        HStack(spacing: 6) {
+        let compact = height == .compact || typeSize.isAccessibilitySize
+        VStack(spacing: 0) {
+            AccessHeader(backTitle: backTitle, back: back)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(spacing: 10) {
+                        if let step {
                             Text("Passaggio \(step) di 2").font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 4)
-                            ForEach(1...2, id: \.self) { part in
-                                Capsule().fill(.white.opacity(part <= step ? 1 : 0.35))
-                                    .frame(width: 30, height: 4)
-                            }
+                                .foregroundStyle(FRBStyle.blue)
+                            HStack(spacing: 6) {
+                                ForEach(1...2, id: \.self) { part in
+                                    Capsule().fill(FRBStyle.blue.opacity(part <= step ? 1 : 0.18))
+                                }
+                            }.frame(width: 120, height: 4).accessibilityHidden(true)
+                        }
+                        if let illustration, !compact {
+                            illustration.padding(.bottom, 8)
+                        }
+                        Text(title).font(.title.bold()).foregroundStyle(FRBStyle.heading)
+                            .accessibilityAddTraits(.isHeader)
+                        if !detail.isEmpty {
+                            Text(detail).font(.body).foregroundStyle(AccessStyle.subdued)
                         }
                     }
-                    Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(detail).font(.body).fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 20) { content() }
+                        .textFieldStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: 512, alignment: .leading).padding(.horizontal, 24)
-                .padding(.top, 24).padding(.bottom, 50)
+                .frame(maxWidth: 460, alignment: .leading)
+                .padding(.horizontal, typeSize.isAccessibilitySize ? 16 : 24)
+                .padding(.top, compact ? 16 : step == nil ? 36 : 24).padding(.bottom, 32)
                 .frame(maxWidth: .infinity)
-                .background {
-                    FRBStyle.banner.overlay(alignment: .trailing) {
-                        SchoolArcs().frame(width: 210)
-                    }.clipped()
-                }
-                VStack(alignment: .leading, spacing: 16) { content() }
-                    .textFieldStyle(.plain)
-                    .padding(typeSize.isAccessibilitySize ? 14 : 20)
-                    .frame(maxWidth: 528, alignment: .leading)
-                    .modifier(HomeSurface())
-                    .shadow(color: FRBStyle.navy.opacity(0.08), radius: 8, y: 4)
-                    .padding(.horizontal, 16).padding(.top, -24).padding(.bottom, 28)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .background(FRBStyle.canvas)
+        .background(scheme == .dark ? FRBStyle.canvas : Color.white)
         .toolbar(.hidden, for: .navigationBar)
     }
 }
 
 struct AccessField<Content: View>: View {
     let title: String
-    let symbol: String
     var focused = false
     var problem: String? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let ink = problem != nil ? FRBStyle.missing : focused ? FRBStyle.blue : FRBStyle.heading
+        VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.subheadline.weight(.semibold))
-                .foregroundStyle(FRBStyle.heading).accessibilityHidden(true)
-            HStack(spacing: 10) {
-                Image(systemName: symbol).frame(width: 20).foregroundStyle(FRBStyle.blue)
-                    .accessibilityHidden(true)
-                content()
-            }
-            .padding(.horizontal, 12).frame(minHeight: 50)
-            .background(FRBStyle.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(problem != nil ? FRBStyle.missing : focused ? FRBStyle.blue : FRBStyle.line,
-                                  lineWidth: focused || problem != nil ? 2 : 1)
-                    .allowsHitTesting(false)
-            }
+                .foregroundStyle(ink).accessibilityHidden(true)
+            content().font(.body)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            Rectangle().fill(focused || problem != nil ? ink : AccessStyle.subdued.opacity(0.8))
+                .frame(height: focused || problem != nil ? 2 : 1)
+                .frame(height: 2)
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote).foregroundStyle(FRBStyle.missing)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
+    }
+}
+
+struct AccessButtonStyle: ButtonStyle {
+    var outlined = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = enabled ? AccessStyle.blue : Color(red: 0.31, green: 0.44, blue: 0.57)
+        configuration.label
+            .font(.headline).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(outlined ? FRBStyle.blue : Color.white)
+            .background(outlined ? Color.clear : fill, in: Capsule())
+            .overlay {
+                if outlined { Capsule().strokeBorder(FRBStyle.blue, lineWidth: 1.5) }
+            }
+            .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.72 : 1)
     }
 }

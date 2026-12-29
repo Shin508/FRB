@@ -46,6 +46,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
     xcodebuild test-without-building -project FRB.xcodeproj -scheme FRB \
       -destination "platform=iOS Simulator,id=$tablet,arch=$arch" \
       -only-testing:FRBUITests/FRBNavigationTests/testCloudFormsWithoutNetwork \
+      -only-testing:FRBUITests/FRBNavigationTests/testCloudAccessExamples \
       -only-testing:FRBUITests/FRBNavigationTests/testCircularAnswerOffline \
       -only-testing:FRBUITests/FRBNavigationTests/testDocumentPreviewAndImportMenu \
       -only-testing:FRBUITests/FRBNavigationTests/testPersonalArchiveWithoutChat \

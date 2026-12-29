@@ -60,8 +60,17 @@ struct CloudRoot:View {
                             .defaultAppStorage(FRBSpace.defaults)
                             .id(school.key)
                     } else {
-                        NavigationStack { CloudAccess(account: account) }
-                            .id(account.user?.state == "suspended")
+                        NavigationStack {
+                            #if DEBUG && targetEnvironment(simulator)
+                            if CloudSettings.formTest, let example = ProcessInfo.processInfo.environment["FRB_ACCESS_EXAMPLE"] {
+                                AccessExample(screen: example)
+                            } else {
+                                CloudAccess(account: account)
+                            }
+                            #else
+                            CloudAccess(account: account)
+                            #endif
+                        }.id(account.user?.state == "suspended")
                     }
                 }
                 .task { if !account.ready { await account.start() } }
@@ -98,13 +107,16 @@ private struct PasswordField:View {
     let label:String
     @Binding var text:String
     var new = false
+    var hint: String? = nil
     @State private var visible = false
     var body:some View {
+        let prompt = Text(hint ?? label).foregroundColor(AccessStyle.subdued)
         HStack {
             Group {
-                if visible { TextField(label,text:$text) }
-                else { SecureField(label,text:$text) }
+                if visible { TextField(label, text: $text, prompt: prompt) }
+                else { SecureField(label, text: $text, prompt: prompt) }
             }
+            .privacySensitive()
             .textContentType(new ? .newPassword : .password)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             Button { visible.toggle() } label: {
@@ -143,7 +155,7 @@ enum RecoveryLink {
 }
 
 struct CloudAccess: View {
-    private enum Page { case login, create, school, forgot, reset }
+    fileprivate enum Page: String { case login, create, school, forgot, reset }
     private enum Field { case first, last, email, password, repeated, link, section }
     @ObservedObject var account: CloudAccount
     @State private var page = Page.login
@@ -156,7 +168,11 @@ struct CloudAccess: View {
     @State private var signingOut = false
     @State private var resendAfter = Date.distantPast
     @FocusState private var focus: Field?
-    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    fileprivate init(account: CloudAccount, page: Page = .login) {
+        self.account = account
+        _page = State(initialValue: page)
+    }
 
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var emailValid: Bool { LocalAccount.validEmail(address) }
@@ -173,11 +189,7 @@ struct CloudAccess: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else if let reason = account.suspensionReason {
-                AccessPage(title: "Stato dell’account", detail: "Servizi scolastici FRB") {
-                    suspension(reason)
-                    refresh
-                    signOut
-                }
+                suspension(reason)
             } else if account.signedIn {
                 authenticated
             } else {
@@ -214,30 +226,25 @@ struct CloudAccess: View {
         information = ""
         resetLink = ""
         if next != .school && !(page == .school && next == .create) { password = ""; repeated = "" }
-        withAnimation(reduce ? nil : FRBStyle.arrival) { page = next }
+        page = next
     }
 
-    private func action(_ title: String, symbol: String = "arrow.right", disabled: Bool = false,
+    private func action(_ title: String, disabled: Bool = false,
                         perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            HStack(spacing: 10) {
-                Text(title)
-                Image(systemName: symbol).accessibilityHidden(true)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8).modifier(PrimaryAction())
-        }
-        .accessibilityLabel(title)
-        .buttonStyle(SchoolPressStyle()).disabled(disabled).opacity(disabled ? 0.58 : 1)
+        Button(title, action: perform).buttonStyle(AccessButtonStyle()).disabled(disabled)
     }
 
-    private func secondary(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
+    private func secondary(_ title: String, perform: @escaping () -> Void) -> some View {
+        Button(title, action: perform).buttonStyle(AccessButtonStyle(outlined: true))
+    }
+
+    private func link(_ title: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Label(title, systemImage: symbol).font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(FRBStyle.blue) }
-                .contentShape(Rectangle())
-        }
-        .foregroundStyle(FRBStyle.blue).accessibilityLabel(title).buttonStyle(SchoolPressStyle())
+            Text(title).underline().font(.callout.weight(.medium))
+                .foregroundStyle(FRBStyle.blue)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(SchoolPressStyle())
     }
 
     @ViewBuilder private var feedback: some View {
@@ -252,29 +259,30 @@ struct CloudAccess: View {
     @ViewBuilder private var entry: some View {
         switch page {
         case .login:
-            AccessPage(title: "Accedi a FRB", detail: "Usa il tuo account FRB. L’accesso a Gmail è separato.") {
+            AccessPage(title: "Accedi a FRB", detail: "Usa le tue credenziali FRB. Potrai collegare Gmail dopo l’accesso.", illustration: .identity) {
                 if account.sessionInterrupted {
                     Label("Sessione interrotta. Accedi di nuovo per verificare lo stato del tuo account.",
                           systemImage: "lock.circle.fill")
                         .font(.callout).foregroundStyle(FRBStyle.heading)
-                        .padding(12).background(FRBStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
                 }
                 feedback
                 emailField
-                AccessField(title: "Password", symbol: "lock", focused: focus == .password) {
-                    PasswordField(label: "Password", text: $password)
-                        .focused($focus, equals: .password).submitLabel(.go).onSubmit { signIn() }
+                VStack(alignment: .leading, spacing: 4) {
+                    AccessField(title: "Password", focused: focus == .password) {
+                        PasswordField(label: "Password", text: $password, hint: "Inserisci la password")
+                            .focused($focus, equals: .password).submitLabel(.go).onSubmit { signIn() }
+                    }
+                    link("Password dimenticata?") { changePage(.forgot) }
                 }
-                Button("Password dimenticata?") { changePage(.forgot) }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
                 action("Accedi", disabled: !emailValid || password.isEmpty, perform: signIn)
-                Divider()
-                secondary("Crea account", symbol: "person.badge.plus") { changePage(.create) }
-                    .accessibilityIdentifier("frb.create")
+                VStack(spacing: 12) {
+                    Text("Non hai un account?").font(.callout).foregroundStyle(AccessStyle.subdued)
+                    secondary("Crea account") { changePage(.create) }
+                        .accessibilityIdentifier("frb.create")
+                }.padding(.top, 8)
             }
         case .create:
-            AccessPage(title: "Crea account", detail: "Inserisci i tuoi dati e scegli una password per FRB.",
+            AccessPage(title: "Crea account", detail: "Inserisci i tuoi dati e scegli una password.",
                        step: 1, back: { account.draft = RegistrationData(); changePage(.login) }) {
                 names
                 emailField
@@ -287,34 +295,34 @@ struct CloudAccess: View {
             AccessPage(title: "La tua scuola", detail: "Scegli il tuo ruolo e completa i dati scolastici.",
                        step: 2, backTitle: "Indietro", back: { changePage(.create) }) {
                 schoolFields
-                action("Crea account", symbol: "person.badge.plus", disabled: !account.draft.valid || !matches || !emailValid) {
+                action("Crea account", disabled: !account.draft.valid || !matches || !emailValid) {
                     account.run { try await account.login(address, password, create: true) }
                 }
             }
         case .forgot:
-            AccessPage(title: "Password dimenticata", detail: "Riceverai un link per scegliere una nuova password.",
-                       back: { changePage(.login) }) {
+            AccessPage(title: "Password dimenticata", detail: "Inserisci l’email del tuo account FRB. Ti invieremo un link per scegliere una nuova password.",
+                       illustration: .recovery, back: { changePage(.login) }) {
                 emailField
-                action("Invia link", symbol: "paperplane", disabled: !emailValid, perform: sendLink)
-                Divider()
-                secondary("Ho già il link", symbol: "link") { changePage(.reset) }
+                action("Invia link", disabled: !emailValid, perform: sendLink)
+                link("Ho già il link") { changePage(.reset) }
+                    .frame(maxWidth: .infinity)
             }
         case .reset:
-            AccessPage(title: "Reimposta password", detail: "Incolla qui il link ricevuto per email oppure aprilo nel browser.",
-                       back: { changePage(.login) }) {
+            AccessPage(title: "Reimposta password", detail: "Incolla il link ricevuto per email e scegli una nuova password.",
+                       illustration: .password, back: { changePage(.login) }) {
                 feedback
-                AccessField(title: "Link ricevuto per email", symbol: "link", focused: focus == .link,
+                AccessField(title: "Link ricevuto per email", focused: focus == .link,
                             problem: resetLink.isEmpty || RecoveryLink.code(in: resetLink) != nil ? nil : "Incolla il link completo per reimpostare la password.") {
-                    TextField("Link ricevuto per email", text: $resetLink, prompt: Text("https://…"))
+                    TextField("Link ricevuto per email", text: $resetLink, prompt: Text("https://…").foregroundColor(AccessStyle.subdued))
                         .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .privacySensitive().focused($focus, equals: .link).submitLabel(.next)
                         .onSubmit { focus = .password }
                 }
                 newPassword
-                action("Salva la nuova password", symbol: "checkmark", disabled: !matches || RecoveryLink.code(in: resetLink) == nil,
+                action("Salva la nuova password", disabled: !matches || RecoveryLink.code(in: resetLink) == nil,
                        perform: resetPassword)
-                Button("Richiedi un altro link") { changePage(.forgot) }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                link("Richiedi un altro link") { changePage(.forgot) }
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -350,9 +358,9 @@ struct CloudAccess: View {
     }
 
     private var emailField: some View {
-        AccessField(title: "Indirizzo email", symbol: "envelope", focused: focus == .email,
+        AccessField(title: "Indirizzo email", focused: focus == .email,
                     problem: email.isEmpty || emailValid || focus == .email ? nil : "Inserisci un indirizzo email valido.") {
-            TextField("Indirizzo email", text: $email, prompt: Text("nome@esempio.it"))
+            TextField("Indirizzo email", text: $email, prompt: Text("nome@esempio.it").foregroundColor(AccessStyle.subdued))
                 .accessibilityIdentifier("frb.email")
                 .keyboardType(.emailAddress).textContentType(.username)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -364,8 +372,8 @@ struct CloudAccess: View {
     private var newPassword: some View {
         let rules = PasswordRequirements(password)
         return VStack(alignment: .leading, spacing: 12) {
-            AccessField(title: "Nuova password", symbol: "lock", focused: focus == .password) {
-                PasswordField(label: "Nuova password", text: $password, new: true)
+            AccessField(title: "Nuova password", focused: focus == .password) {
+                PasswordField(label: "Nuova password", text: $password, new: true, hint: "Scegli una password")
                     .focused($focus, equals: .password).submitLabel(.next)
                     .onSubmit { focus = .repeated }
             }
@@ -374,9 +382,9 @@ struct CloudAccess: View {
                 requirement("Una maiuscola e una minuscola", rules.uppercase && rules.lowercase)
                 requirement("Un numero", rules.digit)
             }
-            AccessField(title: "Conferma password", symbol: "lock", focused: focus == .repeated,
+            AccessField(title: "Conferma password", focused: focus == .repeated,
                         problem: repeated.isEmpty || password == repeated ? nil : "Le password non coincidono.") {
-                PasswordField(label: "Conferma password", text: $repeated, new: true)
+                PasswordField(label: "Conferma password", text: $repeated, new: true, hint: "Ripeti la password")
                     .focused($focus, equals: .repeated).submitLabel(.done).onSubmit { focus = nil }
             }
         }
@@ -391,13 +399,13 @@ struct CloudAccess: View {
     @ViewBuilder private var authenticated: some View {
         switch stage {
         case .verify:
-            AccessPage(title: "Verifica la tua email", detail: "Apri il link ricevuto e poi torna in FRB.") {
+            AccessPage(title: "Verifica la tua email", detail: "Apri il link ricevuto e poi torna in FRB.", illustration: .verification) {
                 Label(account.address, systemImage: "envelope").font(.headline)
                 feedback
-                action("Ho verificato l’email", symbol: "checkmark") {
+                action("Ho verificato l’email") {
                     account.run { try await account.verify() }
                 }
-                secondary("Invia un altro link", symbol: "paperplane") {
+                secondary("Invia un altro link") {
                     account.run {
                         guard Date.now >= resendAfter else { throw FRBError("Attendi un minuto prima di chiedere un altro link.") }
                         try await Auth.auth().currentUser?.sendEmailVerification()
@@ -411,7 +419,7 @@ struct CloudAccess: View {
             AccessPage(title: "Archivio sul dispositivo", detail: account.address) {
                 Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. Non verranno caricati su Firebase. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
                 action("Collega il mio archivio") { account.run { try await account.chooseArchive(true) } }
-                secondary("Inizia con un archivio separato", symbol: "folder.badge.plus") {
+                secondary("Inizia con un archivio separato") {
                     account.run { try await account.chooseArchive(false) }
                 }
                 signOut
@@ -443,26 +451,35 @@ struct CloudAccess: View {
                 }
                 signOut
             }
-        case .suspended, .profile:
+        case .suspended:
+            if let user = account.user { suspension(user.reason, user: user) }
+        case .profile:
             if let user = account.user { profile(user) }
         }
     }
 
-    @ViewBuilder private func suspension(_ reason: String) -> some View {
-        SuspensionBanner(reason: reason)
-        Text("Per chiarimenti contatta l’amministratore FRB. Dopo la riattivazione aggiorna lo stato e accedi di nuovo.")
-            .font(.callout)
+    fileprivate func suspension(_ reason: String, user: SchoolUser? = nil) -> some View {
+        AccessPage(title: "Account sospeso", detail: "L’accesso ai servizi FRB è temporaneamente bloccato.",
+                   illustration: .suspended) {
+            SuspensionNotice(reason: reason)
+            if let user {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(user.name + " · " + user.displayRole.label).font(.headline)
+                    Text(user.email).font(.callout)
+                    if !user.section.isEmpty { Text([user.site, user.section, user.track].joined(separator: " · ")) }
+                }
+            }
+            Text("Per chiarimenti contatta l’amministratore FRB. Dopo la riattivazione aggiorna lo stato e accedi di nuovo.")
+                .font(.callout).foregroundStyle(AccessStyle.subdued)
+            refresh
+            if user != nil { manageAccount }
+            signOut
+        }
     }
 
     private func profile(_ user: SchoolUser) -> some View {
-        let suspended = user.state == "suspended"
-        return AccessPage(title: suspended ? "Stato dell’account" : user.label,
-                          detail: user.name + " · " + user.displayRole.label) {
-            if suspended {
-                suspension(user.reason)
-            } else if !user.reason.isEmpty {
-                Text(user.reason)
-            }
+        AccessPage(title: user.label, detail: user.name + " · " + user.displayRole.label) {
+            if !user.reason.isEmpty { Text(user.reason) }
             Label(user.email, systemImage: "envelope").font(.callout)
             if CloudSettings.emulator {
                 Text("UID di prova").font(.caption).foregroundStyle(.secondary)
@@ -473,19 +490,24 @@ struct CloudAccess: View {
                 action("Correggi e reinvia") { account.draft.load(user); editing = true }
             }
             refresh
-            if user.state != "deleted" && !suspended {
+            if user.state != "deleted" {
                 NavigationLink("Notifiche (\(account.unread))") { SchoolInbox() }
                 Link("Circolari pubbliche", destination: URL(string: "https://www.isfrancescoredi.edu.it/circolare/")!)
             }
-            NavigationLink { AccountControls() } label: {
-                Label("Gestisci account", systemImage: "person.crop.circle").frame(minHeight: 44)
-            }
+            manageAccount
             signOut
         }
     }
 
+    private var manageAccount: some View {
+        NavigationLink { AccountControls() } label: {
+            Label("Gestisci account", systemImage: "person.crop.circle")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
     private var refresh: some View {
-        action("Aggiorna stato", symbol: "arrow.clockwise") { account.run { try await account.refresh() } }
+        action("Aggiorna stato") { account.run { try await account.refresh() } }
     }
 
     private var signOut: some View {
@@ -501,9 +523,11 @@ struct CloudAccess: View {
 
     private func name(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
         let invalid = !text.wrappedValue.isEmpty && !RegistrationData.validName(text.wrappedValue)
-        return AccessField(title: title, symbol: "person", focused: focus == field,
+        return AccessField(title: title, focused: focus == field,
                            problem: invalid ? "Inserisci da 1 a 80 caratteri." : nil) {
-            TextField(title, text: text)
+            TextField(title, text: text, prompt: Text(field == .first ? "Il tuo nome" : "Il tuo cognome").foregroundColor(AccessStyle.subdued))
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(title)
                 .textContentType(field == .first ? .givenName : .familyName)
                 .textInputAutocapitalization(.words).autocorrectionDisabled()
                 .focused($focus, equals: field)
@@ -520,21 +544,20 @@ struct CloudAccess: View {
     private var schoolFields: some View {
         VStack(alignment: .leading, spacing: 16) {
             rolePicker
-            selection("Sede", symbol: "mappin.and.ellipse", value: $account.draft.site,
+            selection("Sede", value: $account.draft.site,
                       placeholder: account.draft.role == .teacher ? "Facoltativa" : "Scegli una sede",
                       options: SchoolSite.allCases.map(\.rawValue))
             if account.draft.role != .teacher {
-                AccessField(title: "Classe", symbol: "person.3", focused: focus == .section,
+                AccessField(title: "Classe", focused: focus == .section,
                             problem: account.draft.section.isEmpty || account.draft.validSection || focus == .section
                                 ? nil : "Indica l’anno e la sezione, ad esempio 3C.") {
-                    TextField("Classe", text: $account.draft.section, prompt: Text("Es. 3C"))
+                    TextField("Classe", text: $account.draft.section, prompt: Text("Es. 3C").foregroundColor(AccessStyle.subdued))
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .focused($focus, equals: .section).submitLabel(.done).onSubmit { focus = nil }
                 }
-                selection("Indirizzo di studi", symbol: "book.closed", value: $account.draft.track,
+                selection("Indirizzo di studi", value: $account.draft.track,
                           placeholder: "Scegli indirizzo", options: StudyTrack.allCases.map(\.rawValue))
             }
-            Divider()
             NavigationLink { PrivacyNotice() } label: {
                 Label("Leggi l’informativa", systemImage: "doc.text").frame(minHeight: 44)
             }
@@ -544,7 +567,7 @@ struct CloudAccess: View {
     }
 
     private var rolePicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("Ruolo richiesto").font(.headline).foregroundStyle(FRBStyle.heading)
             ForEach(SchoolRole.publicChoices, id: \.self) { role in
                 let selected = account.draft.role == role
@@ -559,9 +582,7 @@ struct CloudAccess: View {
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(FRBStyle.heading)
-                    .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 48)
-                    .background(FRBStyle.blue.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? FRBStyle.blue : FRBStyle.line) }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SchoolPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
@@ -573,9 +594,9 @@ struct CloudAccess: View {
         }
     }
 
-    private func selection(_ title: String, symbol: String, value: Binding<String>,
+    private func selection(_ title: String, value: Binding<String>,
                            placeholder: String, options: [String]) -> some View {
-        AccessField(title: title, symbol: symbol) {
+        AccessField(title: title) {
             Menu {
                 Picker(title, selection: value) {
                     Text(placeholder).tag("")
@@ -594,44 +615,52 @@ struct CloudAccess: View {
     }
 }
 
-private struct SuspensionBanner: View {
+private struct SuspensionNotice: View {
     let reason: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Account sospeso", systemImage: "pause.circle.fill")
-                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("frb.suspension")
-            Text("L’accesso ai servizi FRB è temporaneamente bloccato.")
-            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Divider().overlay(.white.opacity(0.5))
-                Text("Motivo della sospensione").font(.subheadline.bold())
-                Text(reason).fixedSize(horizontal: false, vertical: true)
-            }
+        let message = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Motivo della sospensione").font(.headline).foregroundStyle(FRBStyle.missing)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("frb.suspension")
+            Text(message.isEmpty ? "L’amministratore non ha indicato un motivo." : message)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(.white).padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(red: 0.68, green: 0.08, blue: 0.15), in: RoundedRectangle(cornerRadius: 10))
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(FRBStyle.missing.opacity(0.08))
+        .overlay(alignment: .leading) { Rectangle().fill(FRBStyle.missing).frame(width: 4) }
     }
 }
 
-#if DEBUG
-#Preview("Accesso") {
-    let account: CloudAccount = {
+#if DEBUG && targetEnvironment(simulator)
+private struct AccessExample: View {
+    let screen: String
+    @StateObject private var account: CloudAccount = {
         let value = CloudAccount()
         value.ready = true
         return value
     }()
-    NavigationStack { CloudAccess(account: account) }
+
+    var body: some View {
+        if screen == "suspended" {
+            CloudAccess(account: account)
+                .suspension("La classe indicata non corrisponde a quella registrata dalla scuola.")
+                .allowsHitTesting(false)
+        } else {
+            CloudAccess(account: account, page: CloudAccess.Page(rawValue: screen) ?? .login)
+                .preferredColorScheme(screen == "dark" ? .dark : nil)
+        }
+    }
 }
 
+#Preview("Accesso") { NavigationStack { AccessExample(screen: "login") } }
+#Preview("Accesso scuro") { NavigationStack { AccessExample(screen: "dark") } }
+#Preview("Registrazione") { NavigationStack { AccessExample(screen: "create") } }
+#Preview("Scuola") { NavigationStack { AccessExample(screen: "school") } }
+#Preview("Recupero") { NavigationStack { AccessExample(screen: "forgot") } }
+#Preview("Nuova password") { NavigationStack { AccessExample(screen: "reset") } }
+#Preview("Sospensione") { NavigationStack { AccessExample(screen: "suspended") } }
 #Preview("Connessione") { SchoolCover(message: "Verifica dell’accesso in corso…") }
-
-#Preview("Sospensione") {
-    AccessPage(title: "Stato dell’account", detail: "Studente") {
-        SuspensionBanner(reason: "Contatta l’amministratore per verificare i dati della classe.")
-    }.preferredColorScheme(.dark)
-}
 #endif
 
 struct AccountControls:View {

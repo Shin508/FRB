@@ -52,6 +52,37 @@ jobs:
           grep -E "Test Case .*testFirebaseWithoutWorker.* passed [(]" "$RUNNER_TEMP/frb-unit.log"
       - name: Interfaccia su iPhone e iPad
         run: bash scripts/test-ios.sh ui
+      - name: Estrai le sole anteprime dei moduli senza rete
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, shutil, subprocess, tempfile
+          previews = pathlib.Path("build/anteprime")
+          for result in pathlib.Path("build/DerivedData/Logs/Test").glob("*.xcresult"):
+              with tempfile.TemporaryDirectory() as temp:
+                  export = pathlib.Path(temp, "attachments")
+                  subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
+                                  "--output-path", str(export)], check=False)
+                  manifest = export / "manifest.json"
+                  if not manifest.exists():
+                      continue
+                  for test in json.loads(manifest.read_text()):
+                      if not any(name in test.get("testIdentifier", "") for name in ("testCloudFormsWithoutNetwork", "testCloudAccessExamples")):
+                          continue
+                      for attachment in test.get("attachments", []):
+                          match = re.match(r"FRB-Accesso-([A-Za-z]+)", attachment.get("suggestedHumanReadableName", ""))
+                          image = export / attachment["exportedFileName"]
+                          if match and image.suffix.lower() in (".png", ".jpg", ".jpeg"):
+                              device = "iPad" if "iPad" in attachment.get("deviceName", "") else "iPhone"
+                              previews.mkdir(exist_ok=True)
+                              shutil.copyfile(image, previews / (device + "-" + match[1] + image.suffix))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FRB-anteprime-accesso
+          path: build/anteprime/
+          retention-days: 7
   build_ipa:
     runs-on: ${{ inputs.runner || contains(github.event.head_commit.message, '[macos-intel]') && 'macos-26-intel' || 'macos-26' }}
     steps:

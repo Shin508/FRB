@@ -1,6 +1,14 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
+    // Solo schermate della configurazione senza rete e senza credenziali.
+    private func captureAccess(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "FRB-Accesso-" + name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     func testCloudFormsWithoutNetwork() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBAuthFormTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
@@ -25,16 +33,55 @@ final class FRBNavigationTests:XCTestCase {
             }
             return true
         }
-        XCTAssertTrue(app.textFields["frb.email"].waitForExistence(timeout: 15))
+        let email = app.textFields["frb.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["Accedi"].isEnabled)
-        guard navigate("Password dimenticata?", to:app.buttons["Ho già il link"]),
-              navigate("Ho già il link", to:app.buttons["Salva la nuova password"]) else { return }
+        let forgot = app.buttons["Password dimenticata?"]
+        XCTAssertLessThanOrEqual(app.staticTexts["Accedi a FRB"].frame.maxY, email.frame.minY)
+        XCTAssertLessThanOrEqual(email.frame.maxY, forgot.frame.minY)
+        XCTAssertLessThanOrEqual(forgot.frame.maxY, app.buttons["Accedi"].frame.minY)
+        XCTAssertLessThanOrEqual(app.buttons["Accedi"].frame.maxY, app.buttons["frb.create"].frame.minY)
+        XCTAssertLessThanOrEqual(email.frame.width, 461)
+        captureAccess("Login")
+        guard navigate("Password dimenticata?", to:app.buttons["Ho già il link"]) else { return }
+        XCTAssertFalse(app.buttons["Invia link"].isEnabled)
+        captureAccess("Recupero")
+        guard navigate("Ho già il link", to:app.buttons["Salva la nuova password"]) else { return }
         XCTAssertFalse(app.buttons["Salva la nuova password"].isEnabled)
         XCTAssertTrue(app.buttons["Richiedi un altro link"].waitForExistence(timeout: 8))
+        captureAccess("Password")
         guard navigate("Torna ad Accedi", to:app.buttons["frb.create"]),
               navigate("frb.create", to:app.textFields["Nome"]) else { return }
         XCTAssertTrue(app.buttons["Continua"].waitForExistence(timeout:8))
         XCTAssertFalse(app.buttons["Continua"].isEnabled)
+        XCTAssertLessThanOrEqual(app.textFields["Nome"].frame.maxY, app.textFields["Cognome"].frame.minY)
+        captureAccess("Registrazione")
+    }
+
+    func testCloudAccessExamples() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FRBAuthFormTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
+        func launchExample(_ screen: String, title: String, capture name: String) {
+            app.launchEnvironment["FRB_ACCESS_EXAMPLE"] = screen
+            app.launch()
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 15))
+            captureAccess(name)
+        }
+        launchExample("dark", title: "Accedi a FRB", capture: "Scuro")
+        launchExample("school", title: "La tua scuola", capture: "Scuola")
+        let teacher = app.buttons["Docente"]
+        XCTAssertTrue(teacher.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        teacher.tap()
+        XCTAssertTrue(teacher.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.textFields["Classe"].exists)
+        app.buttons["Indietro"].tap()
+        XCTAssertTrue(app.textFields["Nome"].waitForExistence(timeout: 8))
+        launchExample("suspended", title: "Account sospeso", capture: "Sospensione")
+        let reason = app.staticTexts["frb.suspension"]
+        XCTAssertTrue(reason.exists)
+        XCTAssertLessThanOrEqual(reason.frame.maxY, app.buttons["Aggiorna stato"].frame.minY)
+        XCTAssertTrue(app.buttons["Disconnetti"].exists)
+        XCTAssertFalse(app.buttons["Gestisci account"].exists)
     }
 
     func testWidgetLinksOpenSchoolSections() {
