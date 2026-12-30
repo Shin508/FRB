@@ -4,8 +4,7 @@ extension View {
     func frbNavigation(_ title: String, target: TourStep? = nil) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.regularMaterial, for:.navigationBar)
-            .toolbarBackground(.visible, for:.navigationBar)
+            .toolbarBackground(.automatic, for:.navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     if let target {
@@ -23,18 +22,74 @@ struct SchoolTitle: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                SchoolMark(size: 32)
+            HStack(spacing: 7) {
+                SchoolMark(size: 28)
                     .overlay { Circle().strokeBorder(FRBStyle.line, lineWidth: 0.75) }
-                    .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
                     .accessibilityHidden(true)
                 Text(title)
             }.fixedSize()
             Text(title).minimumScaleFactor(0.8)
         }
-        .font(.headline).lineLimit(1)
+        .font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
         .foregroundStyle(FRBStyle.heading)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// Colori e illustrazioni della sola app. Il widget conserva il tema condiviso.
+enum DeskStyle {
+    static let ink = Color(red: 0.09, green: 0.17, blue: 0.40)
+    static let iris = Color(red: 0.24, green: 0.31, blue: 0.79)
+    static let ocean = Color(red: 0.0, green: 0.39, blue: 0.43)
+    static let mint = Color(red: 0.43, green: 0.93, blue: 0.82)
+    static let apricot = Color(red: 1.0, green: 0.72, blue: 0.45)
+    static let cover = LinearGradient(colors: [ink, iris], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let title = Font.system(.title2, design: .rounded, weight: .bold)
+    static let heading = Font.system(.headline, design: .rounded, weight: .bold)
+}
+
+/// Quaderno a spirale disegnato in punti, senza bitmap o asset esterni.
+struct Notebook: View {
+    let symbol: String
+    var accent = DeskStyle.mint
+    var size: CGFloat = 88
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9).fill(accent)
+                .frame(width: 62, height: 74).rotationEffect(.degrees(-15)).offset(x: -6, y: 3)
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 8).fill(.white)
+                VStack(spacing: 6) {
+                    Image(systemName: symbol).font(.system(size: 23, weight: .bold))
+                        .symbolRenderingMode(.hierarchical).foregroundStyle(DeskStyle.ink)
+                        .frame(height: 27)
+                    Capsule().fill(DeskStyle.iris.opacity(0.35)).frame(width: 38, height: 3)
+                    Capsule().fill(DeskStyle.iris.opacity(0.20)).frame(width: 27, height: 3)
+                }.padding(.top, 16)
+                HStack(spacing: 6) {
+                    ForEach(0..<5, id: \.self) { _ in
+                        Capsule().fill(DeskStyle.ink).frame(width: 3, height: 11)
+                    }
+                }.offset(y: -5)
+            }
+            .frame(width: 60, height: 72)
+            .shadow(color: DeskStyle.ink.opacity(0.20), radius: 6, y: 4)
+            .rotationEffect(.degrees(9)).offset(x: 6, y: -2)
+            Image(systemName: "sparkle").font(.system(size: 16)).foregroundStyle(accent).offset(x: -36, y: -36)
+        }
+        .frame(width: 96, height: 96)
+        .scaleEffect(size / 96).frame(width: size, height: size)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct HomeSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        let edge = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        content.background(FRBStyle.surface, in: edge)
+            .overlay { edge.strokeBorder(FRBStyle.line.opacity(0.65), lineWidth: 0.75).allowsHitTesting(false) }
+            .shadow(color: DeskStyle.ink.opacity(0.035), radius: 8, y: 4)
     }
 }
 
@@ -48,7 +103,7 @@ struct ServiceIcon: View {
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(FRBStyle.blue)
             .frame(width:size,height:size)
-            .background(FRBStyle.blue.opacity(0.09),in:RoundedRectangle(cornerRadius:size * 0.22))
+            .background(FRBStyle.blue.opacity(0.09),in:RoundedRectangle(cornerRadius:size * 0.32))
             .accessibilityHidden(true)
     }
 }
@@ -77,16 +132,16 @@ struct ServiceBanner: View {
 
 struct BannerBackground: View {
     var body: some View {
-        FRBStyle.banner.overlay(alignment:.trailing) {
+        DeskStyle.cover.overlay(alignment:.trailing) {
             SchoolArcs().frame(width:148)
-        }.clipShape(RoundedRectangle(cornerRadius:12))
+        }.clipShape(RoundedRectangle(cornerRadius:20, style:.continuous))
     }
 }
 
 struct PrimaryAction: ViewModifier {
     func body(content: Content) -> some View {
         content.font(.headline).frame(maxWidth:.infinity,minHeight:48)
-            .foregroundStyle(.white).background(FRBStyle.action,in:RoundedRectangle(cornerRadius:9))
+            .foregroundStyle(.white).background(DeskStyle.iris,in:RoundedRectangle(cornerRadius:16, style:.continuous))
             .contentShape(Rectangle())
     }
 }

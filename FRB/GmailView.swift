@@ -26,9 +26,9 @@ struct GmailView: View {
                     }
             } else {
                 ContentUnavailableView {
-                    VStack(spacing:16) {
-                        ServiceIcon(name:"envelope.open",size:68)
-                        Text("La tua posta").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
+                    VStack(spacing:18) {
+                        Notebook(symbol: "envelope.fill", accent: DeskStyle.apricot, size: 112)
+                        Text("La tua posta").font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
                     }
                 } description: {
                     Text("Puoi collegare più caselle Google e scegliere per ciascuna se leggere soltanto o anche inviare email.")
@@ -40,7 +40,7 @@ struct GmailView: View {
                 }
             }
         }
-        .frbNavigation("Gmail", target: .mail)
+        .background(FRBStyle.canvas).frbNavigation("Gmail")
         .toolbar {
             if let session = gmail.current {
                 ToolbarItem(placement:.topBarLeading) {
@@ -148,7 +148,7 @@ private struct GmailInbox: View {
         List {
             VStack(alignment:.leading,spacing:12) {
                 if !gmail.account.canSend { Text("Sola lettura").font(.caption) }
-                Label(gmail.address,systemImage:"tray.fill").font(.subheadline.bold()).foregroundStyle(FRBStyle.blue)
+                Label(gmail.address,systemImage:"tray.fill").font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
                 Picker("Posta in arrivo",selection:$unreadOnly) {
                     Text("Tutte").tag(false)
                     Text("Da leggere").tag(true)
@@ -215,9 +215,10 @@ private struct MailRow: View {
     var body: some View {
         HStack(alignment:.top,spacing:12) {
             if !typeSize.isAccessibilitySize {
-                Text(item.sender.prefix(1).uppercased()).font(.headline)
-                    .foregroundStyle(FRBStyle.blue).frame(width:38,height:38)
-                    .background(FRBStyle.blue.opacity(0.1),in:Circle()).accessibilityHidden(true)
+                Text(item.sender.prefix(1).uppercased()).font(DeskStyle.heading)
+                    .foregroundStyle(item.unread ? Color.white : FRBStyle.blue).frame(width:40,height:40)
+                    .background(item.unread ? DeskStyle.iris : FRBStyle.blue.opacity(0.1),in:Circle())
+                    .accessibilityHidden(true)
             }
             VStack(alignment:.leading,spacing:4) {
                 HStack {

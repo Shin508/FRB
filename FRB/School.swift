@@ -2,65 +2,158 @@ import SwiftUI
 import SwiftData
 
 enum SchoolRoute: String, Hashable {
-    case agenda, promemoria, attivita, raccolte, orario, widget
+    case raccolte, widget
 
     @MainActor @ViewBuilder var destination: some View {
         switch self {
-        case .agenda: AgendaView()
-        case .promemoria: AgendaView(kind:.reminder)
-        case .attivita: StudyPlan()
         case .raccolte: BooksView()
-        case .orario: Timetable()
         case .widget: WidgetSettings()
         }
+    }
+}
+
+enum StudyPage: String {
+    case attivita, orario, agenda, promemoria
+
+    var step: TourStep {
+        switch self {
+        case .attivita: .tasks
+        case .orario: .timetable
+        case .agenda, .promemoria: .agenda
+        }
+    }
+}
+
+struct StudyView: View {
+    @Binding var page: StudyPage
+    @Environment(\.tourStep) private var tour
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 4) {
+                section(.attivita)
+                section(.orario)
+                section(.agenda)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(4).background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 19))
+            .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 620)
+
+            if let tour {
+                // Il tutorial evidenzia i comandi senza aprire l'agenda personale.
+                Notebook(symbol: tour.content.symbol, size: 108)
+                    .padding(.top, 36)
+                Spacer()
+            } else {
+                switch page {
+                case .attivita: StudyPlan()
+                case .orario: Timetable()
+                case .agenda: AgendaView()
+                case .promemoria: AgendaView(kind: .reminder)
+                }
+            }
+        }
+        .frame(maxWidth: 800).frame(maxWidth: .infinity)
+        .background(FRBStyle.canvas)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func section(_ destination: StudyPage) -> some View {
+        let step = destination.step
+        let active = (tour ?? page.step) == step
+        let layout = typeSize > .large || height == .compact
+            ? AnyLayout(HStackLayout(spacing: 4))
+            : AnyLayout(VStackLayout(spacing: 4))
+        return Button {
+            if !active { page = destination }
+        } label: {
+            layout {
+                if typeSize <= .large {
+                    Image(systemName: step.content.symbol).font(.body.weight(.medium))
+                }
+                Text(step.content.title).font(.subheadline.bold()).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(active ? Color.white : FRBStyle.heading)
+            .padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 44)
+            .background(active ? DeskStyle.iris : Color.clear, in: RoundedRectangle(cornerRadius: 15))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SchoolPressStyle()).accessibilityLabel(step.content.title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .tourTarget(step)
     }
 }
 
 struct SchoolView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.tourStep) private var tour
+
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    ServiceBanner(symbol:"book.fill",title:"Servizi scolastici",detail:"Francesco Redi · Area personale")
-                    if tour == nil && CloudSettings.enabled { AccountLinks() }
-                    LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum:305),spacing:16)],spacing:12) {
-                        tile(.agenda,"calendar.badge.clock","Appuntamenti e promemoria") { AgendaView() }
-                        tile(.tasks,"checklist","Compiti, verifiche e scadenze") { StudyPlan() }
-                        tile(.timetable,"clock","Materie, aule e docenti") { Timetable() }
-                        tile(.collections,"person.2","Quote e autorizzazioni") { BooksView() }
-                        tile(.documents,"folder","File e allegati salvati") { FilesView() }
-                        tile(.settings,"gearshape","Aspetto, privacy e avvisi") { SettingsView() }
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("La mia classe").font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
+                        .accessibilityAddTraits(.isHeader)
+                    let layout = typeSize > .xLarge
+                        ? AnyLayout(VStackLayout(spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
+                        tile(.collections, "Quote e autorizzazioni", color: DeskStyle.iris, accent: DeskStyle.apricot) { BooksView() }
+                        tile(.documents, "File e allegati salvati", color: DeskStyle.ocean, accent: DeskStyle.mint) { FilesView() }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    SchoolLink { SettingsView() } label: {
+                        HStack(spacing: 12) {
+                            ServiceIcon(name: "gearshape.fill")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(TourStep.settings.content.title).font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
+                                Text("Aspetto, privacy e avvisi").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading).padding(16).modifier(HomeSurface())
+                    }
+                    .buttonStyle(SchoolPressStyle()).accessibilityLabel(TourStep.settings.content.title)
+                    .accessibilityHint("Aspetto, privacy e avvisi")
+                    .tourTarget(.settings).id(TourStep.settings)
+                    if tour == nil && CloudSettings.enabled {
+                        Text("Istituto e account").font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
+                            .accessibilityAddTraits(.isHeader).padding(.top, 8)
+                        AccountLinks()
                     }
                 }
-                .padding(18).frame(maxWidth:1040).frame(maxWidth:.infinity)
+                .padding(18).frame(maxWidth: 800).frame(maxWidth: .infinity)
             }
             .onChange(of: tour, initial: true) { _, step in
-                if let step, step.tab == 3 && step != .school { reader.scrollTo(step, anchor: .top) }
+                if let step, step.tab == .school && step != .school { reader.scrollTo(step, anchor: .top) }
             }
         }.background(FRBStyle.canvas).frbNavigation("Scuola", target: .school)
     }
 
-    private func tile<Destination:View>(_ step:TourStep, _ symbol:String, _ subtitle:String,
-                                        @ViewBuilder destination: @escaping () -> Destination) -> some View {
-        let title = step.content.title
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:14))
-        return SchoolLink(destination:destination) {
-            layout {
-                ServiceIcon(name:symbol)
-                VStack(alignment:.leading,spacing:4) {
-                    HStack {
-                        Text(title).font(.headline).foregroundStyle(FRBStyle.heading)
-                        Spacer(minLength:4)
-                        Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(FRBStyle.blue)
+    private func tile<Destination: View>(_ step: TourStep, _ subtitle: String, color: Color, accent: Color,
+                                          @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        SchoolLink(destination: destination) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top) {
+                    if !typeSize.isAccessibilitySize {
+                        Notebook(symbol: step.content.symbol, accent: accent, size: 72)
                     }
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }.multilineTextAlignment(.leading).padding(.vertical,13).padding(.horizontal,16).modifier(HomeSurface())
-        }.buttonStyle(SchoolPressStyle()).accessibilityLabel(title)
-            .accessibilityHint(subtitle)
-            .tourTarget(step).id(step)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right").font(.headline)
+                }.padding(.bottom, 8)
+                Text(step.content.title).font(DeskStyle.heading)
+                Text(subtitle).font(.subheadline)
+            }
+            .foregroundStyle(.white).multilineTextAlignment(.leading)
+            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(LinearGradient(colors: [color, DeskStyle.ink], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(SchoolPressStyle()).accessibilityLabel(step.content.title)
+        .accessibilityHint(subtitle).tourTarget(step).id(step)
     }
 }
 
@@ -75,30 +168,39 @@ struct StudyPlan: View {
         let visible = all ? assignments : assignments.filter { calendar.isDate($0.due,inSameDayAs:date) }
         let completed = visible.lazy.filter(\.done).count
         List {
-            Section("Piano di studio") {
+            Section {
+                if !visible.isEmpty {
+                    VStack(alignment:.leading,spacing:12) {
+                        Text("\(completed) di \(visible.count) completate").font(DeskStyle.title).monospacedDigit()
+                        ProgressView(value:Double(completed),total:Double(visible.count)).tint(DeskStyle.mint)
+                    }
+                    .foregroundStyle(.white).padding(.vertical,12).accessibilityElement(children:.combine)
+                    .listRowBackground(DeskStyle.cover).listRowSeparator(.hidden)
+                }
                 Toggle("Mostra tutte le attività",isOn:$all)
                 if !all { DatePicker("Giorno",selection:$date,displayedComponents:.date) }
-                if !visible.isEmpty {
-                    VStack(alignment:.leading,spacing:8) {
-                        Text("\(completed) di \(visible.count) completate").font(.subheadline.bold()).monospacedDigit()
-                        ProgressView(value:Double(completed),total:Double(visible.count)).tint(FRBStyle.blue)
-                    }.padding(.vertical,6).accessibilityElement(children:.combine)
+                Button { addTask = true } label: {
+                    Label("Nuova attività", systemImage: "plus.circle.fill")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                Button("Nuova attività",systemImage:"plus.circle.fill") { addTask = true }
             }
-            Section("Scadenze") {
+            Section {
                 if visible.isEmpty {
-                    Text(all ? "Aggiungi il primo compito per iniziare il tuo piano di studio." : "Nessuna attività per questo giorno.")
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        Notebook(symbol: "checkmark", size: 78)
+                        Text(all ? "Nessuna attività" : "Nessuna attività per questo giorno").font(DeskStyle.heading)
+                        if all { Text("Inizia con un compito o una verifica.").font(.subheadline).foregroundStyle(.secondary) }
+                    }.multilineTextAlignment(.center).padding(.vertical, 16)
+                        .frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 }
                 ForEach(visible) { item in
                     NavigationLink { EditTask(item:item) } label: {
                         HStack(alignment:.top,spacing:12) {
                             Image(systemName:item.done ? "checkmark.circle.fill" : "circle")
-                                .font(.title3).foregroundStyle(item.done ? Color.green : Color.secondary)
+                                .font(.title2).foregroundStyle(item.done ? FRBStyle.success : FRBStyle.blue)
                                 .accessibilityLabel(item.done ? "Completata" : "Da fare")
                             VStack(alignment:.leading,spacing:5) {
-                                Text(item.title).font(.headline).strikethrough(item.done)
+                                Text(item.title).font(DeskStyle.heading).foregroundStyle(FRBStyle.heading).strikethrough(item.done)
                                 Text([item.kind,item.subject].filter { !$0.isEmpty }.joined(separator:" · "))
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 AssignmentDeadline(item:item)
@@ -108,8 +210,12 @@ struct StudyPlan: View {
                 }.onDelete { indices in
                     for index in indices { db.delete(visible[index]) }
                 }
+            } header: {
+                if !visible.isEmpty {
+                    Text("Scadenze").font(DeskStyle.heading).foregroundStyle(FRBStyle.heading).textCase(nil)
+                }
             }
-        }.navigationTitle("Attività")
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Attività")
         .sheet(isPresented:$addTask) {
             NavigationStack { NewTask(source:"",due:all ? NewTask.defaultDue : NewTask.suggestedDue(on:date)) }
         }
@@ -131,7 +237,7 @@ struct AssignmentDeadline: View {
                 Text("\(prefix)\(item.due,format:.dateTime.day().month().year().hour().minute())")
             }
         }.font(.caption.weight(.medium)).monospacedDigit()
-        .foregroundStyle(late ? Color.red : Color.secondary)
+        .foregroundStyle(late ? FRBStyle.missing : Color.secondary)
     }
 }
 
@@ -152,12 +258,17 @@ struct Timetable: View {
                     ForEach(days,id:\.self) { day in
                         dayBar(day,count:week[day]?.count ?? 0,maximum:maximum)
                     }
-                }.padding(.vertical,6)
+                }.padding(.vertical,10)
             }
             Section("Orario settimanale") {
                 if week.isEmpty {
-                    Text("Inserisci materia, giorno e orari. Puoi aggiungere anche aula, docente e materiali da portare.")
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        Notebook(symbol: "clock.fill", accent: DeskStyle.apricot)
+                        Text("La tua prima lezione").font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
+                        Text("Inserisci materia, giorno e orari. Puoi aggiungere anche aula, docente e materiali da portare.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center).padding(.vertical, 16).frame(maxWidth: .infinity)
                 }
                 ForEach(days,id:\.self) { day in
                     if let rows = week[day] {
@@ -167,7 +278,7 @@ struct Timetable: View {
                             }.onDelete { for i in $0 { db.delete(rows[i]) } }
                         } label: {
                             HStack {
-                                Text(SchoolTime.weekdays[day-1])
+                                Text(SchoolTime.weekdays[day-1]).font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
                                 Spacer()
                                 Text(rows.count == 1 ? "1 lezione" : "\(rows.count) lezioni")
                                     .font(.subheadline).foregroundStyle(.secondary)
@@ -175,9 +286,12 @@ struct Timetable: View {
                         }
                     }
                 }
-                Button("Aggiungi lezione",systemImage:"plus") { addLesson = true }
+                Button { addLesson = true } label: {
+                    Label("Aggiungi lezione", systemImage: "plus.circle.fill")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                }
             }
-        }.navigationTitle("Orario")
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Orario")
         .sheet(isPresented:$addLesson) { NavigationStack { LessonEditor(existing:nil) } }
     }
 
@@ -200,7 +314,7 @@ struct Timetable: View {
             VStack(spacing:6) {
                 Text("\(count)").font(.caption.bold()).monospacedDigit()
                 Capsule().fill(open ? FRBStyle.blue : FRBStyle.blue.opacity(count == 0 ? 0.1 : 0.4))
-                    .frame(width:12,height:height)
+                    .frame(width:16,height:height)
                     .frame(height:42,alignment:.bottom)
                 Text(name.prefix(3)).font(.caption2.weight(.semibold))
             }.frame(maxWidth:.infinity).contentShape(Rectangle())
@@ -222,7 +336,7 @@ struct LessonRow: View {
                 let hours = SchoolTime.clock(lesson.start) + "–" + SchoolTime.clock(lesson.end)
                 Text(current ? "In corso · " + hours : hours)
                     .font(.caption.bold()).monospacedDigit().foregroundStyle(current ? FRBStyle.blue : Color.secondary)
-                Text(lesson.subject).font(.headline)
+                Text(lesson.subject).font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
                 if !details.isEmpty { Text(details).font(.subheadline).foregroundStyle(.secondary) }
             }
         }.fixedSize(horizontal:false,vertical:true).accessibilityElement(children:.combine)

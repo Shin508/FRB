@@ -52,7 +52,7 @@ jobs:
           grep -E "Test Case .*testFirebaseWithoutWorker.* passed [(]" "$RUNNER_TEMP/frb-unit.log"
       - name: Interfaccia su iPhone e iPad
         run: bash scripts/test-ios.sh ui
-      - name: Estrai le sole anteprime dei moduli senza rete
+      - name: Estrai le anteprime dei simulatori con dati di esempio
         if: always()
         run: |
           python3 - <<'PY'
@@ -67,10 +67,14 @@ jobs:
                   if not manifest.exists():
                       continue
                   for test in json.loads(manifest.read_text()):
-                      if not any(name in test.get("testIdentifier", "") for name in ("testCloudFormsWithoutNetwork", "testCloudAccessExamples")):
+                      examples = ("testCloudFormsWithoutNetwork", "testCloudAccessExamples",
+                                  "testMainSectionsAndPreferences", "testStudySections",
+                                  "testCreateAssignmentAndSeeItOnDashboard", "testDocumentPreviewAndImportMenu",
+                                  "testPersonalArchiveWithoutChat")
+                      if not any(name in test.get("testIdentifier", "") for name in examples):
                           continue
                       for attachment in test.get("attachments", []):
-                          match = re.match(r"FRB-Accesso-([A-Za-z]+)", attachment.get("suggestedHumanReadableName", ""))
+                          match = re.match(r"FRB-(?:Accesso|App)-([A-Za-z]+)", attachment.get("suggestedHumanReadableName", ""))
                           image = export / attachment["exportedFileName"]
                           if match and image.suffix.lower() in (".png", ".jpg", ".jpeg"):
                               device = "iPad" if "iPad" in attachment.get("deviceName", "") else "iPhone"

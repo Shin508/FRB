@@ -417,7 +417,7 @@ struct CircularsView: View {
     var body: some View {
         CircularArchive(search:term)
             .frbNavigation("Circolari", target: .circulars)
-            .searchable(text:$search,prompt:"Cerca per titolo o numero")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Cerca per titolo o numero")
             .task(id:search) {
                 let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
                 guard query != term else { return }
@@ -452,44 +452,17 @@ private struct CircularArchive: View {
         let current = min(page,pages)
         ScrollViewReader { reader in
             List {
-                if let student {
-                    Picker("Destinatari",selection:$personal) {
-                        Text("Tutte").tag(false)
-                        Text(student.filterTitle).tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0))
-                }
-                VStack(alignment:.leading,spacing:6) {
-                    if filtered, let student {
-                        Label(student.label,systemImage:"person.2.fill").font(.headline).foregroundStyle(FRBStyle.blue)
-                        Text("Solo destinatari riconosciuti. In Tutte trovi anche gli avvisi da verificare.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        if sync.indexing { ProgressView("Controllo dell’archivio…").font(.caption) }
-                    }
-                    if !saved.isEmpty {
-                        Label(search.isEmpty && !filtered ? "\(saved.count) circolari in archivio" : (matches.count == 1 ? "1 risultato" : "\(matches.count) risultati"),
-                              systemImage:search.isEmpty ? "archivebox" : "magnifyingglass")
-                            .font(.headline).foregroundStyle(FRBStyle.heading).monospacedDigit()
-                        if pages > 1 {
-                            Text("Pagina \(current) di \(pages)").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
-                    if search.isEmpty && !saved.isEmpty {
-                        if !sync.preparation.isEmpty { Text(sync.preparation).font(.footnote).foregroundStyle(.secondary) }
-                        if sync.preparing {
-                            Button("Interrompi download testi",role:.cancel) { sync.stopPreparing(pause:true) }
-                        } else {
-                            Button("Scarica testi dell’anno",systemImage:"arrow.down.circle") { confirmDownload = true }
-                                .disabled(sync.busy)
-                        }
-                    }
-                    if !linkError.isEmpty { Text(linkError).font(.footnote).foregroundStyle(.secondary) }
-                }.id("archiveTop").listRowBackground(FRBStyle.blue.opacity(0.08))
+                archiveHeader(student: student, filtered: filtered, count: matches.count, current: current, pages: pages)
+                    .id("archiveTop")
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 18, bottom: 8, trailing: 18))
                 ForEach(matches.dropFirst((current-1)*20).prefix(20)) { row in
-                    SchoolLink { BulletinDetail(row:row) } label: { BulletinRow(row:row) }
+                    SchoolLink { BulletinDetail(row:row) } label: {
+                        BulletinRow(row: row).padding(16).modifier(HomeSurface())
+                    }
+                    .buttonStyle(SchoolPressStyle()).accessibilityIdentifier("circular.entry")
+                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
                 if matches.isEmpty && !saved.isEmpty && !(filtered && sync.indexing) {
                     ContentUnavailableView("Nessuna circolare trovata",systemImage:"doc.text.magnifyingglass",
@@ -513,7 +486,8 @@ private struct CircularArchive: View {
                     else { ContentUnavailableView("Archivio vuoto",systemImage:"tray",description:Text("Tocca Aggiorna per leggere le circolari della scuola.")) }
                 }
             }
-            .scrollContentBackground(.hidden).background(FRBStyle.canvas)
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .frame(maxWidth: 800).frame(maxWidth: .infinity).background(FRBStyle.canvas)
             .onChange(of:search) { _,_ in page = 1; reader.scrollTo("archiveTop",anchor:.top) }
             .onChange(of:personal) { _,_ in page = 1 }
             .onChange(of:student) { _,_ in page = 1; personal = true }
@@ -546,6 +520,66 @@ private struct CircularArchive: View {
             } else if tour == nil && saved.isEmpty && CircularSync.automatic { await sync.refresh(db) }
         }.sheet(item:$selected) { row in NavigationStack { BulletinDetail(row:row) } }
     }
+
+    private func archiveHeader(student: StudentClass?, filtered: Bool, count: Int, current: Int, pages: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let student {
+                Picker("Destinatari", selection: $personal) {
+                    Text("Tutte").tag(false)
+                    Text(student.filterTitle).tag(true)
+                }.pickerStyle(.segmented)
+                if filtered {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label(student.label, systemImage: "person.2.fill")
+                            .font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
+                        Text("Solo destinatari riconosciuti. In Tutte trovi anche gli avvisi da verificare.")
+                            .font(.footnote).foregroundStyle(AccessStyle.subdued)
+                        if sync.indexing { ProgressView("Controllo dell’archivio…").font(.caption) }
+                    }
+                }
+            }
+            if !saved.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        resultCount(filtered: filtered, count: count).fixedSize()
+                        Spacer(minLength: 0)
+                        downloadButton.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        resultCount(filtered: filtered, count: count)
+                        downloadButton
+                    }
+                }
+                if pages > 1 {
+                    Text("Pagina \(current) di \(pages)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
+            if search.isEmpty && !saved.isEmpty && !sync.preparation.isEmpty {
+                Text(sync.preparation).font(.footnote).foregroundStyle(.secondary)
+            }
+            if !linkError.isEmpty { Text(linkError).font(.footnote).foregroundStyle(FRBStyle.missing) }
+        }
+    }
+
+    private func resultCount(filtered: Bool, count: Int) -> some View {
+        let title = search.isEmpty && !filtered ? "\(saved.count) circolari in archivio" : (count == 1 ? "1 risultato" : "\(count) risultati")
+        return Text(title).font(.subheadline.bold()).monospacedDigit().foregroundStyle(FRBStyle.heading)
+    }
+
+    @ViewBuilder private var downloadButton: some View {
+        if search.isEmpty {
+            Group {
+                if sync.preparing {
+                    Button("Interrompi download testi", role: .cancel) { sync.stopPreparing(pause: true) }
+                } else {
+                    Button("Scarica testi dell’anno", systemImage: "arrow.down.circle") { confirmDownload = true }
+                        .disabled(sync.busy)
+                }
+            }
+            .buttonStyle(.borderless).font(.footnote.bold()).frame(minHeight: 44)
+        }
+    }
 }
 func matchingBulletins(_ rows:[SavedBulletin],search:String) -> [SavedBulletin] {
     let query = search.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -574,20 +608,71 @@ private struct AudienceLabel: View {
     }
 }
 
+// Solo composizione tipografica. Ricerca e lettura continuano a usare il titolo integrale.
+struct CircularHeading {
+    let number: String?
+    let title: String
+
+    init(_ raw: String) {
+        let prefix = raw.prefix(while: { $0.isNumber })
+        let rest = raw.dropFirst(prefix.count)
+        if (1...4).contains(prefix.count), rest.hasPrefix(" – "), rest.count > 3 {
+            number = String(prefix)
+            title = String(rest.dropFirst(3))
+        } else {
+            number = nil
+            title = raw
+        }
+    }
+}
+
+private struct CircularMasthead: View {
+    let heading: CircularHeading
+    let published: String
+    var article = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+        VStack(alignment: .leading, spacing: article ? 16 : 9) {
+            layout {
+                if let number = heading.number {
+                    Text("N. \(number)")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(DeskStyle.iris, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Circolare numero " + number)
+                }
+                Text(BulletinRow.publication(published))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(AccessStyle.subdued)
+            }
+            Text(heading.title)
+                .font(article ? .system(.title, design: .serif, weight: .bold) : DeskStyle.heading)
+                .lineSpacing(article ? 4 : 2).foregroundStyle(FRBStyle.heading)
+                .lineLimit(article || typeSize.isAccessibilitySize ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct BulletinRow: View {
     let row: SavedBulletin
+    var compact = false
     static func publication(_ raw: String) -> String { SchoolDay.publication(raw) }
     var body: some View {
-        VStack(alignment:.leading,spacing:7) {
-            Label(Self.publication(row.indexedDate),systemImage:"calendar")
-                .font(.caption.weight(.medium)).foregroundStyle(FRBStyle.blue)
-            Text(row.indexedTitle).font(.headline).foregroundStyle(FRBStyle.heading).lineLimit(3)
-            AudienceLabel(row:row)
+        VStack(alignment: .leading, spacing: 9) {
+            CircularMasthead(heading: CircularHeading(row.indexedTitle), published: row.indexedDate)
+            AudienceLabel(row: row)
             if !row.brief.isEmpty {
-                Label("Sintesi disponibile",systemImage:"text.alignleft").font(.caption.bold()).foregroundStyle(FRBStyle.blue)
-                    .padding(.horizontal,8).padding(.vertical,4).background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+                Label("Sintesi disponibile", systemImage: "sparkles")
+                    .font(.caption.bold()).foregroundStyle(FRBStyle.blue)
             }
-        }.multilineTextAlignment(.leading).padding(.vertical,9)
+        }
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, compact ? 6 : 0).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -654,17 +739,19 @@ struct BulletinDetail: View {
     private func article(_ item:Bulletin) -> some View {
         ScrollViewReader { reader in
             ScrollView {
-                VStack(alignment:.leading,spacing:18) {
-                    Label(BulletinRow.publication(item.published),systemImage:"calendar").font(.subheadline).foregroundStyle(FRBStyle.blue)
-                    Text(item.title).font(.system(.title2,weight:.bold))
+                VStack(alignment:.leading,spacing:20) {
+                    CircularMasthead(heading: CircularHeading(item.title), published: item.published, article: true)
+                        .accessibilityAddTraits(.isHeader)
                     AudienceLabel(row:row)
                     if !row.brief.isEmpty {
-                        DisclosureGroup("Sintesi",isExpanded:$expanded) {
-                            Text(row.brief).textSelection(.enabled).padding(.top,10)
+                        DisclosureGroup(isExpanded:$expanded) {
+                            Text(row.brief).lineSpacing(4).textSelection(.enabled).padding(.top,10)
+                        } label: {
+                            Label("Sintesi", systemImage: "sparkles").font(DeskStyle.heading)
                         }.padding().background(FRBStyle.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
                     }
-                    Divider()
-                    Text(item.body.isEmpty ? item.description : item.body).lineSpacing(5).textSelection(.enabled)
+                    SchoolTricolor().frame(width: 56, height: 4)
+                    Text(item.body.isEmpty ? item.description : item.body).font(.body).lineSpacing(6).textSelection(.enabled)
                     if item.body.isEmpty && !busy {
                         Button("Scarica testo e allegati") { Task { await caricaOriginale(item) } }
                     }
@@ -674,10 +761,11 @@ struct BulletinDetail: View {
                                 Button(file.name,systemImage:"paperclip") { load(file,item) }
                                     .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).disabled(busy)
                             }
-                        }.padding().background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
+                        }.padding().background(FRBStyle.canvas,in:RoundedRectangle(cornerRadius:18))
                     }
-                }.frame(maxWidth:720,alignment:.leading).padding(20).id("start")
+                }.frame(maxWidth:680,alignment:.leading).padding(22).id("start")
             }
+            .background(FRBStyle.surface)
             .onChange(of:expanded) { _, show in if show { reader.scrollTo("start",anchor:.top) } }
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:8) {
@@ -693,7 +781,7 @@ struct BulletinDetail: View {
                         ViewThatFits(in:.horizontal) {
                             HStack { actions(item) }
                             VStack { actions(item) }
-                        }.controlSize(.large).disabled(item.body.isEmpty)
+                        }.controlSize(.large).buttonBorderShape(.capsule).disabled(item.body.isEmpty)
                     }
                 }.padding(12).frame(maxWidth:.infinity).background(.bar)
             }

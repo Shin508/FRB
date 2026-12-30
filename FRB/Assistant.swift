@@ -216,6 +216,7 @@ struct AssistantView: View {
 
     var body: some View {
         transcript
+            .background(FRBStyle.canvas)
             .safeAreaInset(edge: .bottom, spacing: 0) { composer.tourTarget(.assistant) }
             .frbNavigation("Francesco Redi")
             .toolbar {
@@ -362,12 +363,12 @@ struct AssistantView: View {
 
     private var welcome: some View {
         VStack(spacing: 14) {
-            ServiceIcon(name:"bubble.left.and.text.bubble.right",size:58)
-            Text("Come posso aiutarti?").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
+            Notebook(symbol: "sparkles", size: 78)
+            Text("Come posso aiutarti?").font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
             if !aiEnabled { AIChoice() }
             else {
-                Label("Solo in FRB · Senza download del modello",systemImage:"lock.shield")
-                    .font(.subheadline).foregroundStyle(FRBStyle.blue)
+                Label("Sul dispositivo · Senza scaricare modelli",systemImage:"lock.shield")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(FRBStyle.success)
                 Text("Leggo i testi già salvati. Verifica le fonti e gli eventuali aggiornamenti in Circolari.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -429,7 +430,7 @@ struct AssistantView: View {
 
     private func bubble(_ text: String) -> some View {
         Text(verbatim: text).padding(.horizontal, 15).padding(.vertical, 11)
-            .background(FRBStyle.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+            .foregroundStyle(.white).background(DeskStyle.iris, in: RoundedRectangle(cornerRadius: 20))
             .padding(.leading, 40).frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -490,7 +491,8 @@ struct AssistantView: View {
                     }
                 }.labelStyle(.iconOnly).font(.largeTitle).frame(width: 44, height: 44)
             }
-            .padding(4).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26))
+            .padding(5).background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 26))
+            .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(FRBStyle.line).allowsHitTesting(false) }
         }.frame(maxWidth:720).tint(FRBStyle.blue).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
     }
 

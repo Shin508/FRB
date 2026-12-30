@@ -20,9 +20,9 @@ struct SettingsView:View {
     var body:some View {
         List {
             HStack(spacing:16) {
-                Image("Brand").resizable().frame(width:62,height:62).clipShape(RoundedRectangle(cornerRadius:16))
+                Image("Brand").resizable().scaledToFit().frame(width:52,height:52).padding(4).background(.white, in: Circle()).clipShape(Circle())
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Francesco Redi").font(.title2.bold()).foregroundStyle(FRBStyle.heading)
+                    Text("Francesco Redi").font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
                     Text("Versione " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.0"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -84,7 +84,7 @@ private struct NotificationSettings:View {
                 else if circulars { Text("Controllo locale negli intervalli concessi da iOS.").font(.footnote) }
             }
             Section("Gmail") {
-                if gmail.primary.isEmpty { Text("Collega il tuo account dalla scheda Gmail.").foregroundStyle(.secondary) }
+                if gmail.primary.isEmpty { Text("Per collegare Gmail, tocca la busta in alto su Oggi.").foregroundStyle(.secondary) }
                 else {
                     LabeledContent("Casella per le push",value:gmail.primary)
                     Toggle("Avvisi locali per tutte le caselle",isOn: notification($gmailLocal))

@@ -109,12 +109,20 @@ struct AgendaView: View {
     @State var new = false
     var body: some View {
         List {
-            Picker("Mostra",selection:$kind) { ForEach(NativeKind.allCases,id:\.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
+            Picker("Mostra",selection:$kind) { ForEach(NativeKind.allCases,id:\.self) { Text($0.rawValue) } }
+                .pickerStyle(.segmented).listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             if !agenda.connected(kind) {
-                Text("L’accesso completo consente di leggere e modificare gli elementi. Le modifiche possono sincronizzarsi con altri dispositivi. Puoi revocarlo nelle impostazioni di iOS.").font(.footnote)
+                VStack(spacing: 12) {
+                    Notebook(symbol: kind == .event ? "calendar" : "bell.fill")
+                    Text(kind == .event ? "Calendario Apple" : "Promemoria Apple")
+                        .font(DeskStyle.title).foregroundStyle(FRBStyle.heading)
+                    Text("L’accesso completo consente di leggere e modificare gli elementi. Le modifiche possono sincronizzarsi con altri dispositivi. Puoi revocarlo nelle impostazioni di iOS.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }.multilineTextAlignment(.center).padding(.vertical, 16).frame(maxWidth: .infinity)
                 Button("Collega " + (kind == .event ? "Calendario Apple":"Promemoria Apple")) {
                     Task { do { try await agenda.access(kind); await agenda.reload() } catch { agenda.status = error.localizedDescription } }
-                }
+                }.font(.headline).frame(maxWidth: .infinity, minHeight: 44)
             } else if kind == .event {
                 let calendars = agenda.personalCalendars
                 let owned = agenda.owned
@@ -144,12 +152,19 @@ struct AgendaView: View {
                 if agenda.reminders.isEmpty { Text("Nessun promemoria in sospeso") }
             }
             if !agenda.status.isEmpty { Text(agenda.status) }
-        }.navigationTitle("Agenda").toolbar { Button("Aggiungi",systemImage:"plus") { new = true } }
+        }.scrollContentBackground(.hidden).background(FRBStyle.canvas)
+        .navigationTitle("Agenda").toolbar { Button("Aggiungi",systemImage:"plus") { new = true } }
         .sheet(isPresented:$new) { NavigationStack { NativeEditor(kind:kind,title:"",date:.now,notes:"") } }
         .task { await agenda.reload() }
     }
     func eventRow(_ event:EKEvent) -> some View {
-        VStack(alignment:.leading) { Text(event.title ?? "Evento"); Text(event.startDate.formatted()).font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing: 12) {
+            ServiceIcon(name: "calendar", size: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(event.title ?? "Evento").font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
+                Text(event.startDate.formatted()).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.padding(.vertical, 4)
     }
 }
 

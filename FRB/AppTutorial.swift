@@ -3,28 +3,28 @@ import SwiftUI
 enum TourStep: Int, CaseIterable {
     case today, circulars, mail, school, agenda, tasks, timetable, collections, documents, settings, assistant, profile
 
-    var tab: Int {
+    var tab: MainTab {
         switch self {
-        case .today, .profile: 0
-        case .circulars: 1
-        case .mail: 2
-        case .assistant: 4
-        default: 3
+        case .today, .profile, .mail: .today
+        case .tasks, .timetable, .agenda: .study
+        case .circulars: .circulars
+        case .assistant: .assistant
+        case .school, .collections, .documents, .settings: .school
         }
     }
 
     var content: (title: String, symbol: String, text: String) {
         switch self {
         case .today:
-            ("La tua giornata", "house.fill", "Tocca il riquadro illuminato per provare l’orario senza salvare dati. Su Oggi vedrai quanto manca alla fine della lezione. Con i cursori in alto riordini la pagina.")
+            ("La tua giornata", "sun.max.fill", "Tocca la lezione per provare l’orario senza salvare dati. In Oggi vedrai quanto manca alla fine della lezione. Con i cursori in alto riordini la pagina.")
         case .circulars:
-            ("Circolari", "doc.text.fill", "FRB filtra gli avvisi in base a classe, indirizzo e sede. Cerca per numero o titolo. In Tutte trovi l’archivio completo.")
+            ("Circolari", "newspaper.fill", "FRB filtra gli avvisi in base a classe, indirizzo e sede. Cerca per numero o titolo. In Tutte trovi l’archivio completo.")
         case .mail:
-            ("Gmail", "envelope.fill", "Accedi con Google e scegli se vuoi anche inviare email. Dal menu puoi cambiare casella. Il filtro agisce sui messaggi già caricati.")
+            ("Gmail", "envelope.fill", "Apri la busta in alto su Oggi. Accedi con Google e scegli se vuoi anche inviare email. Dal menu cambi casella. Il filtro usa i messaggi già caricati.")
         case .school:
-            ("Scuola", "books.vertical.fill", "Qui trovi sei strumenti. Per passare direttamente a quello che ti interessa, apri l’indice in alto nella guida.")
+            ("Scuola", "building.columns.fill", "Qui trovi raccolte, documenti, impostazioni e i servizi del tuo istituto. Per compiti, orario e agenda passa a Studio.")
         case .agenda:
-            ("Agenda", "calendar", "Collega Calendario o Promemoria di Apple e scegli gli elenchi da mostrare. Con il + prepari un evento o un promemoria.")
+            ("Agenda", "calendar", "In Studio scegli Agenda. Collega Calendario o Promemoria di Apple e scegli gli elenchi da mostrare. Con il + prepari un evento o un promemoria.")
         case .tasks:
             ("Attività", "checklist", "Con Nuova attività aggiungi compiti e verifiche. Per spuntare un compito direttamente da Oggi, tocca il cerchio accanto al titolo.")
         case .timetable:
@@ -36,7 +36,7 @@ enum TourStep: Int, CaseIterable {
         case .settings:
             ("Impostazioni", "gearshape.fill", "Cambia aspetto e avvisi. In Privacy e assistente gestisci chat e blocco. In Archivio ed esportazione gestisci i dati locali.")
         case .assistant:
-            ("Assistente IA", "bubble.left.and.bubble.right.fill", "Scrivi cosa vuoi ricordare e controlla la proposta prima di salvarla. Puoi anche cercare circolari e verificare variazioni di orario in FRB.")
+            ("Assistente IA", "sparkles", "Scrivi cosa vuoi ricordare e controlla la proposta prima di salvarla. Puoi anche cercare circolari e verificare variazioni di orario in FRB.")
         case .profile:
             ("Il tuo profilo", "person.crop.circle.fill", "Da Oggi tocca la foto o le iniziali per cambiare i tuoi dati. Qui trovi anche Rivedi il tutorial. Quando vuoi, premi Inizia.")
         }
@@ -52,7 +52,7 @@ enum TourStep: Int, CaseIterable {
         case .mail:
             ("3 messaggi in arrivo", "Filtra da leggere", "1 da leggere · Modulo per il museo", "envelope.badge.fill")
         case .school:
-            ("Devi segnare una scadenza?", "Trova lo strumento", "Attività · Compiti e verifiche", "checklist")
+            ("Dove trovi il modulo?", "Trova lo strumento", "Documenti · File e allegati", "folder.fill")
         case .agenda:
             ("Visita al museo · Venerdì", "Aggiungi evento", "Venerdì · 9–12\nVisita al museo", "calendar.badge.checkmark")
         case .tasks:
@@ -136,7 +136,7 @@ private struct TabButtonProbe: UIViewRepresentable {
                 }
                 return view.subviews.flatMap { buttons($0) }
             }
-            guard let bar = findBar(window), let count = bar.items?.count, count == 5 else {
+            guard let bar = findBar(window), let count = bar.items?.count, count == MainTab.allCases.count else {
                 report?([:])
                 return
             }
@@ -196,7 +196,7 @@ struct AppTutorial: View {
     var body: some View {
         GeometryReader { proxy in
             let bounds = proxy.frame(in: .global)
-            let nativeTab = [.circulars, .mail, .school].contains(step) ? tabFrames[step.tab] : nil
+            let nativeTab = [.circulars, .school].contains(step) ? tabFrames[step.tab.rawValue] : nil
             let layout = TourLayout(bounds: bounds, target: nativeTab ?? targets.frames[step])
             ZStack {
                 spotlight(layout.hole, round: step == .profile || nativeTab != nil)

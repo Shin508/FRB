@@ -700,7 +700,9 @@ final class FRBTests: XCTestCase {
     }
 
     func testTourCoversAllSections() {
-        XCTAssertEqual(Set(TourStep.allCases.map(\.tab)), Set(0...4))
+        XCTAssertEqual(Set(TourStep.allCases.map(\.tab)), Set(MainTab.allCases))
+        XCTAssertEqual(TourStep.mail.tab, .today)
+        for step in [TourStep.tasks, .agenda, .timetable] { XCTAssertEqual(step.tab, .study) }
         XCTAssertEqual(TourStep.allCases.map(\.rawValue), Array(0..<TourStep.allCases.count))
         XCTAssertEqual(TourStep.allCases.last, .profile)
         XCTAssertEqual(Set(TourStep.allCases.map { $0.example.action }).count, 12)
@@ -934,6 +936,16 @@ final class FRBTests: XCTestCase {
         let oldest = try SavedBulletin.lookup("https://www.isfrancescoredi.edu.it/circolare/1/",in:db)
         XCTAssertEqual(oldest?.indexedTitle,"N. 1")
         XCTAssertNil(try SavedBulletin.lookup("missing",in:db))
+    }
+
+    func testCircularHeadingKeepsUnnumberedAndAmbiguousTitles() {
+        let example = CircularHeading("042 – Orario – Rettifica")
+        XCTAssertEqual(example.number, "042")
+        XCTAssertEqual(example.title, "Orario – Rettifica")
+        for raw in ["Avviso", "3 giorni di studio", "N. 21 Assemblea", "2026/27 – Orario", "12 – ", ""] {
+            XCTAssertNil(CircularHeading(raw).number)
+            XCTAssertEqual(CircularHeading(raw).title, raw)
+        }
     }
 
     @MainActor func testArchiveSearchIncludesOlderPagesAndExactNumbers() throws {

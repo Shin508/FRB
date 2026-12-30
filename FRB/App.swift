@@ -329,13 +329,23 @@ private struct WelcomeAnimation: View {
     }
 }
 
+// L'ordine coincide con quello della barra nativa misurata dalla guida.
+enum MainTab: Int, CaseIterable {
+    case today, study, circulars, school, assistant
+}
+
+enum TodayPage: Hashable { case gmail }
+
 struct RootTabs: View {
     @ObservedObject private var cloud = CloudAccount.shared
     @Binding var pendingRoute: URL?
     let tour: TourStep?
     @State private var targets = TourTargets()
-    @State private var selectedTab = 0
-    private var tab: Int { tour?.tab ?? selectedTab }
+    @State private var selectedTab = MainTab.today
+    private var tab: MainTab { tour?.tab ?? selectedTab }
+    @State private var todayPath: [TodayPage] = []
+    @State private var studyPage = StudyPage.attivita
+    @State private var studyVisit = 0
     @State private var schoolPath: [SchoolRoute] = []
     @AppStorage("openGmail") private var openGmail = false
     @AppStorage("openCircular") var open = ""
@@ -379,13 +389,31 @@ struct RootTabs: View {
 
     private var tabs: some View {
         TabView(selection: Binding(get: { tab }, set: { if tour == nil { selectedTab = $0 } })) {
-            NavigationStack { Dashboard() }.modifier(TabArrival(active:tab == 0)).tabItem { Label("Oggi",systemImage:"house.fill") }.tag(0)
-            NavigationStack { CircularsView() }.modifier(TabArrival(active:tab == 1)).tabItem { Label("Circolari",systemImage:"doc.text.fill") }.tag(1)
-            NavigationStack { GmailView() }.modifier(TabArrival(active:tab == 2)).tabItem { Label("Gmail",systemImage:"envelope.fill") }.tag(2)
+            NavigationStack(path: $todayPath) {
+                Dashboard(openMail: { todayPath = [.gmail] })
+                    .navigationDestination(for: TodayPage.self) { _ in GmailView() }
+            }
+            .modifier(TabArrival(active: tab == .today))
+            .tabItem { Label("Oggi", systemImage: "sun.max") }.tag(MainTab.today)
+
+            NavigationStack { StudyView(page: $studyPage) }
+                .id(studyVisit)
+                .modifier(TabArrival(active: tab == .study))
+                .tabItem { Label("Studio", systemImage: "book.pages") }.tag(MainTab.study)
+
+            NavigationStack { CircularsView() }
+                .modifier(TabArrival(active: tab == .circulars))
+                .tabItem { Label("Circolari", systemImage: "newspaper") }.tag(MainTab.circulars)
+
             NavigationStack(path:$schoolPath) {
                 SchoolView().navigationDestination(for:SchoolRoute.self) { $0.destination.id($0) }
-            }.modifier(TabArrival(active:tab == 3)).tabItem { Label("Scuola",systemImage:"books.vertical.fill") }.tag(3)
-            NavigationStack { AssistantView() }.modifier(TabArrival(active:tab == 4)).tabItem { Label("IA",systemImage:"bubble.left.and.bubble.right.fill") }.tag(4)
+            }
+            .modifier(TabArrival(active: tab == .school))
+            .tabItem { Label("Scuola", systemImage: "building.columns") }.tag(MainTab.school)
+
+            NavigationStack { AssistantView() }
+                .modifier(TabArrival(active: tab == .assistant))
+                .tabItem { Label("IA", systemImage: "sparkles") }.tag(MainTab.assistant)
         }.tint(FRBStyle.blue)
     }
 
@@ -397,8 +425,8 @@ struct RootTabs: View {
             guard phase == .active, !FRBApp.testing else { return }
             Task { await agenda.reload() }
         }
-        .onChange(of:open,initial:true) { _,value in if !value.isEmpty { selectedTab = 1 } }
-        .onChange(of:assistant,initial:true) { _,value in if value { selectedTab = 4; assistant = false } }
+        .onChange(of:open,initial:true) { _,value in if !value.isEmpty { selectedTab = .circulars } }
+        .onChange(of:assistant,initial:true) { _,value in if value { selectedTab = .assistant; assistant = false } }
         .onChange(of:includeContext) { _,enabled in
             if enabled && !sync.busy { sync.prepareTexts(db,all:false) }
         }
@@ -406,19 +434,33 @@ struct RootTabs: View {
             let gmail = Gmail.shared
             let id = FRBSpace.defaults.string(forKey:"openMailbox") ?? "primary"
             gmail.select(id == "primary" ? gmail.accounts.first?.id ?? "" : id)
-            selectedTab = 2
+            todayPath = [.gmail]
+            selectedTab = .today
             openGmail = false
         } }
         .onChange(of:pendingRoute,initial:true) { _,url in
             guard let url else { return }
-            if let route = SchoolRoute(rawValue:url.host ?? "") {
+            let host = url.host ?? ""
+            if let page = StudyPage(rawValue: host) {
+                // Un link deve arrivare alla sezione richiesta anche da un editor aperto.
+                studyPage = page
+                studyVisit += 1
+                selectedTab = .study
+            } else if let route = SchoolRoute(rawValue: host) {
                 schoolPath = [route]
-                selectedTab = 3
+                selectedTab = .school
             } else {
                 if url.host == "circolari", let source = (WidgetData.read() ?? WidgetSnapshot()).circularSource(for:url) {
                     open = source
                 }
-                selectedTab = ["oggi":0,"circolari":1,"gmail":2,"scuola":3,"assistente":4][url.host ?? ""] ?? 0
+                switch host {
+                case "circolari": selectedTab = .circulars
+                case "assistente": selectedTab = .assistant
+                case "scuola": selectedTab = .school
+                default:
+                    todayPath = host == "gmail" ? [.gmail] : []
+                    selectedTab = .today
+                }
             }
             pendingRoute = nil
         }.task(id:phase) {

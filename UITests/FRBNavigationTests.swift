@@ -1,13 +1,15 @@
 import XCTest
 
 final class FRBNavigationTests:XCTestCase {
-    // Solo schermate della configurazione senza rete e senza credenziali.
-    private func captureAccess(_ name: String) {
+    // Solo simulatori di prova, con profilo sintetico e archivio in memoria.
+    private func capture(_ name: String, area: String = "App") {
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = "FRB-Accesso-" + name
+        image.name = "FRB-" + area + "-" + name
         image.lifetime = .keepAlways
         add(image)
     }
+
+    private func captureAccess(_ name: String) { capture(name, area: "Accesso") }
 
     func testCloudFormsWithoutNetwork() {
         let app = XCUIApplication()
@@ -96,6 +98,10 @@ final class FRBNavigationTests:XCTestCase {
         app.open(URL(string:"stefy://agenda")!)
         XCTAssertTrue(app.segmentedControls.buttons["Evento"].waitForExistence(timeout:10))
         XCTAssertTrue(app.segmentedControls.buttons["Evento"].isSelected)
+        app.open(URL(string:"stefy://gmail")!)
+        XCTAssertTrue(app.navigationBars["Gmail"].waitForExistence(timeout:10))
+        app.open(URL(string:"stefy://oggi")!)
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:10))
     }
 
     func testWelcomeReturnsToTheOpenProfile() {
@@ -288,13 +294,22 @@ final class FRBNavigationTests:XCTestCase {
     func testMainSectionsAndPreferences() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.tabBars.buttons["Gmail"].exists)
+        let mail = app.buttons["Gmail"].firstMatch
+        XCTAssertTrue(mail.waitForExistence(timeout: 8))
+        mail.tap()
+        XCTAssertTrue(app.navigationBars["Gmail"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Accedi con Google"].waitForExistence(timeout: 8))
+        capture("Gmail")
+        app.navigationBars["Gmail"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 8))
         app.tabBars.buttons["Scuola"].tap()
         app.buttons["Impostazioni"].tap()
         XCTAssertTrue(app.navigationBars["Impostazioni"].exists)
         app.navigationBars.buttons.element(boundBy:0).tap()
-        for (tab,title) in [("Scuola","Scuola"),("IA","Francesco Redi"),("Circolari","Circolari"),("Gmail","Gmail")] {
+        for (tab,title) in [("Scuola","Scuola"),("IA","Francesco Redi"),("Circolari","Circolari"),("Studio","Attività")] {
             app.tabBars.buttons[tab].tap()
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:3))
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:8))
         }
     }
     func testAssistantHistoryAndNewChat() {
@@ -309,11 +324,21 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(app.navigationBars["Francesco Redi"].exists)
     }
 
-    func testAgendaInSchool() {
+    func testStudySections() {
         let app = launch()
-        app.tabBars.buttons["Scuola"].tap()
+        openTab("Studio",title:"Attività",in:app)
+        XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 10))
+        capture("Attivita")
+        app.buttons["Orario"].tap()
+        XCTAssertTrue(app.navigationBars["Orario"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Aggiungi lezione"].waitForExistence(timeout: 8))
+        capture("Orario")
         app.buttons["Agenda"].tap()
-        XCTAssertTrue(app.navigationBars["Agenda"].waitForExistence(timeout:3))
+        XCTAssertTrue(app.navigationBars["Agenda"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.segmentedControls.buttons["Evento"].waitForExistence(timeout: 8))
+        capture("Agenda")
+        app.buttons["Attività"].tap()
+        XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 8))
     }
 
     func testQuickTaskFromToday() {
@@ -337,14 +362,18 @@ final class FRBNavigationTests:XCTestCase {
 
     func testCreateAssignmentAndSeeItOnDashboard() {
         let app = launch()
-        app.tabBars.buttons["Scuola"].tap()
-        app.buttons["Attività"].tap()
+        openTab("Studio",title:"Attività",in:app)
+        XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 8))
         app.buttons["Nuova attività"].tap()
         app.textFields["Titolo"].tap()
         app.textFields["Titolo"].typeText("Ripasso di elettronica")
         app.buttons["Crea attività"].tap()
-        app.tabBars.buttons["Oggi"].tap()
-        XCTAssertTrue(app.staticTexts["Ripasso di elettronica"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Crea attività"].waitForNonExistence(timeout: 8))
+        app.buttons["Oggi"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Ripasso di elettronica"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Completa Ripasso di elettronica"].waitForExistence(timeout: 8))
+        capture("Oggi")
     }
     func testCollectionWithoutParticipants() {
         let app = launch()
@@ -393,6 +422,8 @@ final class FRBNavigationTests:XCTestCase {
         app.launch()
         openTab("Scuola",title:"Scuola",in:app)
         let documents = app.buttons["Documenti"].firstMatch
+        XCTAssertTrue(documents.waitForExistence(timeout: 8))
+        capture("Servizi")
         if !documents.isHittable { app.swipeUp() }
         documents.tap()
         let row = app.buttons["documents.row"].firstMatch
@@ -419,11 +450,19 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(filter.waitForExistence(timeout:15))
         XCTAssertTrue(filter.isSelected)
         XCTAssertTrue(app.staticTexts["3C · Informatica"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:12))
+        capture("Classe")
         app.segmentedControls.buttons["Tutte"].tap()
-        XCTAssertTrue(app.staticTexts["4 circolari in archivio"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["4 circolari in archivio"].waitForExistence(timeout:12))
+        capture("Circolari")
         filter.tap()
-        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:12))
+        let row = app.descendants(matching: .any)["circular.entry"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Circolare"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Messaggio"].waitForExistence(timeout: 8))
+        capture("Lettura")
     }
 
     func testCircularAnswerOffline() {

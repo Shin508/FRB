@@ -4,7 +4,13 @@ Il ramo di lavoro e di pubblicazione dell’app e dei widget è [`frb-app`](http
 
 FRB include l’indice delle circolari pubblicate nell’archivio della scuola e lo aggiorna tramite HTTPS. La ricerca per numero e titolo copre tutte le pagine. Ogni pagina mostra fino a 20 risultati. Aprendo una voce, l’app recupera testo e allegati dal sito ufficiale.
 
-Progetto SwiftUI per iOS 17 e successivi. Le cinque schede principali usano una barra compatta traslucida con il logo della scuola. Se lo spazio è ridotto, la barra dà priorità al titolo e ai comandi.
+Progetto SwiftUI per iOS 17 e successivi. La barra principale comprende **Oggi**, **Studio**, **Circolari**, **Scuola** e **IA**.
+
+- In **Oggi** trovi la lezione, le scadenze e i pannelli personalizzabili. La busta in alto apre **Gmail**. Tocca i cursori per cambiare l’ordine dei pannelli o nasconderli.
+- **Studio** apre Attività. I pulsanti in alto consentono di passare a Orario e Agenda. I collegamenti dei widget continuano ad aprire la destinazione richiesta.
+- **Circolari** mostra numero, data, titolo e destinatari riconosciuti. Puoi usare la ricerca e passare dal filtro del profilo a Tutte.
+- **Scuola** raccoglie Raccolte di classe, Documenti, Impostazioni e i servizi disponibili per il tuo account.
+- In **IA** trovi l’assistente locale, la cronologia e le preferenze.
 
 ## Mappa del progetto in Obsidian
 
@@ -57,7 +63,7 @@ Un singolo elemento si apre subito. Le foto importate insieme compaiono in **Ult
 | Raccolte di classe | Raccolte aperte per scadenza, con il numero di partecipanti a posto. |
 | Ultime circolari | Ultime pubblicazioni in archivio. Per limitare i risultati attiva **Solo per il mio profilo**. Tocca un titolo per aprire la circolare. |
 | Circolari e raccolte | Due aree toccabili. Attiva entrambe le voci per vederle insieme. |
-| Agenda | Eventi dei calendari visibili e promemoria incompleti collegati da Scuola → Agenda. |
+| Agenda | Eventi dei calendari visibili e promemoria incompleti collegati da Studio → Agenda. |
 | Attività | Compiti e verifiche da finire, in ordine di scadenza. |
 | Prossime lezioni | Primo giorno con lezioni a partire da domani. L’opzione abilita anche la lettura delle lezioni con Siri. |
 | Circolari dal sito | Legge il feed pubblico direttamente dalla scuola, anche quando manca il gruppo condiviso. Funziona senza il filtro del profilo e resta attivo con il blocco di FRB. Per interrompere le richieste rimuovi il widget. |
@@ -78,8 +84,8 @@ La distribuzione privata usa direttamente Firebase Authentication email/password
 - Da Scuola → Amministrazione si esaminano richieste e utenti. Per disabilitazione o eliminazione Auth di terzi serve la console Firebase. I dati scolastici sul dispositivo sono separati per UID. Non disinstallare una versione con dati locali prima della migrazione.
 - Il [portale del proprietario](admin-web/README.md) condivide il database dell’app. Dalla build 9 la prima configurazione salvata sul portale abilita in Scuola le informazioni, le comunicazioni e l’assistenza configurate. Oggi può mostrare un banner e un avviso urgente. Le notifiche a dispositivo chiuso restano separate.
 - In **Password dimenticata?** richiedi il link oppure seleziona **Ho già il link**. **Crea account** separa i dati personali dalla scelta del ruolo e della scuola. La freccia in alto torna al passaggio precedente. La pagina **Account sospeso** evidenzia il motivo quando disponibile. Dopo la riattivazione usa **Aggiorna stato** e accedi nuovamente se la sessione è stata revocata.
-- Per verificare impaginazione, marchio e leggibilità, la CI iOS conserva per sette giorni le anteprime **FRB-anteprime-accesso** dei moduli senza rete su iPhone e iPad. I test usano soltanto schermate vuote o dati di esempio.
-- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 13 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
+- Per verificare impaginazione, marchio e leggibilità, la CI iOS conserva per sette giorni le anteprime **FRB-anteprime-accesso** dei moduli e delle sezioni principali su iPhone e iPad. I test usano soltanto schermate vuote o dati di esempio.
+- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 14 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
 - La CI genera lo ZIP pubblico privo dei parametri Firebase privati. Per la copia da rifirmare salvare il plist client in Config/GoogleService-Info.plist e usare `python scripts/host_ipa.py PERCORSO_ZIP SHA256_GITHUB` con il digest della build verificata. Output separato in build/FRB-privata. Su Mac è possibile generare Config/Accounts.xcconfig con `python3 scripts/accounts-config.py`. Non pubblicare configurazione o copia personalizzata. Mantenere bundle e App Group su entrambi i target. Il pacchetto da rifirmare non abilita FCM o App Attest.
 - Per ripetere i test usare Node 22+, Java 25 e gli emulatori. Il progetto demo-frb rimane isolato. Per la prova su simulatore iOS vedere il job test in .github/workflows/ios.yml. La stessa build Debug accetta -FRBEmulators. La copia Release usa esclusivamente Firebase per gli account.
 
@@ -113,7 +119,7 @@ Il cerchio in alto a sinistra su **Oggi** apre il profilo. Puoi anche raggiunger
 
 ## Gmail su iPhone e iPad
 
-Apri la scheda Gmail e scegli **Accedi con Google**. Scegli **Solo lettura** oppure **Lettura e invio**. Per ridurre i permessi di un account già collegato revoca la concessione precedente nelle [connessioni Google](https://myaccount.google.com/connections) e ricollegalo. Agenda è in **Scuola → Agenda**.
+Da **Oggi** tocca la busta in alto e scegli **Accedi con Google**. Scegli **Solo lettura** oppure **Lettura e invio**. Per ridurre i permessi di un account già collegato revoca la concessione precedente nelle [connessioni Google](https://myaccount.google.com/connections) e ricollegalo. Agenda è in **Studio → Agenda**.
 
 Dal menu dell’account scegli **Aggiungi account** per collegare più caselle. Lo stesso menu permette di cambiarle o scollegarle singolarmente. Verifica il mittente nel campo **Da** della nuova email. La ricerca e il filtro **Da leggere** si applicano ai messaggi caricati nella casella visibile. Su iPad, con spazio sufficiente, il messaggio si apre accanto all’elenco.
 
