@@ -393,7 +393,7 @@ struct AssistantView: View {
                 Button("Crea una raccolta di classe",systemImage:"person.2.fill") {
                     input = "Crea una raccolta di classe"
                     send()
-                }.buttonStyle(.bordered).tint(FRBStyle.blue)
+                }.schoolAction(.secondary)
             }
             ForEach(prompts, id: \.self) { prompt in
                 Button {
@@ -401,18 +401,22 @@ struct AssistantView: View {
                     composing = true
                 } label: {
                     HStack {
-                        Text(prompt).multilineTextAlignment(.leading)
+                        Text(prompt).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
                         Spacer()
-                        Image(systemName: "arrow.up.left").foregroundStyle(FRBStyle.blue)
-                    }.font(.subheadline.weight(.medium)).padding(14).modifier(HomeSurface())
-                }.buttonStyle(.plain)
+                        Image(systemName: "arrow.up.left").font(.subheadline.bold()).foregroundStyle(FRBStyle.blue)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(FRBStyle.heading)
+                    .padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 48)
+                    .modifier(HomeSurface()).contentShape(Rectangle())
+                }.buttonStyle(SchoolPressStyle())
             }
             let chats = ChatSummary.recent(allLines)
             if bulletin == nil && !chats.isEmpty {
                 HStack {
                     Text("Chat recenti").font(.headline)
                     Spacer()
-                    Button("Tutte") { showingHistory = true }.font(.subheadline)
+                    Button("Tutte") { showingHistory = true }.schoolAction(.compact, expanded: false)
                 }.padding(.top, 8)
                 VStack(spacing: 0) {
                     ForEach(chats.prefix(3)) { chat in
@@ -441,9 +445,9 @@ struct AssistantView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(verbatim: line.text).lineSpacing(4).textSelection(.enabled)
                     if line.role.hasPrefix("book:"), let book = books.first(where:{ "book:" + $0.alertID == line.role }) {
-                        NavigationLink("Apri raccolta") { BookDetail(book:book) }.buttonStyle(.bordered)
+                        NavigationLink("Apri raccolta") { BookDetail(book:book) }.schoolAction(.compact, expanded: false)
                     } else if line.role.hasPrefix("task:"), let task = tasks.first(where:{ "task:" + $0.alertID == line.role }) {
-                        NavigationLink("Apri attività") { EditTask(item:task) }.buttonStyle(.bordered)
+                        NavigationLink("Apri attività") { EditTask(item:task) }.schoolAction(.compact, expanded: false)
                     }
                     ForEach(line.sourceLinks ?? [], id: \.self) { raw in
                         ChatSource(raw)

@@ -162,7 +162,7 @@ struct Dashboard: View {
                 if card == "Attività aperte" {
                     Button { addingTask = true } label: {
                         Image(systemName: "plus").font(.headline).foregroundStyle(.white)
-                            .frame(width: 32, height: 32).background(DeskStyle.iris, in: Circle())
+                            .frame(width: 34, height: 34).background(DeskStyle.blue, in: Circle())
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("Nuova attività").padding(.vertical, -6)
                 } else if linked {
@@ -211,9 +211,12 @@ struct Dashboard: View {
                     Text("\(next.end-now) min alla fine").monospacedDigit().font(.caption.weight(.medium))
                 } else {
                     HStack(spacing: 6) {
-                        Text("Apri orario")
-                        Image(systemName: "arrow.right")
-                    }.font(.subheadline.bold())
+                        Text("Apri orario").font(DeskStyle.compactAction)
+                        Image(systemName: "arrow.right").font(.subheadline.bold())
+                    }
+                    .foregroundStyle(FRBStyle.action)
+                    .padding(.horizontal, 15).padding(.vertical, 8)
+                    .background(.white, in: Capsule())
                 }
             }
             .multilineTextAlignment(.leading).padding(20)
@@ -229,7 +232,7 @@ struct Dashboard: View {
             Image(systemName: icon).foregroundStyle(color).font(.headline)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.bold()).foregroundStyle(FRBStyle.heading)
+                Text(title).font(DeskStyle.compactAction).foregroundStyle(FRBStyle.heading)
                 Text("\(count) \(detail)").font(.caption).foregroundStyle(.secondary)
                     .monospacedDigit().contentTransition(.numericText())
             }
@@ -336,15 +339,5 @@ private struct LatestRows: View {
         ForEach(rows.prefix(2)) { row in
             SchoolLink { BulletinDetail(row:row) } label: { BulletinRow(row:row, compact: true) }
         }
-    }
-}
-
-struct SchoolPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration:Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:configuration.isPressed)
     }
 }

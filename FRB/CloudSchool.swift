@@ -187,7 +187,7 @@ private struct Administration:View {
         Section("Panoramica") {
             Button(computing ? "Calcolo in corso…" : "Aggiorna statistiche") {
                 Task { await statistics() }
-            }.disabled(computing)
+            }.schoolAction(.secondary).disabled(computing)
             if let total = totals["all"] {
                 LabeledContent("Utenti registrati",value:"\(total)")
                 ForEach(SchoolRole.publicChoices,id:\.self) { value in
@@ -313,18 +313,18 @@ private struct UserReview:View {
                     Section("Decisione") {
                         TextField("Motivazione",text:$reason,axis:.vertical)
                         if user.state == "pending" {
-                            Button("Approva richiesta") { decide("approve") }
-                            Button("Richiedi correzione") { decide("correction") }.disabled(reason.isEmpty)
+                            Button("Approva richiesta") { decide("approve") }.schoolAction()
+                            Button("Richiedi correzione") { decide("correction") }.schoolAction(.secondary).disabled(reason.isEmpty)
                             Button("Rifiuta",role:.destructive) { decide("reject") }.disabled(reason.isEmpty)
                         }
                         if user.state == "active" {
-                            Button("Salva ruolo e classi") { decide("assign") }
+                            Button("Salva ruolo e classi") { decide("assign") }.schoolAction()
                             if user.role != .student || !user.groups.isEmpty {
                                 Button("Revoca ruolo e classi",role:.destructive) { decide("revokeRole") }
                             }
                             Button("Sospendi",role:.destructive) { decide("suspend") }.disabled(reason.isEmpty)
                         }
-                        if user.state == "suspended" { Button("Riattiva") { decide("restore") } }
+                        if user.state == "suspended" { Button("Riattiva") { decide("restore") }.schoolAction() }
                         Text("La sospensione blocca i dati FRB. Per disabilitare o cancellare un altro account Authentication usa la console Firebase.").font(.footnote)
                         Link("Apri Firebase Authentication",destination:URL(string:"https://console.firebase.google.com/project/frb-francesco-redi/authentication/users")!)
                     }
@@ -497,7 +497,7 @@ private struct ClassBoard:View {
                     bodyText=""
                     await load()
                 }
-            }.disabled(title.isEmpty || bodyText.isEmpty || account.busy)
+            }.schoolAction().disabled(title.isEmpty || bodyText.isEmpty || account.busy)
         }
     }
     private func load() async {

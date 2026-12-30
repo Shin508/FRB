@@ -11,6 +11,13 @@ final class FRBNavigationTests:XCTestCase {
 
     private func captureAccess(_ name: String) { capture(name, area: "Accesso") }
 
+    private func checkAction(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(button.waitForExistence(timeout: 8), file: file, line: line)
+        let frame = button.frame
+        XCTAssertGreaterThanOrEqual(frame.height, 44, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.width, 44, file: file, line: line)
+    }
+
     func testCloudFormsWithoutNetwork() {
         let app = XCUIApplication()
         app.launchArguments = ["-FRBAuthFormTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
@@ -44,6 +51,8 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertLessThanOrEqual(forgot.frame.maxY, app.buttons["Accedi"].frame.minY)
         XCTAssertLessThanOrEqual(app.buttons["Accedi"].frame.maxY, app.buttons["frb.create"].frame.minY)
         XCTAssertLessThanOrEqual(email.frame.width, 461)
+        checkAction(app.buttons["Accedi"])
+        checkAction(app.buttons["frb.create"])
         captureAccess("Login")
         guard navigate("Password dimenticata?", to:app.buttons["Ho già il link"]) else { return }
         XCTAssertFalse(app.buttons["Invia link"].isEnabled)
@@ -302,7 +311,7 @@ final class FRBNavigationTests:XCTestCase {
         let signIn = app.buttons["Accedi con Google"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         XCTAssertTrue(signIn.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        XCTAssertGreaterThanOrEqual(signIn.frame.height, 44)
+        checkAction(signIn)
         capture("Gmail")
         app.navigationBars["Gmail"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 8))
@@ -330,15 +339,18 @@ final class FRBNavigationTests:XCTestCase {
     func testStudySections() {
         let app = launch()
         openTab("Studio",title:"Attività",in:app)
-        XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 10))
+        checkAction(app.buttons["Nuova attività"])
+        XCTAssertTrue(app.buttons["Attività"].isSelected)
         capture("Attivita")
         app.buttons["Orario"].tap()
         XCTAssertTrue(app.navigationBars["Orario"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Aggiungi lezione"].waitForExistence(timeout: 8))
+        checkAction(app.buttons["Aggiungi lezione"])
+        XCTAssertTrue(app.buttons["Orario"].isSelected)
         capture("Orario")
         app.buttons["Agenda"].tap()
         XCTAssertTrue(app.navigationBars["Agenda"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.segmentedControls.buttons["Evento"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Agenda"].isSelected)
         capture("Agenda")
         app.buttons["Attività"].tap()
         XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 8))
@@ -385,6 +397,8 @@ final class FRBNavigationTests:XCTestCase {
               create.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
             return XCTFail("Titolo non acquisito o conferma non raggiungibile")
         }
+        checkAction(create)
+        capture("Conferma")
         create.tap()
         guard create.waitForNonExistence(timeout: 15) else {
             return XCTFail("Il modulo è rimasto aperto dopo Crea attività")
@@ -493,7 +507,11 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertLessThan(row.frame.minY - count.frame.maxY, 100, "Spazio eccessivo dopo il conteggio delle circolari")
         row.tap()
         XCTAssertTrue(app.navigationBars["Circolare"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Messaggio"].waitForExistence(timeout: 8))
+        let message = app.buttons["Messaggio"]
+        let summary = app.buttons["Sintesi"]
+        checkAction(message)
+        checkAction(summary)
+        XCTAssertFalse(message.frame.intersects(summary.frame))
         capture("Lettura")
     }
 

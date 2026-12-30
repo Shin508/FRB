@@ -110,7 +110,7 @@ struct AppGate: View {
                             do { unlocked = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Apri il tuo spazio scolastico") }
                             catch { self.error = error.localizedDescription }
                         }
-                    }.buttonStyle(.borderedProminent)
+                    }.schoolAction(expanded: false).padding(.horizontal)
                     if !error.isEmpty { Text(error) }
                 }
             }
@@ -162,7 +162,7 @@ struct AppGate: View {
             } description: {
                 Text("Non riesco a leggere il profilo salvato. Sblocca il dispositivo e riprova.")
             } actions: {
-                Button("Riprova") { session.reload() }
+                Button("Riprova", systemImage: "arrow.clockwise") { session.reload() }.schoolAction(expanded: false)
             }
         case .registration:
             AccountForm(account: nil)

@@ -373,9 +373,9 @@ struct FileDetail: View {
             if let u = URL(string:file.source),u.scheme == "https" { Link("Circolare associata",destination:u) }
             if let exported {
                 ShareLink(item:exported) { Label("Esporta documento",systemImage:"square.and.arrow.up") }
-                    .accessibilityIdentifier("documents.export")
+                    .schoolAction(.secondary).accessibilityIdentifier("documents.export")
             }
-            Button("Riassumi con Francesco Redi") {
+            Button("Riassumi con Francesco Redi", systemImage: "sparkles") {
                 problem = ""
                 work = Task {
                     defer { work = nil }
@@ -387,7 +387,7 @@ struct FileDetail: View {
                         summary = try await SchoolAssistant.summarize(text)
                     } catch { if !Task.isCancelled { problem = error.localizedDescription } }
                 }
-            }.disabled(busy)
+            }.schoolAction().disabled(busy)
             if busy { Button("Interrompi") { work?.cancel() } }
             if !summary.isEmpty { Section("Sintesi locale") { Text(summary).textSelection(.enabled) } }
             if !problem.isEmpty { Text(problem) }

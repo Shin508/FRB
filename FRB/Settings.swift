@@ -8,7 +8,7 @@ struct SettingsLabel:View {
     init(_ title:String,_ symbol:String) { self.title = title; self.symbol = symbol }
     var body:some View {
         Label {
-            Text(title)
+            Text(title).font(DeskStyle.action).foregroundStyle(FRBStyle.heading)
         } icon: {
             ServiceIcon(name:symbol,size:32)
         }
@@ -97,7 +97,7 @@ private struct NotificationSettings:View {
             Section {
                 TextField("Indirizzo HTTPS",text:$server).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Token del servizio personale",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Salva e verifica iscrizione") { save() }
+                Button("Salva e verifica iscrizione") { save() }.schoolAction()
                 Button("Invia notifica di prova") {
                     testing = true
                     Task {
@@ -107,7 +107,7 @@ private struct NotificationSettings:View {
                             message = "Apple ha accettato la notifica di prova."
                         } catch { message = error.localizedDescription }
                     }
-                }.disabled(testing || !Server.hasPushService)
+                }.schoolAction(.secondary).disabled(testing || !Server.hasPushService)
                 if !message.isEmpty { Text(message).font(.footnote) }
             } header: { Text("Servizio Apple Push") } footer: {
                 Text("Solo per il tuo server personale. Serve un token anche per le circolari. Disattiva le push prima di cambiare server.")
@@ -330,7 +330,7 @@ struct WidgetSettings: View {
             }
         } label: {
             Label(refreshing ? "Aggiornamento…" : "Sincronizza ora",systemImage:"arrow.triangle.2.circlepath")
-        }.disabled(refreshing)
+        }.schoolAction().disabled(refreshing)
         if requested {
             Text("Aggiornamento richiesto a iOS. Se la lettura non arriva, verifica la firma dell’estensione e il gruppo condiviso.").font(.footnote)
         }
@@ -376,7 +376,7 @@ struct PrivacySettings: View {
                     Button("Salva preferenze locali") {
                         do { try Vault.put(String(profile.prefix(500)), "stefy-ai-profile"); message = "Preferenze salvate." }
                         catch { message = error.localizedDescription }
-                    }
+                    }.schoolAction()
                 }
                 Button("Cancella memoria e cronologia", role: .destructive) { erasing = true }
                 Toggle("Blocco con identità del dispositivo",isOn:Binding(get:{lock},set:{ value in
@@ -462,8 +462,8 @@ struct PrivacyNotice: View {
         .navigationTitle("I tuoi dati in FRB")
         .safeAreaInset(edge: .bottom) {
             if let onContinue {
-                Button(action: onContinue) { Text("Continua").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).tint(FRBStyle.blue)
+                Button("Continua", systemImage: "arrow.right", action: onContinue)
+                    .schoolAction().frame(maxWidth: 520).frame(maxWidth: .infinity)
                     .padding().background(.bar).accessibilityIdentifier("privacyContinue")
             }
         }
@@ -484,7 +484,7 @@ struct AIChoice: View {
                 }
             }
         } else {
-            Button("Ho almeno 14 anni e attivo l’IA") { enabled = true }
+            Button("Ho almeno 14 anni e attivo l’IA") { enabled = true }.schoolAction(.secondary)
         }
     }
 }

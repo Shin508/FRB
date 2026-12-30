@@ -229,18 +229,18 @@ struct CloudAccess: View {
         page = next
     }
 
-    private func action(_ title: String, disabled: Bool = false,
+    private func action(_ title: String, symbol: String, disabled: Bool = false,
                         perform: @escaping () -> Void) -> some View {
-        Button(title, action: perform).buttonStyle(AccessButtonStyle()).disabled(disabled)
+        Button(title, systemImage: symbol, action: perform).schoolAction().disabled(disabled)
     }
 
-    private func secondary(_ title: String, perform: @escaping () -> Void) -> some View {
-        Button(title, action: perform).buttonStyle(AccessButtonStyle(outlined: true))
+    private func secondary(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
+        Button(title, systemImage: symbol, action: perform).schoolAction(.secondary)
     }
 
     private func link(_ title: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Text(title).underline().font(.callout.weight(.medium))
+            Text(title).underline().font(DeskStyle.compactAction)
                 .foregroundStyle(FRBStyle.blue)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44).contentShape(Rectangle())
@@ -274,10 +274,10 @@ struct CloudAccess: View {
                     }
                     link("Password dimenticata?") { changePage(.forgot) }
                 }
-                action("Accedi", disabled: !emailValid || password.isEmpty, perform: signIn)
+                action("Accedi", symbol: "arrow.right", disabled: !emailValid || password.isEmpty, perform: signIn)
                 VStack(spacing: 12) {
                     Text("Non hai un account?").font(.callout).foregroundStyle(AccessStyle.subdued)
-                    secondary("Crea account") { changePage(.create) }
+                    secondary("Crea account", symbol: "person.badge.plus") { changePage(.create) }
                         .accessibilityIdentifier("frb.create")
                 }.padding(.top, 8)
             }
@@ -287,7 +287,7 @@ struct CloudAccess: View {
                 names
                 emailField
                 newPassword
-                action("Continua", disabled: !matches || !emailValid || !account.draft.validNames) {
+                action("Continua", symbol: "arrow.right", disabled: !matches || !emailValid || !account.draft.validNames) {
                     changePage(.school)
                 }
             }
@@ -295,7 +295,7 @@ struct CloudAccess: View {
             AccessPage(title: "La tua scuola", detail: "Scegli il tuo ruolo e completa i dati scolastici.",
                        step: 2, backTitle: "Indietro", back: { changePage(.create) }) {
                 schoolFields
-                action("Crea account", disabled: !account.draft.valid || !matches || !emailValid) {
+                action("Crea account", symbol: "person.badge.plus", disabled: !account.draft.valid || !matches || !emailValid) {
                     account.run { try await account.login(address, password, create: true) }
                 }
             }
@@ -303,7 +303,7 @@ struct CloudAccess: View {
             AccessPage(title: "Password dimenticata", detail: "Inserisci l’email del tuo account FRB. Ti invieremo un link per scegliere una nuova password.",
                        illustration: .recovery, back: { changePage(.login) }) {
                 emailField
-                action("Invia link", disabled: !emailValid, perform: sendLink)
+                action("Invia link", symbol: "paperplane", disabled: !emailValid, perform: sendLink)
                 link("Ho già il link") { changePage(.reset) }
                     .frame(maxWidth: .infinity)
             }
@@ -319,7 +319,7 @@ struct CloudAccess: View {
                         .onSubmit { focus = .password }
                 }
                 newPassword
-                action("Salva la nuova password", disabled: !matches || RecoveryLink.code(in: resetLink) == nil,
+                action("Salva la nuova password", symbol: "checkmark", disabled: !matches || RecoveryLink.code(in: resetLink) == nil,
                        perform: resetPassword)
                 link("Richiedi un altro link") { changePage(.forgot) }
                     .frame(maxWidth: .infinity)
@@ -402,10 +402,10 @@ struct CloudAccess: View {
             AccessPage(title: "Verifica la tua email", detail: "Apri il link ricevuto e poi torna in FRB.", illustration: .verification) {
                 Label(account.address, systemImage: "envelope").font(.headline)
                 feedback
-                action("Ho verificato l’email") {
+                action("Ho verificato l’email", symbol: "checkmark") {
                     account.run { try await account.verify() }
                 }
-                secondary("Invia un altro link") {
+                secondary("Invia un altro link", symbol: "envelope") {
                     account.run {
                         guard Date.now >= resendAfter else { throw FRBError("Attendi un minuto prima di chiedere un altro link.") }
                         try await Auth.auth().currentUser?.sendEmailVerification()
@@ -418,8 +418,8 @@ struct CloudAccess: View {
         case .migration:
             AccessPage(title: "Archivio sul dispositivo", detail: account.address) {
                 Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. Non verranno caricati su Firebase. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
-                action("Collega il mio archivio") { account.run { try await account.chooseArchive(true) } }
-                secondary("Inizia con un archivio separato") {
+                action("Collega il mio archivio", symbol: "link") { account.run { try await account.chooseArchive(true) } }
+                secondary("Inizia con un archivio separato", symbol: "folder.badge.plus") {
                     account.run { try await account.chooseArchive(false) }
                 }
                 signOut
@@ -445,7 +445,7 @@ struct CloudAccess: View {
                 schoolFields
                 let unavailable = account.status?.portal?.allows(account.draft.role) == false || account.status?.readOnly == true
                 if unavailable { Text("Registrazioni temporaneamente sospese per questo ruolo.") }
-                action(account.draft.role == .student ? "Attiva account" : "Invia richiesta",
+                action(account.draft.role == .student ? "Attiva account" : "Invia richiesta", symbol: "checkmark",
                        disabled: !account.draft.valid || unavailable) {
                     account.run { try await account.change("apply", account.draft.payload); editing = false }
                 }
@@ -487,7 +487,7 @@ struct CloudAccess: View {
             }
             if !user.section.isEmpty { Text([user.site, user.section, user.track].joined(separator: " · ")) }
             if ["correction", "rejected"].contains(user.state) {
-                action("Correggi e reinvia") { account.draft.load(user); editing = true }
+                action("Correggi e reinvia", symbol: "paperplane") { account.draft.load(user); editing = true }
             }
             refresh
             if user.state != "deleted" {
@@ -502,12 +502,11 @@ struct CloudAccess: View {
     private var manageAccount: some View {
         NavigationLink { AccountControls() } label: {
             Label("Gestisci account", systemImage: "person.crop.circle")
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
+        }.schoolAction(.secondary)
     }
 
     private var refresh: some View {
-        action("Aggiorna stato") { account.run { try await account.refresh() } }
+        action("Aggiorna stato", symbol: "arrow.clockwise") { account.run { try await account.refresh() } }
     }
 
     private var signOut: some View {
@@ -518,7 +517,7 @@ struct CloudAccess: View {
                 await account.logout()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .schoolAction(.compact)
     }
 
     private func name(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
@@ -685,12 +684,12 @@ struct AccountControls:View {
                         TextField("Cognome",text:$last)
                         Button("Aggiorna i dati dell’account") {
                             account.run { try await account.change("rename",["first":first,"last":last]) }
-                        }
+                        }.schoolAction()
                     }
                     if user.state != "deleted" {
                         Button("Esporta dati Firebase") {
-                        account.run { output = DataExport(try await account.request("export")); exporting = true }
-                    }
+                            account.run { output = DataExport(try await account.request("export")); exporting = true }
+                        }.schoolAction(.secondary)
                     }
                     Text("Il file JSON è in chiaro e include l’eventuale foto dell’account attivo. Esporta i dati locali separatamente da Archivio ed esportazione.").font(.footnote)
                 }
@@ -722,7 +721,7 @@ struct AccountControls:View {
                             newPassword=""; repeatPassword=""
                             account.signOut()
                         }
-                    }.disabled(password.isEmpty || !CloudAccount.strong(newPassword) || newPassword != repeatPassword)
+                    }.schoolAction().disabled(password.isEmpty || !CloudAccount.strong(newPassword) || newPassword != repeatPassword)
                     Button("Revoca le sessioni di accesso ai dati FRB") {
                         account.run {
                             try await reauthenticate()

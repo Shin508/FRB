@@ -38,7 +38,7 @@ struct StudyView: View {
                 section(.agenda)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(4).background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 19))
+            .padding(4).modifier(HomeSurface())
             .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 620)
 
             if let tour {
@@ -63,7 +63,7 @@ struct StudyView: View {
     private func section(_ destination: StudyPage) -> some View {
         let step = destination.step
         let active = (tour ?? page.step) == step
-        let layout = typeSize > .large || height == .compact
+        let layout = height == .compact
             ? AnyLayout(HStackLayout(spacing: 4))
             : AnyLayout(VStackLayout(spacing: 4))
         return Button {
@@ -71,13 +71,20 @@ struct StudyView: View {
         } label: {
             layout {
                 if typeSize <= .large {
-                    Image(systemName: step.content.symbol).font(.body.weight(.medium))
+                    Image(systemName: step.content.symbol).font(.body.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
-                Text(step.content.title).font(.subheadline.bold()).multilineTextAlignment(.center)
+                Text(step.content.title).font(DeskStyle.compactAction)
+                    .multilineTextAlignment(.center).minimumScaleFactor(0.85)
             }
             .foregroundStyle(active ? Color.white : FRBStyle.heading)
-            .padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 44)
-            .background(active ? DeskStyle.iris : Color.clear, in: RoundedRectangle(cornerRadius: 15))
+            .padding(.top, 7).padding(.bottom, 12)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(active ? DeskStyle.blue : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if active { SchoolTricolor().frame(width: 30, height: 3).padding(.bottom, 5) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(SchoolPressStyle()).accessibilityLabel(step.content.title)
@@ -100,7 +107,7 @@ struct SchoolView: View {
                         ? AnyLayout(VStackLayout(spacing: 12))
                         : AnyLayout(HStackLayout(spacing: 12))
                     layout {
-                        tile(.collections, "Quote e autorizzazioni", color: DeskStyle.iris, accent: DeskStyle.apricot) { BooksView() }
+                        tile(.collections, "Quote e autorizzazioni", color: DeskStyle.blue, accent: DeskStyle.apricot) { BooksView() }
                         tile(.documents, "File e allegati salvati", color: DeskStyle.ocean, accent: DeskStyle.mint) { FilesView() }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +115,7 @@ struct SchoolView: View {
                         HStack(spacing: 12) {
                             ServiceIcon(name: "gearshape.fill")
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(TourStep.settings.content.title).font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
+                                Text(TourStep.settings.content.title).font(DeskStyle.action).foregroundStyle(FRBStyle.heading)
                                 Text("Aspetto, privacy e avvisi").font(.subheadline).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
@@ -142,9 +149,11 @@ struct SchoolView: View {
                         Notebook(symbol: step.content.symbol, accent: accent, size: 72)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right").font(.headline)
+                    Image(systemName: "arrow.up.right").font(.subheadline.bold())
+                        .frame(width: 30, height: 30).background(.white.opacity(0.17), in: Circle())
+                        .accessibilityHidden(true)
                 }.padding(.bottom, 8)
-                Text(step.content.title).font(DeskStyle.heading)
+                Text(step.content.title).font(DeskStyle.action)
                 Text(subtitle).font(.subheadline)
             }
             .foregroundStyle(.white).multilineTextAlignment(.leading)
@@ -179,10 +188,8 @@ struct StudyPlan: View {
                 }
                 Toggle("Mostra tutte le attività",isOn:$all)
                 if !all { DatePicker("Giorno",selection:$date,displayedComponents:.date) }
-                Button { addTask = true } label: {
-                    Label("Nuova attività", systemImage: "plus.circle.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                }
+                Button("Nuova attività", systemImage: "plus") { addTask = true }
+                    .schoolAction()
             }
             Section {
                 if visible.isEmpty {
@@ -286,10 +293,8 @@ struct Timetable: View {
                         }
                     }
                 }
-                Button { addLesson = true } label: {
-                    Label("Aggiungi lezione", systemImage: "plus.circle.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                }
+                Button("Aggiungi lezione", systemImage: "plus") { addLesson = true }
+                    .schoolAction()
             }
         }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Orario")
         .sheet(isPresented:$addLesson) { NavigationStack { LessonEditor(existing:nil) } }
@@ -366,7 +371,7 @@ struct LessonEditor: View {
             TextField("Docente",text:$teacher)
             TextField("Aula",text:$room)
             TextField("Materiali e note",text:$notes,axis:.vertical)
-            Button("Salva lezione") {
+            Button("Salva lezione", systemImage: "checkmark") {
                 let lesson = existing ?? Lesson(subject,day:day,start:start,end:end)
                 lesson.subject = subject
                 lesson.day = day
@@ -377,7 +382,7 @@ struct LessonEditor: View {
                 lesson.notes = notes
                 if existing == nil { db.insert(lesson) }
                 do { try db.save(); dismiss() } catch { problem = error.localizedDescription }
-            }.disabled(subject.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || start >= end)
+            }.schoolAction().disabled(subject.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || start >= end)
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Lezione").onAppear {
             if let l = existing {
@@ -419,14 +424,14 @@ struct NewTask: View {
             TextField("Materia",text:$subject)
             Picker("Tipo",selection:$kind) { ForEach(Self.kinds,id:\.self) { Text($0) } }
             DatePicker("Scadenza",selection:$due)
-            Button("Crea attività") {
+            Button("Crea attività", systemImage: "checkmark") {
                 let task = Assignment(title,due:due)
                 task.subject = subject.trimmingCharacters(in:.whitespacesAndNewlines)
                 task.kind = kind
                 task.source = source
                 db.insert(task)
                 do { try db.save(); onCreated?(task); dismiss() } catch { problem = error.localizedDescription }
-            }.disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.schoolAction().disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             if !problem.isEmpty { Text(problem) }
         }.navigationTitle("Nuova attività")
     }

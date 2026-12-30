@@ -83,8 +83,8 @@ struct BooksView: View {
         List {
             Section {
                 Button { new = true } label: {
-                    Label("Nuova raccolta", systemImage:"plus.circle").modifier(PrimaryAction())
-                }.buttonStyle(SchoolPressStyle()).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    Label("Nuova raccolta", systemImage: "plus")
+                }.schoolAction().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             if books.isEmpty {
                 ContentUnavailableView("Nessuna raccolta",systemImage:"person.2",
@@ -159,14 +159,14 @@ struct NewBook: View {
                 if kind != .form { AmountField(title:"Quota individuale (€)",cents:$cents) }
             }
             Section {
-                Button("Crea raccolta") {
+                Button("Crea raccolta", systemImage: "checkmark") {
                     let book = CollectionBook(name.trimmingCharacters(in:.whitespacesAndNewlines),source:source)
                     book.kind = kind
                     book.cents = cents
                     db.insert(book)
                     do { try db.save(); onCreated?(book); dismiss() }
                     catch { db.delete(book); self.error = error.localizedDescription }
-                }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }.schoolAction().disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             } footer: { Text("Puoi registrare un totale senza nomi oppure aggiungere i partecipanti quando serve.") }
             if !error.isEmpty { Text(error) }
         }.scrollContentBackground(.hidden).background(FRBStyle.canvas).navigationTitle("Nuova raccolta")

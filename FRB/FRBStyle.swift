@@ -40,12 +40,15 @@ struct SchoolTitle: View {
 enum DeskStyle {
     static let ink = Color(red: 0.09, green: 0.17, blue: 0.40)
     static let iris = Color(red: 0.24, green: 0.31, blue: 0.79)
+    static let blue = Color(red: 0, green: 0.4, blue: 0.8)
     static let ocean = Color(red: 0.0, green: 0.39, blue: 0.43)
     static let mint = Color(red: 0.43, green: 0.93, blue: 0.82)
     static let apricot = Color(red: 1.0, green: 0.72, blue: 0.45)
-    static let cover = LinearGradient(colors: [ink, iris], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let cover = LinearGradient(colors: [FRBStyle.navy, blue], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let title = Font.system(.title2, design: .rounded, weight: .bold)
     static let heading = Font.system(.headline, design: .rounded, weight: .bold)
+    static let action = Font.headline.bold().italic()
+    static let compactAction = Font.subheadline.bold().italic()
 }
 
 /// Quaderno a spirale disegnato in punti, senza bitmap o asset esterni.
@@ -138,11 +141,67 @@ struct BannerBackground: View {
     }
 }
 
-struct PrimaryAction: ViewModifier {
+private struct PressFeedback: ViewModifier {
+    let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func body(content: Content) -> some View {
-        content.font(.headline).frame(maxWidth:.infinity,minHeight:48)
-            .foregroundStyle(.white).background(DeskStyle.iris,in:RoundedRectangle(cornerRadius:16, style:.continuous))
+        let still = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+        content
+            .opacity(pressed ? 0.84 : 1)
+            .scaleEffect(pressed && !still ? 0.98 : 1)
+            .animation(still ? nil : .easeOut(duration: pressed ? 0.08 : 0.16), value: pressed)
+    }
+}
+
+struct SchoolPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(PressFeedback(pressed: configuration.isPressed))
+    }
+}
+
+/// Le azioni in coppia possono usare la larghezza del testo. Nei moduli occupano la riga.
+struct SchoolActionStyle: ButtonStyle {
+    enum Kind { case primary, secondary, compact }
+    let kind: Kind
+    let expanded: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let compact = kind == .compact
+        let primary = kind == .primary
+        let ink = enabled ? FRBStyle.blue : AccessStyle.subdued
+        let blue = contrast == .increased || configuration.isPressed ? FRBStyle.navy : DeskStyle.blue
+        let fill = enabled ? blue : Color(red: 0.32, green: 0.41, blue: 0.51)
+        let height: CGFloat = compact ? 44 : 50
+        // Il raggio resta fisso quando l'etichetta va a capo con testo grande.
+        let edge = RoundedRectangle(cornerRadius: height / 2, style: .circular)
+        configuration.label
+            .labelStyle(.titleAndIcon)
+            .font(compact ? DeskStyle.compactAction : DeskStyle.action)
+            .lineLimit(nil)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, compact ? 12 : 18)
+            .padding(.vertical, compact ? 8 : 12)
+            .frame(minWidth: height, maxWidth: expanded ? .infinity : nil, minHeight: height)
+            .foregroundStyle(primary ? Color.white : ink)
+            .background(primary ? fill : ink.opacity(compact ? 0.09 : 0.04), in: edge)
+            .overlay {
+                if !primary && (!compact || contrast == .increased) {
+                    edge.strokeBorder(ink, lineWidth: contrast == .increased ? 2 : 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
+            .modifier(PressFeedback(pressed: configuration.isPressed))
+    }
+}
+
+extension View {
+    func schoolAction(_ kind: SchoolActionStyle.Kind = .primary, expanded: Bool = true) -> some View {
+        buttonStyle(SchoolActionStyle(kind: kind, expanded: expanded))
     }
 }
 
@@ -169,7 +228,7 @@ struct SchoolCover: View {
         let compact = height == .compact
         let size: CGFloat = compact ? 64 : 104
         ZStack {
-            AccessStyle.blue.ignoresSafeArea()
+            DeskStyle.blue.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: compact ? 12 : 20) {
                     SchoolMark(size: size)
@@ -200,7 +259,6 @@ struct SchoolCover: View {
 }
 
 enum AccessStyle {
-    static let blue = Color(red: 0, green: 0.4, blue: 0.8)
     static let subdued = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.72, green: 0.80, blue: 0.88, alpha: 1)
@@ -232,7 +290,7 @@ private struct AccessHeader: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 12)
         .frame(maxWidth: 560).frame(maxWidth: .infinity)
-        .background(AccessStyle.blue.ignoresSafeArea(edges: [.top, .horizontal]))
+        .background(DeskStyle.blue.ignoresSafeArea(edges: [.top, .horizontal]))
     }
 }
 
@@ -349,25 +407,5 @@ struct AccessField<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
-    }
-}
-
-struct AccessButtonStyle: ButtonStyle {
-    var outlined = false
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let fill = enabled ? AccessStyle.blue : Color(red: 0.31, green: 0.44, blue: 0.57)
-        configuration.label
-            .font(.headline).multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 24).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .foregroundStyle(outlined ? FRBStyle.blue : Color.white)
-            .background(outlined ? Color.clear : fill, in: Capsule())
-            .overlay {
-                if outlined { Capsule().strokeBorder(FRBStyle.blue, lineWidth: 1.5) }
-            }
-            .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.72 : 1)
     }
 }

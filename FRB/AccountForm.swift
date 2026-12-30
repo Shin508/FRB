@@ -200,10 +200,9 @@ struct AccountForm: View {
                     focus = nil
                     withAnimation(still ? nil : FRBStyle.arrival) { schoolStep = false }
                 } label: {
-                    Image(systemName:"chevron.left").font(.headline)
-                        .frame(width:48,height:48).modifier(HomeSurface())
+                    Image(systemName: "chevron.left").font(.headline)
                 }
-                .buttonStyle(SchoolPressStyle()).accessibilityLabel("Indietro")
+                .schoolAction(.secondary, expanded: false).accessibilityLabel("Indietro")
             }
             Button(action:submit) {
                 HStack(spacing:10) {
@@ -217,9 +216,8 @@ struct AccountForm: View {
                         Image(systemName:firstStep ? "arrow.right" : "checkmark").accessibilityHidden(true)
                     }
                 }
-                .padding(.horizontal,8).modifier(PrimaryAction())
             }
-            .buttonStyle(SchoolPressStyle())
+            .schoolAction()
             .accessibilityIdentifier(firstStep ? "account.next" : "saveAccount")
         }
         .disabled(selection != nil || recovering)

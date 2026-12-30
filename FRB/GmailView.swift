@@ -35,11 +35,7 @@ struct GmailView: View {
                 } actions: {
                     Button { choosingAccess = true } label: {
                         Label(gmail.changing ? "Collegamento…" : "Accedi con Google",systemImage:"arrow.right.circle")
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 18)
-                            .modifier(PrimaryAction()).frame(maxWidth:320)
-                    }.buttonStyle(SchoolPressStyle()).disabled(gmail.changing)
+                    }.schoolAction().frame(maxWidth: 320).disabled(gmail.changing)
                 }
             }
         }
@@ -184,7 +180,7 @@ private struct GmailInbox: View {
             }
             if loading { ProgressView("Caricamento posta…") }
             if let nextPage {
-                Button("Carica altre email") { Task { await load(page:nextPage) } }.disabled(loading)
+                Button("Carica altre email") { Task { await load(page:nextPage) } }.schoolAction(.compact).disabled(loading)
             }
         }
         .listStyle(.plain)

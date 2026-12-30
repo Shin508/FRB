@@ -120,9 +120,9 @@ struct AgendaView: View {
                     Text("L’accesso completo consente di leggere e modificare gli elementi. Le modifiche possono sincronizzarsi con altri dispositivi. Puoi revocarlo nelle impostazioni di iOS.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }.multilineTextAlignment(.center).padding(.vertical, 16).frame(maxWidth: .infinity)
-                Button("Collega " + (kind == .event ? "Calendario Apple":"Promemoria Apple")) {
+                Button("Collega " + (kind == .event ? "Calendario Apple":"Promemoria Apple"), systemImage: "link") {
                     Task { do { try await agenda.access(kind); await agenda.reload() } catch { agenda.status = error.localizedDescription } }
-                }.font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                }.schoolAction()
             } else if kind == .event {
                 let calendars = agenda.personalCalendars
                 let owned = agenda.owned
@@ -219,7 +219,7 @@ struct NativeEditor: View {
             }
             Button(existing == nil ? "Crea in Apple \(kind == .event ? "Calendario":"Promemoria")":"Salva modifiche") {
                 if existing == nil { save() } else { confirm = true }
-            }.disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || calendarID.isEmpty || (kind == .event && end <= date))
+            }.schoolAction().disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || calendarID.isEmpty || (kind == .event && end <= date))
             if let e = existing as? EKEvent, agenda.owned.contains(e.calendarItemIdentifier) {
                 Button("Elimina evento",role:.destructive) { delete = true }
             }

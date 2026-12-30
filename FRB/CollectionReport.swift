@@ -209,16 +209,15 @@ struct CollectionExport: View {
                 if format == .message {
                     let message = report.message
                     ShareLink(item:message) {
-                        Label("Condividi messaggio",systemImage:"square.and.arrow.up").modifier(PrimaryAction())
-                    }.buttonStyle(SchoolPressStyle())
+                        Label("Condividi messaggio",systemImage:"square.and.arrow.up")
+                    }.schoolAction()
                     Button {
                         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:message]],
                                                      options:[.localOnly:true,.expirationDate:Date.now.addingTimeInterval(300)])
                         copied = true
                     } label: {
                         Label(copied ? "Copiato per 5 minuti" : "Copia messaggio",systemImage:copied ? "checkmark" : "doc.on.doc")
-                            .frame(maxWidth:.infinity,minHeight:44)
-                    }
+                    }.schoolAction(.secondary)
                     Text("Anteprima").font(.headline).foregroundStyle(FRBStyle.heading)
                     Text(verbatim:message).lineSpacing(4).textSelection(.enabled)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(18).modifier(HomeSurface())
@@ -245,10 +244,10 @@ struct CollectionExport: View {
                     Spacer()
                     Image(systemName:selected ? "checkmark.circle.fill" : "circle")
                 }
-                Text(option.rawValue).font(.headline)
+                Text(option.rawValue).font(DeskStyle.action)
             }.foregroundStyle(selected ? FRBStyle.blue : FRBStyle.heading)
                 .padding(14).modifier(HomeSurface())
-                .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(selected ? FRBStyle.blue : Color.clear,lineWidth:2) }
+                .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(selected ? FRBStyle.blue : Color.clear,lineWidth:2) }
         }.buttonStyle(SchoolPressStyle()).accessibilityLabel(option.rawValue)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -281,11 +280,11 @@ private struct PDFOutput: View {
         VStack(alignment:.leading,spacing:12) {
             if let document {
                 ShareLink(item:document,preview:SharePreview("Raccolta di classe",image:Image(systemName:"doc.richtext"))) {
-                    Label("Condividi PDF",systemImage:"square.and.arrow.up").modifier(PrimaryAction())
-                }.buttonStyle(SchoolPressStyle())
+                    Label("Condividi PDF",systemImage:"square.and.arrow.up")
+                }.schoolAction()
                 Button { saving = true } label: {
-                    Label("Salva PDF in File",systemImage:"folder").frame(maxWidth:.infinity,minHeight:44)
-                }
+                    Label("Salva PDF in File",systemImage:"folder")
+                }.schoolAction(.secondary)
                 .fileExporter(isPresented:$saving,document:document,contentType:.pdf,defaultFilename:"Raccolta-FRB") { result in
                     switch result {
                     case .success: feedback = "PDF salvato."

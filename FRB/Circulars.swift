@@ -572,19 +572,15 @@ private struct CircularArchive: View {
             Group {
                 if sync.preparing {
                     Button(role: .cancel) { sync.stopPreparing(pause: true) } label: {
-                        Text("Interrompi download testi")
-                            .multilineTextAlignment(.leading).padding(.vertical, 14)
+                        Label("Interrompi download testi", systemImage: "stop.circle")
                     }
                 } else {
                     Button { confirmDownload = true } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.down.circle").accessibilityHidden(true)
-                            Text("Scarica testi dell’anno").multilineTextAlignment(.leading)
-                        }.padding(.vertical, 14)
+                        Label("Scarica testi dell’anno", systemImage: "arrow.down.circle")
                     }.disabled(sync.busy)
                 }
             }
-            .buttonStyle(.borderless).font(.footnote.bold())
+            .schoolAction(.compact, expanded: false)
         }
     }
 }
@@ -760,7 +756,8 @@ struct BulletinDetail: View {
                     SchoolTricolor().frame(width: 56, height: 4)
                     Text(item.body.isEmpty ? item.description : item.body).font(.body).lineSpacing(6).textSelection(.enabled)
                     if item.body.isEmpty && !busy {
-                        Button("Scarica testo e allegati") { Task { await caricaOriginale(item) } }
+                        Button("Scarica testo e allegati", systemImage: "arrow.down.circle") { Task { await caricaOriginale(item) } }
+                            .schoolAction(.secondary)
                     }
                     if !item.attachments.isEmpty {
                         DisclosureGroup("Allegati (\(item.attachments.count))") {
@@ -788,7 +785,7 @@ struct BulletinDetail: View {
                         ViewThatFits(in:.horizontal) {
                             HStack { actions(item) }
                             VStack { actions(item) }
-                        }.controlSize(.large).buttonBorderShape(.capsule).disabled(item.body.isEmpty)
+                        }.frame(maxWidth: 480).disabled(item.body.isEmpty)
                     }
                 }.padding(12).frame(maxWidth:.infinity).background(.bar)
             }
@@ -798,8 +795,8 @@ struct BulletinDetail: View {
     @ViewBuilder private func actions(_ item: Bulletin) -> some View {
         Button("Sintesi",systemImage:"sparkles") {
             if row.brief.isEmpty { summarize(item) } else { expanded.toggle() }
-        }.buttonStyle(.bordered)
-        Button("Messaggio",systemImage:"bubble.left.fill") { writing = true }.buttonStyle(.borderedProminent)
+        }.schoolAction(.secondary)
+        Button("Messaggio",systemImage:"bubble.left.fill") { writing = true }.schoolAction()
     }
 
     private func caricaOriginale(_ item:Bulletin) async {
@@ -874,6 +871,7 @@ private struct ClassMessageView: View {
                         Button("Interrompi") { work?.cancel() }
                     } else {
                         Button(draft.isEmpty ? "Prepara bozza" : "Riscrivi bozza",systemImage:"sparkles") { generate() }
+                            .schoolAction()
                     }
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
                 } footer: { Text("Uso la circolare e i PDF salvati. Verifica orari, quote e scadenze prima di condividere.") }
@@ -883,8 +881,9 @@ private struct ClassMessageView: View {
                         Button(copied ? "Copiato" : "Copia",systemImage:copied ? "checkmark" : "doc.on.doc") {
                             UIPasteboard.general.string = draft
                             copied = true
-                        }
+                        }.schoolAction(.secondary)
                         ShareLink(item:draft) { Label("Condividi",systemImage:"square.and.arrow.up") }
+                            .schoolAction()
                     }
                 }
             }

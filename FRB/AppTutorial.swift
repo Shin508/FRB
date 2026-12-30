@@ -294,9 +294,7 @@ struct AppTutorial: View {
                 if step != .today {
                     Button { move(TourStep(rawValue: step.rawValue - 1)) } label: {
                         Image(systemName: "chevron.left").font(.headline)
-                            .frame(width: 48, height: 48)
-                            .background(FRBStyle.blue.opacity(0.10), in: Circle())
-                    }.accessibilityLabel("Indietro")
+                    }.schoolAction(.secondary, expanded: false).accessibilityLabel("Indietro")
                 }
                 Button { move(TourStep(rawValue: step.rawValue + 1)) } label: {
                     HStack {
@@ -304,11 +302,8 @@ struct AppTutorial: View {
                         Image(systemName: step == .profile ? "checkmark" : "arrow.right")
                             .accessibilityHidden(true)
                     }
-                    .font(.headline).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(FRBStyle.banner, in: Capsule())
-                }
-            }.buttonStyle(SchoolPressStyle())
+                }.schoolAction()
+            }
         }.tint(FRBStyle.blue)
         .animation(motion, value: step)
     }
@@ -333,7 +328,7 @@ struct AppTutorial: View {
                 .accessibilityValue("Tappa \(step.rawValue + 1) di \(TourStep.allCases.count)")
             Spacer(minLength: 4)
             Button("Salta") { move(nil) }
-                .font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+                .font(DeskStyle.compactAction).frame(minWidth: 44, minHeight: 44)
                 .accessibilityHint("Chiude la guida. Puoi riaprirla dal profilo.")
         }
     }

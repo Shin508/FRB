@@ -257,7 +257,7 @@ private struct PortalSupport: View {
                             text = ""
                             await load()
                         }
-                    }.disabled(account.busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.count > 2000)
+                    }.schoolAction().disabled(account.busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.count > 2000)
                 }
             }
             Section("Le mie segnalazioni") {
