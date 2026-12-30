@@ -299,7 +299,10 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(mail.waitForExistence(timeout: 8))
         mail.tap()
         XCTAssertTrue(app.navigationBars["Gmail"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Accedi con Google"].waitForExistence(timeout: 8))
+        let signIn = app.buttons["Accedi con Google"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        XCTAssertTrue(signIn.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertGreaterThanOrEqual(signIn.frame.height, 44)
         capture("Gmail")
         app.navigationBars["Gmail"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 8))
@@ -363,16 +366,43 @@ final class FRBNavigationTests:XCTestCase {
     func testCreateAssignmentAndSeeItOnDashboard() {
         let app = launch()
         openTab("Studio",title:"Attività",in:app)
-        XCTAssertTrue(app.buttons["Nuova attività"].waitForExistence(timeout: 8))
-        app.buttons["Nuova attività"].tap()
-        app.textFields["Titolo"].tap()
-        app.textFields["Titolo"].typeText("Ripasso di elettronica")
-        app.buttons["Crea attività"].tap()
-        XCTAssertTrue(app.buttons["Crea attività"].waitForNonExistence(timeout: 8))
-        app.buttons["Oggi"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Oggi"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Ripasso di elettronica"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Completa Ripasso di elettronica"].waitForExistence(timeout: 8))
+        let add = app.buttons["Nuova attività"]
+        guard add.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
+            return XCTFail("Nuova attività non raggiungibile in Studio")
+        }
+        add.tap()
+        let title = app.textFields["Titolo"]
+        guard title.wait(for: \.isHittable, toEqual: true, timeout: 12) else {
+            return XCTFail("Modulo attività non disponibile")
+        }
+        title.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3), title.isHittable { title.tap() }
+        let task = "Ripasso di elettronica"
+        title.typeText(task + "\n")
+        let create = app.buttons["Crea attività"]
+        guard create.wait(for: \.isEnabled, toEqual: true, timeout: 10),
+              title.value as? String == task,
+              create.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+            return XCTFail("Titolo non acquisito o conferma non raggiungibile")
+        }
+        create.tap()
+        guard create.waitForNonExistence(timeout: 15) else {
+            return XCTFail("Il modulo è rimasto aperto dopo Crea attività")
+        }
+        let today = app.buttons["Oggi"].firstMatch
+        guard today.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+            return XCTFail("Oggi non raggiungibile dopo la creazione")
+        }
+        today.tap()
+        let home = app.navigationBars["Oggi"]
+        if !home.waitForExistence(timeout: 12), app.navigationBars["Attività"].exists, today.isHittable {
+            today.tap()
+        }
+        guard home.waitForExistence(timeout: 12),
+              app.staticTexts[task].waitForExistence(timeout: 10),
+              app.buttons["Completa \(task)"].waitForExistence(timeout: 10) else {
+            return XCTFail("L’attività creata in Studio non è visibile e completabile in Oggi")
+        }
         capture("Oggi")
     }
     func testCollectionWithoutParticipants() {
@@ -450,15 +480,17 @@ final class FRBNavigationTests:XCTestCase {
         XCTAssertTrue(filter.waitForExistence(timeout:15))
         XCTAssertTrue(filter.isSelected)
         XCTAssertTrue(app.staticTexts["3C · Informatica"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:12))
+        let count = app.staticTexts["1 risultato"]
+        XCTAssertTrue(count.waitForExistence(timeout:12))
         capture("Classe")
         app.segmentedControls.buttons["Tutte"].tap()
         XCTAssertTrue(app.staticTexts["4 circolari in archivio"].waitForExistence(timeout:12))
         capture("Circolari")
         filter.tap()
-        XCTAssertTrue(app.staticTexts["1 risultato"].waitForExistence(timeout:12))
+        XCTAssertTrue(count.waitForExistence(timeout:12))
         let row = app.descendants(matching: .any)["circular.entry"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertLessThan(row.frame.minY - count.frame.maxY, 100, "Spazio eccessivo dopo il conteggio delle circolari")
         row.tap()
         XCTAssertTrue(app.navigationBars["Circolare"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Messaggio"].waitForExistence(timeout: 8))

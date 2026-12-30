@@ -35,6 +35,9 @@ struct GmailView: View {
                 } actions: {
                     Button { choosingAccess = true } label: {
                         Label(gmail.changing ? "Collegamento…" : "Accedi con Google",systemImage:"arrow.right.circle")
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 18)
                             .modifier(PrimaryAction()).frame(maxWidth:320)
                     }.buttonStyle(SchoolPressStyle()).disabled(gmail.changing)
                 }

@@ -431,6 +431,7 @@ struct CircularsView: View {
 
 private struct CircularArchive: View {
     @Environment(\.tourStep) private var tour
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Query(SavedBulletin.archive()) var saved:[SavedBulletin]
     @Environment(\.modelContext) var db
     @EnvironmentObject var sync:CircularSync
@@ -539,20 +540,19 @@ private struct CircularArchive: View {
                 }
             }
             if !saved.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        resultCount(filtered: filtered, count: count).fixedSize()
-                        Spacer(minLength: 0)
-                        downloadButton.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
+                let layout = typeSize > .xLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    VStack(alignment: .leading, spacing: 3) {
                         resultCount(filtered: filtered, count: count)
-                        downloadButton
+                        if pages > 1 {
+                            Text("Pagina \(current) di \(pages)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }
-                if pages > 1 {
-                    Text("Pagina \(current) di \(pages)").font(.caption).foregroundStyle(.secondary)
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    downloadButton
+                }.fixedSize(horizontal: false, vertical: true)
             }
             if !sync.message.isEmpty { Text(sync.message).font(.footnote).foregroundStyle(.secondary) }
             if search.isEmpty && !saved.isEmpty && !sync.preparation.isEmpty {
@@ -571,13 +571,20 @@ private struct CircularArchive: View {
         if search.isEmpty {
             Group {
                 if sync.preparing {
-                    Button("Interrompi download testi", role: .cancel) { sync.stopPreparing(pause: true) }
+                    Button(role: .cancel) { sync.stopPreparing(pause: true) } label: {
+                        Text("Interrompi download testi")
+                            .multilineTextAlignment(.leading).padding(.vertical, 14)
+                    }
                 } else {
-                    Button("Scarica testi dell’anno", systemImage: "arrow.down.circle") { confirmDownload = true }
-                        .disabled(sync.busy)
+                    Button { confirmDownload = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.down.circle").accessibilityHidden(true)
+                            Text("Scarica testi dell’anno").multilineTextAlignment(.leading)
+                        }.padding(.vertical, 14)
+                    }.disabled(sync.busy)
                 }
             }
-            .buttonStyle(.borderless).font(.footnote.bold()).frame(minHeight: 44)
+            .buttonStyle(.borderless).font(.footnote.bold())
         }
     }
 }
