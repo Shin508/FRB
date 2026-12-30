@@ -13,6 +13,12 @@ rules_version = '2';
 // Each mutable portal record has server created/updated, revision and matching audit.
 // suspensionNotices/{uid}: reason (1..240), created (suspension timestamp),
 // validAfter (previous revocation timestamp or null). No profile or private notes.
+// Web erasure replaces a non-admin profile with state=deleted, updated (server
+// timestamp), removal (cleanup or auth), operation (UUID of the matching log).
+// Only the trusted local Auth tool clears the last two fields after login removal.
+// users/{uid}.photoVersion: absent before first upload, UUID while present,
+// empty after removal. profilePhotos/{uid}: version (same UUID), jpeg (bytes,
+// 64 KiB maximum), updated (server timestamp). Always changed together.
 service cloud.firestore {
   match /databases/{database}/documents {
     function verified() {
@@ -46,7 +52,11 @@ service cloud.firestore {
     function admin() {
       return verified() && request.auth.uid == owner() && active(mine()) && mine().role == 'admin';
     }
-    function erased() { return mine().state == 'deleted' && recent(); }
+    function erased() { return mine().state == 'deleted' && !('removal' in mine()) && recent(); }
+    function cleaning(uid) {
+      return admin() && recent() && uid != request.auth.uid &&
+        get(profile(uid)).data.state == 'deleted' && get(profile(uid)).data.removal == 'cleanup';
+    }
     function validLine(s,n) {
       return s is string && s.size() > 0 && s.size() <= n && s.matches('.*[^\\s].*')
         && !s.matches('.*[\\p{Cc}\\p{Cf}].*');
@@ -61,9 +71,9 @@ service cloud.firestore {
     function validProfile(d) {
       return d.keys().hasOnly(['first','last','email','requested','site','section','track','privacy',
         'role','state','reason','classes','material','version','created','updated','revoked',
-        'blockedAt','operation','action','authorized'])
+        'blockedAt','operation','action','authorized','photoVersion'])
         && validLine(d.first,80) && validLine(d.last,80) && d.email is string && d.email.size() <= 320
-        && d.requested in ['teacher','student','representative'] && d.privacy in [5,6]
+        && d.requested in ['teacher','student','representative'] && d.privacy in [5,6,7]
         && d.role in ['student','teacher','representative','none','admin']
         && d.state in ['active','pending','rejected','correction','suspended']
         && d.reason is string && d.reason.size() <= 240
@@ -76,7 +86,8 @@ service cloud.firestore {
     function noticePath(uid,id) { return /databases/$(database)/documents/notifications/$(uid)/items/$(id); }
     function application(uid,d) {
       return accepting(d) && uid != owner() && d.email == request.auth.token.email
-        && d.privacy == 6 && key(d.operation) && d.authorized == false && !d.material
+        && d.privacy in [6,7] && !('photoVersion' in d)
+        && key(d.operation) && d.authorized == false && !d.material
         && d.classes.size() == 0 && d.reason == ''
         && (d.requested == 'teacher' ? (d.site == '' || site(d.site)) && d.track == '' && d.section == ''
             : group(declared(d)))
@@ -88,10 +99,38 @@ service cloud.firestore {
     function personal(uid,d,p,fields) {
       return current(p) && (
         (fields.hasOnly(['first','last','updated']) && p.state == 'active' && (!maintenance() || admin()))
+        || (fields.hasOnly(['photoVersion','updated']) && p.state == 'active'
+          && (!maintenance() || admin()) && validPhotoChange(uid,d,p))
         || (fields.hasOnly(['blockedAt','updated']) && d.blockedAt == request.time && recent())
         || (p.state in ['rejected','correction'] && p.role == 'none'
           && d.created == p.created && d.version == p.version + 1
           && !fields.hasAny(['revoked','blockedAt']) && application(uid,d)));
+    }
+    function photoPath(uid) { return /databases/$(database)/documents/profilePhotos/$(uid); }
+    function validPhotoChange(uid,d,p) {
+      return d.photoVersion != p.get('photoVersion','') && (d.photoVersion == ''
+        ? !existsAfter(photoPath(uid))
+        : key(d.photoVersion) && getAfter(photoPath(uid)).data.version == d.photoVersion
+          && getAfter(photoPath(uid)).data.updated == request.time);
+    }
+    function validPhoto(uid,d) {
+      let u = getAfter(profile(uid)).data;
+      return active(mine()) && u.state == 'active' && u.updated == request.time
+        && d.keys().hasOnly(['version','jpeg','updated']) && d.updated == request.time
+        && key(d.version) && d.version == u.photoVersion && d.version != mine().get('photoVersion','')
+        && d.jpeg is bytes && d.jpeg.size() >= 128 && d.jpeg.size() <= 65536
+        && d.jpeg.toHexString().matches('(?i)^ffd8ff.*ffd9$');
+    }
+    function removingPhoto(uid) {
+      let after = getAfter(profile(uid)).data;
+      return after.updated == request.time && (after.state == 'deleted'
+        ? (self(uid) || admin()) && recent()
+        : self(uid) && active(mine()) && mine().photoVersion != '' && after.photoVersion == '');
+    }
+    match /profilePhotos/{uid} {
+      allow get: if admin() || (self(uid) && active(mine()) && open());
+      allow create,update: if self(uid) && validPhoto(uid,request.resource.data);
+      allow delete: if verified() && removingPhoto(uid);
     }
     function validGroups(a) {
       let joined = a.join('#');
@@ -144,6 +183,15 @@ service cloud.firestore {
       return self(uid) && recent() && uid != owner() && current(resource.data) && resource.data.role != 'admin'
         && d.keys().hasOnly(['state','updated']) && d.state == 'deleted' && d.updated == request.time;
     }
+    function validRemoval(uid,d,p) {
+      return admin() && recent() && uid != request.auth.uid && d.state == 'deleted'
+        && d.keys().hasOnly(['state','updated','removal','operation'])
+        && d.updated == request.time && key(d.operation)
+        && (d.removal == 'cleanup'
+          ? p.state != 'deleted' && p.role != 'admin' && logged(d.operation,'eraseStarted',uid)
+          : d.removal == 'auth' && p.state == 'deleted' && p.removal == 'cleanup'
+            && logged(d.operation,'erase',uid));
+    }
     match /users/{uid} {
       allow get: if verified() && (request.auth.uid == uid
         ? resource == null || resource.data.state == 'deleted' || current(resource.data)
@@ -153,9 +201,11 @@ service cloud.firestore {
         && !request.resource.data.keys().hasAny(['blockedAt','revoked'])
         && request.resource.data.version == 1 && request.resource.data.created == request.time
         && application(uid,request.resource.data);
-      allow update: if verified() && resource.data.state != 'deleted'
-        && (request.resource.data.state == 'deleted' ? tombstone(uid,request.resource.data)
-          : validChange(uid,request.resource.data,resource.data));
+      allow update: if verified() && (request.resource.data.state == 'deleted'
+        ? (resource.data.get('photoVersion','') == '' || !existsAfter(photoPath(uid)))
+          && (self(uid) ? resource.data.state != 'deleted' && tombstone(uid,request.resource.data)
+            : validRemoval(uid,request.resource.data,resource.data))
+        : resource.data.state != 'deleted' && validChange(uid,request.resource.data,resource.data));
     }
     // A session that was valid immediately before suspension can read only
     // its own current reason. The profile, inbox and boards stay revoked.
@@ -179,7 +229,8 @@ service cloud.firestore {
       allow create,update: if admin() && validSuspensionNotice(uid,request.resource.data);
       allow delete: if (admin() && getAfter(profile(uid)).data.state == 'active'
           && getAfter(profile(uid)).data.action == 'restore' && getAfter(profile(uid)).data.updated == request.time)
-        || (self(uid) && getAfter(profile(uid)).data.state == 'deleted');
+        || (self(uid) && getAfter(profile(uid)).data.state == 'deleted')
+        || (admin() && recent() && uid != request.auth.uid && getAfter(profile(uid)).data.removal == 'cleanup');
     }
     function url(s) { return s is string && s.size() <= 600 && (s == '' || s.matches('^https://[a-zA-Z0-9.-]+(/[^\\s]*)?$')); }
     function text(s,n) { return s is string && s.size() <= n; }
@@ -244,9 +295,19 @@ service cloud.firestore {
            || (d.action == 'publish' && getAfter(/databases/$(database)/documents/announcements/$(id)).data.created == request.time))
           : d.action in ['edit','assign','approve','reject','correction','suspend','restore','revokeRole'] && decisionLog(id,d));
     }
+    function removalLog(id,d) {
+      let after = getAfter(profile(d.target)).data;
+      return recent() && key(id) && d.keys().hasOnly(['actor','target','action','before','after','created','source','outcome'])
+        && d.target is string && d.target.matches('^[a-zA-Z0-9_-]{1,128}$') && d.target != request.auth.uid
+        && d.actor == request.auth.uid && d.created == request.time && d.source == 'web' && d.outcome == 'ok'
+        && after.state == 'deleted' && after.operation == id && after.updated == request.time && d.after == 'none'
+        && (d.action == 'eraseStarted' ? after.removal == 'cleanup' && d.before == get(profile(d.target)).data.role
+          : d.action == 'erase' && after.removal == 'auth' && d.before == 'none');
+    }
     match /auditLogs/{id} {
       allow read: if admin();
-      allow create: if admin() && validLog(id,request.resource.data);
+      allow create: if admin() && (request.resource.data.action in ['eraseStarted','erase']
+        ? removalLog(id,request.resource.data) : validLog(id,request.resource.data));
     }
     function validNotice(uid,id,d) {
       let u = getAfter(profile(uid)).data;
@@ -258,14 +319,15 @@ service cloud.firestore {
     }
     function inboxAccess() {
       let u = mine();
-      return u.state == 'deleted' ? recent() : current(u) && u.state != 'suspended' && (open() || admin());
+      return u.state == 'deleted' ? erased() : current(u) && u.state != 'suspended' && (open() || admin());
     }
     match /notifications/{uid}/items/{id} {
       allow create: if verified() && validNotice(uid,id,request.resource.data);
       allow read: if self(uid) && inboxAccess();
       allow update: if self(uid) && inboxAccess() && (!maintenance() || admin()) && resource.data.read == false
         && request.resource.data.read == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
-      allow delete: if self(uid) && erased();
+      allow list: if cleaning(uid);
+      allow delete: if (self(uid) && erased()) || cleaning(uid);
     }
     function boards() { return exists(settings()) && get(settings()).data.boards && (open() || admin()); }
     function granted(u) {
@@ -293,23 +355,26 @@ service cloud.firestore {
         && active(u) && boards() && (!maintenance() || admin()) && publisher(id,d,u);
     }
     function ownArchive() {
-      return mine().state == 'deleted' ? recent() : current(mine()) && mine().state != 'suspended' && (open() || admin());
+      return mine().state == 'deleted' ? erased() : current(mine()) && mine().state != 'suspended' && (open() || admin());
     }
     match /announcements/{id} {
       allow read: if verified() && ((resource.data.author == request.auth.uid && ownArchive())
         || audience(mine(),resource.data.classId));
       allow create: if verified() && validPost(id,request.resource.data,mine());
       allow delete: if verified() && resource.data.author == request.auth.uid && erased();
+      allow list,delete: if cleaning(resource.data.author);
     }
     match /deviceTokens/{id} {
       allow read,delete: if verified() && resource.data.uid == request.auth.uid && erased();
+      allow list,delete: if cleaning(resource.data.uid);
     }
     match /registrationRequests/{uid} {
       allow get: if self(uid) && ownArchive();
     }
     match /{legacy}/{uid} {
       allow delete: if legacy in ['registrationRequests','classMemberships','signals']
-        && self(uid) && recent() && getAfter(profile(uid)).data.state == 'deleted';
+        && recent() && getAfter(profile(uid)).data.state == 'deleted'
+        && (self(uid) || (admin() && uid != request.auth.uid && getAfter(profile(uid)).data.removal == 'cleanup'));
     }
     function record(d,id,action) {
       return admin() && recent() && key(id) && key(d.revision) && d.updated == request.time
@@ -352,7 +417,8 @@ service cloud.firestore {
         && validLine(d.title,120) && text(d.body,4000) && d.body.size() > 0 && url(d.url)
         && d.category in ['Comunicazioni','Avvisi','Circolari','Materiali didattici','Eventi e scadenze']
         && d.status in ['draft','published','archived','removed'] && d.pinned is bool
-        && target(d.audience) && priority(d) && window(d) && route.revision == d.revision
+        && target(d.audience) && (!d.audience.matches('^uid:.*') || get(profile(d.audience.split(':')[1])).data.state != 'deleted')
+        && priority(d) && window(d) && route.revision == d.revision
         && route.updated == request.time && record(d,id,'bulletin');
     }
     function validRoute(d,id) {
@@ -366,10 +432,14 @@ service cloud.firestore {
       allow read: if admin();
       allow get: if deliver(resource.data) && inWindow(resource.data);
       allow create,update: if admin() && validBulletin(request.resource.data,id);
+      allow delete: if resource.data.audience.matches('^uid:[a-zA-Z0-9_-]{1,128}$')
+        && cleaning(resource.data.audience.split(':')[1]) && !existsAfter(/databases/$(database)/documents/dispatch/$(id));
     }
     match /dispatch/{id} {
       allow read: if admin() || deliver(resource.data);
       allow create,update: if admin() && validRoute(request.resource.data,id);
+      allow delete: if resource.data.audience.matches('^uid:[a-zA-Z0-9_-]{1,128}$')
+        && cleaning(resource.data.audience.split(':')[1]) && !existsAfter(/databases/$(database)/documents/bulletins/$(id));
     }
     function validTicket(d) {
       return d.keys().hasOnly(['uid','topic','body','status','priority','created','updated','revision'])
@@ -393,8 +463,8 @@ service cloud.firestore {
     match /tickets/{id} {
       allow read: if admin() || ownTicket();
       allow create: if newTicket(id,request.resource.data);
-      allow update: if admin() && resolve(id,request.resource.data);
-      allow delete: if self(resource.data.uid) && erased();
+      allow update: if admin() && get(profile(resource.data.uid)).data.state != 'deleted' && resolve(id,request.resource.data);
+      allow delete: if (self(resource.data.uid) && erased()) || cleaning(resource.data.uid);
     }
     function response(id,d,privateEntry) {
       let ticket = getAfter(/databases/$(database)/documents/tickets/$(d.ticket)).data;
@@ -406,11 +476,12 @@ service cloud.firestore {
     match /replies/{id} {
       allow read: if admin() || ownTicket();
       allow create: if admin() && response(id,request.resource.data,false);
-      allow delete: if self(resource.data.uid) && erased();
+      allow delete: if (self(resource.data.uid) && erased()) || cleaning(resource.data.uid);
     }
     match /privateNotes/{id} {
       allow read: if admin();
       allow create: if admin() && response(id,request.resource.data,true);
+      allow delete: if cleaning(get(/databases/$(database)/documents/tickets/$(resource.data.ticket)).data.uid);
     }
     match /{document=**} { allow read,write: if false; }
   }

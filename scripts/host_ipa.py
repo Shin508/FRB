@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = "12"
+BUILD = "13"
 OUT = ROOT / "build" / "FRB-privata" / f"FRB-Spark-{BUILD}-da-rifirmare.ipa"
 CONFIG = ROOT / "Config" / "GoogleService-Info.plist"
 BUNDLE = "it.personale.stefy"

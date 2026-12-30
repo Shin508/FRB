@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useState } from 'react'
 import Login from './pages/Login'
-import { Loading } from './components/Common'
+import { Loading, Notifications } from './components/Common'
 
 import './styles/layout.css'
 const Portal = lazy(() => import('./pages/Portal'))
@@ -27,4 +27,9 @@ function App() {
     />
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(
+  <>
+    <App />
+    <Notifications />
+  </>,
+)

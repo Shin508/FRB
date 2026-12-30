@@ -5,6 +5,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  deleteDoc,
   writeBatch,
   query,
   where,
@@ -176,6 +177,58 @@ try {
   await assertFails(setDoc(doc(owner, 'privateNotes', id), { body: 'Prova', ticket: id, created: ts() }))
   await assertFails(setDoc(doc(owner, 'auditLogs', id), log(id, 'bulletin', id)))
   console.log('OK · sessione, manutenzione, cronologia obbligatoria e scritture scollegate')
+  const erase = (client, uid = 'pupil', patch = {}, withLog = true, finish = false) => {
+    const operation = randomUUID(),
+      batch = writeBatch(client)
+    batch.set(doc(client, 'users', uid), {
+      state: 'deleted',
+      updated: ts(),
+      operation,
+      removal: finish ? 'auth' : 'cleanup',
+      ...patch,
+    })
+    if (withLog)
+      batch.set(doc(client, 'auditLogs', operation), {
+        actor: 'owner',
+        target: uid,
+        action: finish ? 'erase' : 'eraseStarted',
+        source: 'web',
+        outcome: 'ok',
+        before: finish ? 'none' : uid === 'owner' ? 'admin' : 'student',
+        after: 'none',
+        created: ts(),
+      })
+    return batch.commit()
+  }
+  await assertFails(erase(owner, 'owner'))
+  await assertFails(erase(teacher))
+  await assertFails(erase(as('owner', 360)))
+  await assertFails(erase(owner, 'pupil', {}, false))
+  await assertFails(erase(owner, 'pupil', { first: 'extra' }))
+  await assertFails(erase(owner, 'pupil', {}, true, true))
+  await assertFails(deleteDoc(doc(owner, 'users/pupil')))
+  await assertFails(deleteDoc(doc(owner, 'bulletins', target)))
+  await assertFails(getDocs(collection(owner, 'notifications/pupil/items')))
+  await erase(owner)
+  await assertFails(erase(owner))
+  await assertFails(erase(owner, 'pupil', {}, false, true))
+  await assertFails(getDocs(collection(pupil, 'notifications/pupil/items')))
+  await assertFails(deleteDoc(doc(owner, 'bulletins', target)))
+  const removePair = (client, id) => {
+    const b = writeBatch(client)
+    b.delete(doc(client, 'bulletins', id))
+    b.delete(doc(client, 'dispatch', id))
+    return b.commit()
+  }
+  await assertFails(removePair(owner, all))
+  await assertFails(removePair(teacher, target))
+  await assertFails(removePair(as('owner', 360), target))
+  await removePair(owner, target)
+  await assertFails(deleteDoc(doc(owner, 'classMemberships/other')))
+  await erase(owner, 'pupil', {}, true, true)
+  await assertFails(erase(owner, 'pupil', {}, true, true))
+  await assertFails(getDocs(collection(owner, 'notifications/pupil/items')))
+  console.log('OK · eliminazione protetta, registro, isolamento e ripresa')
 } finally {
   await env.cleanup()
 }

@@ -4,6 +4,7 @@ import { usePortal, useLoad } from '../components/Session'
 import { saveRecord, pages, history } from '../services/store'
 import { topics, priorities, stages, date } from '../utils/model'
 import { Select, Field, Empty, Modal } from '../components/Common'
+import Avatar from '../components/Avatar'
 function Editor({ item, close }) {
   const { ask, go } = usePortal()
   const [status, state] = useState(item.status),
@@ -35,14 +36,14 @@ function Editor({ item, close }) {
           )
         }}
       >
-        <button className="link" type="button" onClick={() => go('users', { q: item.uid })}>
-          Profilo · {item.uid}
+        <button className="link" type="button" onClick={() => go('account', { uid: item.uid })}>
+          <Avatar user={{ id: item.uid }} /> Profilo · {item.uid}
         </button>
         <p className="multiline">{item.body}</p>
         {item.topic === 'Cancellazione' && (
           <p className="warn">
-            Verifica l’identità e guida l’utente in Gestisci account → Elimina account e dati. Controlla i
-            residui in console prima di chiudere.
+            Verifica l’identità e apri il profilo per gestire l’eliminazione. Controlla i dati interessati
+            prima di procedere.
           </p>
         )}
         <div className="grid2">

@@ -412,7 +412,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 6
+    nonisolated static let version = 7
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -428,7 +428,8 @@ struct PrivacyNotice: View {
             Section("Se usi un account FRB") {
                 Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. Lo studente accede subito. L’amministratore verifica ruoli speciali e accessi alle bacheche di classe. Per un docente le classi si assegnano separatamente.")
                 Text("Il proprietario gestisce profili, ruoli e comunicazioni anche dal portale web. Se invii una segnalazione, Firestore conserva identificativo, testo, categoria, risposte e stato. Le note amministrative sono separate. Evita dati sensibili. Note e registro richiedono verifica e rimozione manuale secondo i tempi stabiliti.")
-                Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
+                Text("La foto profilo è facoltativa. Quando la scegli e salvi, FRB invia a Firestore solo il ritaglio. Puoi vederlo sui tuoi dispositivi e l’amministratore può vederlo anche sul portale. Per cancellarlo dall’account scegli Rimuovi foto e salva. Le vecchie foto locali restano sul dispositivo finché non scegli di sincronizzarle.")
+                Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, altre foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
                 Text("Le push facoltative usano un identificatore del dispositivo tramite Firebase Cloud Messaging e Apple. Con firma compatibile App Check può verificare l’app. Nessuna pubblicità o profilazione.")
                 Text("Profilo e richiesta restano fino all’eliminazione. La rimozione conserva un segnaposto per bloccare il riuso della sessione e il registro delle decisioni. La revisione della conservazione è manuale. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
             }
@@ -455,7 +456,7 @@ struct PrivacyNotice: View {
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 5 · 27 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 7 · 30 dicembre 2026").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")

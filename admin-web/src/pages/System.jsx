@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { useLoad, usePortal } from '../components/Session'
 import { saveFlags, recent, currentFlags, count } from '../services/store'
@@ -6,6 +6,7 @@ import { auth, db, reset } from '../services/firebase'
 import { Check, Field } from '../components/Common'
 import { Registry } from './Dashboard'
 import { date, local, portalDefaults, isURL, fullName } from '../utils/model'
+import Avatar from '../components/Avatar'
 const consoleURL = 'https://console.firebase.google.com/project/frb-francesco-redi/'
 const texts = {
   name: ['Nome visualizzato', 80],
@@ -36,6 +37,18 @@ const maintenanceFields = {
 }
 function SettingsForm({ initial, history }) {
   const { page, ask, advanced } = usePortal()
+  const form = useRef()
+  useEffect(() => {
+    if (!page.focus) return
+    const row = [...form.current.querySelectorAll('label,h2')].find((el) =>
+      el.textContent.trim().startsWith(page.focus),
+    )
+    if (row) {
+      row.scrollIntoView({ block: 'center' })
+      row.querySelector('input,textarea')?.focus({ preventScroll: true })
+      row.classList.add('found')
+    }
+  }, [page])
   const paused = page.id === 'maintenance'
   const [p, set] = useState({ ...portalDefaults, ...initial?.portal }),
     [maintenance, pause] = useState(!!initial?.maintenance),
@@ -68,6 +81,18 @@ function SettingsForm({ initial, history }) {
         ))}
       </dl>,
       () => saveFlags(initial, data),
+      data.maintenance ||
+        data.portal?.readOnly ||
+        title.startsWith('Ripristina') ||
+        (!data.boards && initial?.boards) ||
+        data.portal?.registration === false
+        ? {
+            message: data.maintenance
+              ? 'La manutenzione può interrompere i servizi per tutta la scuola. Controlla con attenzione le date e la modalità di accesso.'
+              : 'Cambierai la configurazione per tutta la scuola. Verifica gli accessi, le iscrizioni e i servizi prima di procedere.',
+            label: 'Applica configurazione',
+          }
+        : undefined,
     )
   }
   const bad =
@@ -76,7 +101,7 @@ function SettingsForm({ initial, history }) {
     p.links.split('\n').some((x) => !isURL(x)) ||
     !!(p.end && p.end <= p.start)
   return (
-    <div className="stack">
+    <div ref={form} className="stack">
       <form
         className="panel stack"
         onSubmit={(e) => {
@@ -205,7 +230,7 @@ function Health() {
       <p className={online ? 'positive' : 'warn'}>
         {online ? 'Connesso' : 'Offline'} · Auth verificata · Ultima lettura Firestore {date(last)}
       </p>
-      <p>Portale 1.0.0 · Versione app indicata {data[0]?.portal?.latest || 'non configurata'}</p>
+      <p>Portale 1.2.0 · Versione app indicata {data[0]?.portal?.latest || 'non configurata'}</p>
       <dl>
         {data[1].map(([k, n]) => (
           <div key={k}>
@@ -236,8 +261,14 @@ function Account() {
     [last, surname] = useState(profile.last)
   return (
     <section className="panel stack">
-      <h2>{fullName(profile)}</h2>
-      <p>{profile.email} · Proprietario</p>
+      <div className="row wrap account-hero">
+        <Avatar user={profile} />
+        <div>
+          <h2>{fullName(profile)}</h2>
+          <p>{profile.email} · Proprietario</p>
+        </div>
+      </div>
+      <p>Per cambiare la foto, apri Il mio profilo nell’app FRB e salva le modifiche.</p>
       <p>UID · {profile.id}</p>
       <form
         className="stack"
@@ -278,6 +309,10 @@ function Account() {
               })
               await logout()
             },
+            {
+              message: 'Le sessioni correnti perderanno l’accesso ai dati, compresa questa.',
+              label: 'Revoca ed esci',
+            },
           )
         }
       >
@@ -296,12 +331,16 @@ export default function System() {
     <section className="panel stack">
       <h2>Protezione dell’area riservata</h2>
       <p>
+        Le foto profilo sono visibili al titolare dell’account e all’amministratore.
+        Il portale le legge da Firestore e le esclude dai report.
+      </p>
+      <p>
         Sessione in memoria con uscita dopo 15 minuti di inattività. Su un dispositivo condiviso chiudi la
         sessione e rimuovi i report locali. Il tema resta sul dispositivo.
       </p>
       <p>
-        Per cancellare un account invita il titolare a usare Gestisci account in FRB. Per disabilitazioni Auth
-        e verifiche dei residui usa la console, controllando prima l’UID e lo stato della sospensione.
+        Apri Gestione utenti → Tutti gli utenti, scegli una persona e controlla la sezione Operazioni
+        critiche. Prima di procedere verifica l’identità e l’UID.
       </p>
       <a href={consoleURL + 'authentication/users'} target="_blank" rel="noreferrer">
         Gestisci identità nella console Firebase

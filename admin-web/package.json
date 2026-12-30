@@ -1,7 +1,7 @@
 {
   "name": "frb-admin-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -22,11 +22,14 @@
     "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-chartjs-2": "6.0.2",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
     "@vitejs/plugin-react": "6.4.0",
+    "firebase-admin": "14.7.0",
+    "google-auth-library": "11.4.1",
     "playwright": "1.66.1",
     "prettier": "3.10.3",
     "vite": "8.4.6"

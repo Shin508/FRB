@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { toast } from 'sonner'
+import { useEffect, useState } from 'react'
 import {
   CircleHelp,
   Eye,
@@ -12,7 +13,7 @@ import {
   Info,
 } from 'lucide-react'
 import Campus from '../assets/Campus'
-import { Brand, Theme, Modal } from '../components/Common'
+import { Brand, Theme, Modal, notify } from '../components/Common'
 const connect = () => import('../services/firebase')
 export default function Login({ enter, reason }) {
   const [visible, show] = useState(false),
@@ -21,6 +22,9 @@ export default function Login({ enter, reason }) {
     [forgot, recover] = useState(false),
     [message, say] = useState(reason),
     [ok, success] = useState(false)
+  useEffect(() => {
+    if (message) notify(message, ok ? 'success' : message === reason ? 'warning' : 'error')
+  }, [message, ok, reason])
   async function submit(e) {
     e.preventDefault()
     if (busy) return
@@ -35,7 +39,11 @@ export default function Login({ enter, reason }) {
         await reset(email)
         success(true)
         say('Se l’account esiste, riceverai un link per cambiare la password. Controlla anche lo spam.')
-      } else enter(await login(email, data.get('password')))
+      } else {
+        const profile = await login(email, data.get('password'))
+        toast.dismiss()
+        enter(profile)
+      }
     } catch (err) {
       try {
         say((await connect()).explain(err))
@@ -180,7 +188,7 @@ export default function Login({ enter, reason }) {
               <Info />
               Privacy e sicurezza
             </button>
-            <span>Versione 1.0.0</span>
+            <span>Versione 1.2.0</span>
           </div>
         </div>
       </footer>

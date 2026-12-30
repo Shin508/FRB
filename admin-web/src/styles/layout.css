@@ -15,6 +15,7 @@
 }
 :root {
   color-scheme: light;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --text: #10294e;
   --muted: #516680;
   --blue: #0656c8;
@@ -78,7 +79,8 @@ button,
 a {
   cursor: pointer;
   transition:
-    background 0.18s,
+    transform 140ms var(--ease-out),
+    background-color 0.18s,
     color 0.18s,
     border-color 0.18s;
 }
@@ -101,8 +103,8 @@ button:hover,
   background: var(--wash);
   color: var(--blue);
 }
-button:active {
-  transform: translateY(1px);
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 button:disabled {
   opacity: 0.55;
@@ -394,8 +396,10 @@ dialog > p {
 .enter svg {
   transition: transform 0.2s;
 }
-.enter:hover svg {
-  transform: translateX(4px);
+@media (hover: hover) and (pointer: fine) {
+  .enter:hover svg {
+    transform: translateX(4px);
+  }
 }
 .signin [role='alert'] {
   margin-bottom: 14px;
@@ -592,5 +596,52 @@ footer .row > .row > span {
   *::before {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+dialog[open],
+dialog[open]::backdrop {
+  transition:
+    opacity 230ms var(--ease-out),
+    transform 230ms var(--ease-out);
+}
+@starting-style {
+  dialog[open] {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+[data-sonner-toaster] {
+  font-family: 'Inter Variable', sans-serif !important;
+}
+[data-sonner-toast] [data-title] {
+  font-weight: 700 !important;
+}
+[data-sonner-toast] [data-description] {
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+}
+[data-sonner-toast] [data-close-button] {
+  padding: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled),
+  .enter:hover svg {
+    transform: none;
+  }
+  .desk,
+  dialog[open] {
+    transition: opacity 150ms ease !important;
+  }
+  @starting-style {
+    dialog[open] {
+      transform: none;
+    }
+    .desk {
+      opacity: 0;
+    }
   }
 }

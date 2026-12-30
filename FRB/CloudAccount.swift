@@ -171,6 +171,7 @@ struct SchoolUser: Decodable, Identifiable, Equatable {
     let classes: [String]
     let material: Bool
     let authorized: Bool?
+    var photoVersion: String? = nil
     var campuses: [String] {
         let names = groups.compactMap { $0.split(separator:"|").first.map(String.init) }
         return Set(names + (site.isEmpty ? [] : [site])).sorted()
@@ -434,6 +435,50 @@ struct PasswordRequirements {
             }
         } else { closeSpace() }
         listen()
+        await syncPhoto()
+    }
+
+    @Published private(set) var photoUnavailable = false
+
+    func syncPhoto() async {
+        guard let school, let user, let version = user.photoVersion else { return }
+        let session = school.session
+        let stamp = refreshID
+        guard session.profile?.photoVersion != version else { photoUnavailable = false; return }
+        do {
+            var data: Data?
+            if !version.isEmpty { data = try await SchoolStore.photo(uid: user.id, version: version) }
+            guard self.school === school, stamp == refreshID, self.user?.photoVersion == version,
+                  !Task.isCancelled else { return }
+            try session.applyPhoto(data, version: version)
+            photoUnavailable = false
+        } catch {
+            if self.school === school, stamp == refreshID { photoUnavailable = true }
+        }
+    }
+
+    func savePhoto(_ crop: Data?, expected: String?, session: AccountSession) async throws {
+        guard let school, school.session === session, let uid = user?.id,
+              uid == Auth.auth().currentUser?.uid, !offline, status?.readOnly != true else {
+            throw FRBError("Per salvare la foto serve una connessione e un account abilitato alle modifiche.")
+        }
+        let jpeg = try crop.map { try ProfilePhoto.forAccount($0) }
+        let version: String
+        do {
+            version = try await SchoolStore.savePhoto(uid: uid, jpeg: jpeg, expected: expected)
+        } catch let problem as FRBError {
+            await reloadFromServer()
+            throw problem
+        } catch {
+            throw FRBError("Foto non confermata. Controlla la connessione e riprova.")
+        }
+        guard self.school === school, user?.id == uid else { throw CancellationError() }
+        let current = session.profile?.photoVersion
+        if current == expected {
+            try session.applyPhoto(jpeg, version: version)
+            photoUnavailable = false
+        }
+        if watchers.isEmpty { await reloadFromServer() }
     }
     func chooseArchive(_ importExisting:Bool) async throws {
         guard let uid = Auth.auth().currentUser?.uid, uid == user?.id, migration else { return }
@@ -457,6 +502,7 @@ struct PasswordRequirements {
         } catch { FRBSpace.select(nil); Gmail.switchSpace(); throw error }
     }
     private func closeSpace() {
+        photoUnavailable = false
         migration = false
         openInbox = false
         if school != nil {

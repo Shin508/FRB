@@ -10,6 +10,7 @@ import {
   orderBy,
   where,
   runTransaction,
+  writeBatch,
   serverTimestamp,
   startAfter,
 } from 'firebase/firestore'
@@ -29,7 +30,7 @@ async function aggregate(target) {
     return (await getCountFromServer(target)).data().count
   } catch (error) {
     if (error.code !== 'unavailable' || !navigator.onLine) throw error
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await new Promise((resolve) => setTimeout(resolve, 600))
     return (await getCountFromServer(target)).data().count
   }
 }
@@ -247,3 +248,75 @@ export async function publishLegacy(title, body, classId, profile) {
 }
 export const currentFlags = () => read('appConfig', 'settings')
 export const history = (path, key, id) => pages(path, where(key, '==', id), orderBy('created', 'desc'))
+
+async function removeRows(target, beforeDelete, size = 5) {
+  for (;;) {
+    const rows = await getDocsFromServer(query(target, limit(size)))
+    if (rows.empty) break
+    const batch = writeBatch(db)
+    for (const row of rows.docs) {
+      if (beforeDelete) await beforeDelete(row, batch)
+      batch.delete(row.ref)
+    }
+    await batch.commit()
+  }
+}
+export async function eraseAccount(user) {
+  const uid = user.id,
+    target = ref('users', uid)
+  if (auth.currentUser?.uid === uid || user.role === 'admin') throw new PortalError('Profilo protetto.')
+  const start = user.removal ? user.operation : stamp()
+  const step = async (finish) => {
+    const operation = finish ? stamp() : start
+    await runTransaction(db, async (tx) => {
+      const before = (await tx.get(target)).data()
+      if (!before || before.role === 'admin' || auth.currentUser.uid === uid) conflict()
+      if (finish) {
+        if (before.removal !== 'cleanup' || before.operation !== start) conflict()
+      } else {
+        if (
+          before.state === 'deleted' ||
+          before.version !== user.version ||
+          !epoch(before.updated, user.updated) ||
+          before.email !== user.email
+        )
+          conflict()
+        for (const path of ['registrationRequests', 'classMemberships', 'signals', 'suspensionNotices'])
+          tx.delete(ref(path, uid))
+        if (before.photoVersion) tx.delete(ref('profilePhotos', uid))
+      }
+      tx.set(target, {
+        state: 'deleted',
+        updated: serverTimestamp(),
+        removal: finish ? 'auth' : 'cleanup',
+        operation,
+      })
+      log(tx, operation, finish ? 'erase' : 'eraseStarted', uid, before.role || 'none', 'none', {
+        source: 'web',
+      })
+    })
+  }
+  if (!user.removal) await step(false)
+  else if (user.removal !== 'cleanup') conflict()
+  directory?.delete(uid)
+  invalidate()
+  const by = (path, field = 'uid', value = uid) => query(collection(db, path), where(field, '==', value))
+  try {
+    await removeRows(collection(db, 'notifications', uid, 'items'))
+    await removeRows(by('announcements', 'author'))
+    await removeRows(by('deviceTokens'))
+    await removeRows(by('replies'))
+    await removeRows(by('tickets'), async (row) => removeRows(by('privateNotes', 'ticket', row.id)))
+    await removeRows(
+      by('bulletins', 'audience', 'uid:' + uid),
+      async (row, batch) => batch.delete(ref('dispatch', row.id)),
+      2,
+    )
+    await step(true)
+    return 'Dati FRB eliminati. Per liberare anche l’email, completa la rimozione del login dal PC.'
+  } catch {
+    return {
+      warning: 'Profilo bloccato. Riprendi la pulizia da “Eliminazioni in sospeso” con la tua password.',
+    }
+  }
+}

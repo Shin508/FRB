@@ -188,6 +188,45 @@ enum SchoolStore {
         return reason
     }
 
+    static func photo(uid: String, version: String) async throws -> Data {
+        let snapshot = try await Firestore.firestore().collection("profilePhotos").document(uid)
+            .getDocument(source: .server)
+        guard snapshot.get("version") as? String == version, let jpeg = snapshot.get("jpeg") as? Data,
+              ProfilePhoto.validAccountJPEG(jpeg) else {
+            throw FRBError("Foto non disponibile. Aggiorna il profilo.")
+        }
+        return jpeg
+    }
+
+    static func savePhoto(uid: String, jpeg: Data?, expected: String?) async throws -> String {
+        if let jpeg, !ProfilePhoto.validAccountJPEG(jpeg) { throw FRBError("Foto non valida.") }
+        let db = Firestore.firestore()
+        let profile = db.collection("users").document(uid)
+        let photo = db.collection("profilePhotos").document(uid)
+        let version = jpeg == nil ? "" : UUID().uuidString
+        let now = FieldValue.serverTimestamp()
+        let saved = try await db.runTransaction { tx, errorPointer -> Any? in
+            do {
+                let current = try tx.getDocument(profile)
+                guard current.get("photoVersion") as? String == expected else { return false }
+                tx.updateData(["photoVersion": version, "updated": now], forDocument: profile)
+                if let jpeg {
+                    tx.setData(["version": version, "jpeg": jpeg, "updated": now], forDocument: photo)
+                } else {
+                    tx.deleteDocument(photo)
+                }
+                return true
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+        }
+        guard saved as? Bool == true else {
+            throw FRBError("La foto è cambiata su un altro dispositivo. Riapri il profilo prima di modificarla.")
+        }
+        return version
+    }
+
     static func unread(uid: String) async throws -> Int {
         let items = Firestore.firestore().collection("notifications").document(uid).collection("items")
         return try await items.whereField("read",isEqualTo:false).count.getAggregation(source:.server).count.intValue
@@ -281,7 +320,12 @@ enum SchoolStore {
             let docs = try await notices.order(by:"created",descending:true).limit(to:50).getDocuments(source:.server)
             return try json(docs.documents.map { row($0) })
         case "export":
-            var result: Fields = ["profile":row(try await me.getDocument(source:.server))]
+            let profile = row(try await me.getDocument(source:.server))
+            var result: Fields = ["profile":profile]
+            if profile["state"] as? String == "active", let version = profile["photoVersion"] as? String, !version.isEmpty {
+                let data = try await photo(uid: uid, version: version)
+                result["profilePhotoJPEG"] = data.base64EncodedString()
+            }
             let old = try await db.collection("registrationRequests").document(uid).getDocument(source:.server)
             if old.exists { result["historicalRequest"] = row(old) }
             result["notifications"] = try await all(notices)
@@ -305,6 +349,9 @@ enum SchoolStore {
                 let current = try tx.getDocument(profile)
                 if current.get("state") as? String != "deleted" {
                     tx.setData(["state":"deleted","updated":FieldValue.serverTimestamp()],forDocument:profile)
+                    if let version = current.get("photoVersion") as? String, !version.isEmpty {
+                        tx.deleteDocument(db.collection("profilePhotos").document(uid))
+                    }
                     if current.get("state") as? String == "suspended" {
                         tx.deleteDocument(db.collection("suspensionNotices").document(uid))
                     }

@@ -79,7 +79,7 @@ La distribuzione privata usa direttamente Firebase Authentication email/password
 - Il [portale del proprietario](admin-web/README.md) condivide il database dell’app. Dalla build 9 la prima configurazione salvata sul portale abilita in Scuola le informazioni, le comunicazioni e l’assistenza configurate. Oggi può mostrare un banner e un avviso urgente. Le notifiche a dispositivo chiuso restano separate.
 - In **Password dimenticata?** richiedi il link oppure seleziona **Ho già il link**. **Crea account** separa i dati personali dalla scelta del ruolo e della scuola. La freccia in alto torna al passaggio precedente. La pagina **Account sospeso** evidenzia il motivo quando disponibile. Dopo la riattivazione usa **Aggiorna stato** e accedi nuovamente se la sessione è stata revocata.
 - Per verificare impaginazione, marchio e leggibilità, la CI iOS conserva per sette giorni le anteprime **FRB-anteprime-accesso** dei moduli senza rete su iPhone e iPad. I test usano soltanto schermate vuote o dati di esempio.
-- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 12 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
+- Leggere [architettura, matrice, sicurezza, quote, backup e rollback](docs/Firebase.md). La coda è chiusa e il worker è dismesso. Aggiornare le copie precedenti con l’IPA privata 2.1 build 13 mantenendo firma, contenitore e App Group. Non occorrono processi Windows né servizi di compilazione per usare l'app aggiornata.
 - La CI genera lo ZIP pubblico privo dei parametri Firebase privati. Per la copia da rifirmare salvare il plist client in Config/GoogleService-Info.plist e usare `python scripts/host_ipa.py PERCORSO_ZIP SHA256_GITHUB` con il digest della build verificata. Output separato in build/FRB-privata. Su Mac è possibile generare Config/Accounts.xcconfig con `python3 scripts/accounts-config.py`. Non pubblicare configurazione o copia personalizzata. Mantenere bundle e App Group su entrambi i target. Il pacchetto da rifirmare non abilita FCM o App Attest.
 - Per ripetere i test usare Node 22+, Java 25 e gli emulatori. Il progetto demo-frb rimane isolato. Per la prova su simulatore iOS vedere il job test in .github/workflows/ios.yml. La stessa build Debug accetta -FRBEmulators. La copia Release usa esclusivamente Firebase per gli account.
 
@@ -90,6 +90,12 @@ npx -y firebase-tools@latest emulators:exec --project demo-frb --only auth,fires
 python -m unittest discover -s scripts -p "test*host*.py"
 python scripts/spark-cost.py
 ```
+
+## Foto dell’account FRB
+
+Dalla build 13, con un account attivo, apri **Oggi → Il mio profilo**. Tocca **Aggiungi foto** o **Cambia foto**, ritaglia, conferma con **Usa foto** e tocca **Salva modifiche**. Se avevi già una foto locale, seleziona **Usa come foto dell’account** e salva per condividerla. Serve una connessione. Per tornare alle iniziali tocca **Rimuovi foto** e salva.
+
+Il ritaglio segue l’account su iPhone e iPad ed è visibile all’amministratore nell’app e nel portale. Anche l’amministratore può scegliere la propria foto nell’app. Se un altro dispositivo ha cambiato l’immagine, riapri il profilo prima di salvare. I documenti e le altre foto rimangono locali.
 
 ## Profilo locale
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing'
 import {
+  Bytes,
+  writeBatch,
   doc,
   getDoc,
   setDoc,
@@ -19,6 +21,7 @@ import { mkdirSync } from 'node:fs'
 import { rules } from './firestore.mjs'
 import { chromium, firefox, webkit } from 'playwright'
 import { randomUUID } from 'node:crypto'
+import { services, removeLogin } from '../scripts/account.mjs'
 const projectId = 'demo-frb'
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080')
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099')
@@ -184,6 +187,7 @@ if (process.env.FRB_ALL_BROWSERS === '1') {
           console.log(name, (await p.locator('body').innerText()).slice(-400))
           throw e
         })
+      await p.locator('aside').getByText('Gestione utenti').click()
       await p.locator('aside').getByText('Tutti gli utenti').click()
       await p.locator('tbody tr').first().waitFor()
       await p.getByRole('button', { name: 'Disconnetti' }).click()
@@ -196,6 +200,33 @@ if (process.env.FRB_ALL_BROWSERS === '1') {
 }
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
+async function jpeg(color) {
+  const data = await page.evaluate((fill) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 96
+    const context = canvas.getContext('2d')
+    context.fillStyle = fill
+    context.fillRect(0, 0, 96, 96)
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  }, color)
+  return Bytes.fromBase64String(data)
+}
+function setPhoto(db, key, bytes, extra = {}) {
+  const version = bytes ? randomUUID() : ''
+  const batch = writeBatch(db)
+  const photo = doc(db, 'profilePhotos', uid(key))
+  batch.update(doc(db, 'users', uid(key)), { photoVersion: version, updated: ts() })
+  if (bytes) batch.set(photo, { version, jpeg: bytes, updated: ts(), ...extra })
+  else batch.delete(photo)
+  return batch.commit()
+}
+async function shows(selector, bytes) {
+  const src = 'data:image/jpeg;base64,' + bytes.toBase64()
+  await page.waitForFunction(([selector, src]) => {
+    const image = document.querySelector(selector + ' img')
+    return image?.src === src && image.naturalWidth === 96
+  }, [selector, src])
+}
 page.setDefaultTimeout(15000)
 const errors = []
 page.on('pageerror', (e) => {
@@ -208,13 +239,16 @@ page.on('console', (m) => {
 const btn = (name, s = page) => s.getByRole('button', { name, exact: true })
 const label = (s, root = page) => root.getByLabel(s, { exact: true })
 const route = async (name) => {
-  await btn(name, page.locator('aside')).click()
+  const target = page.locator('aside [title="' + name + '"]')
+  if (!(await target.isVisible()))
+    await target.locator('xpath=ancestor::section').locator('.nav-group').click()
+  await target.click()
   await page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
 }
 const confirm = async () => {
   const d = page.locator('dialog').last()
   await label('Conferma con la tua password', d).fill(password)
-  await btn('Conferma', d).click()
+  await d.locator('form button:not([type="button"])').last().click()
   await page.locator('input[name=password]').waitFor({ state: 'hidden' })
 }
 async function login(k) {
@@ -226,15 +260,43 @@ async function person(k) {
   await route('Tutti gli utenti')
   await label('Ricerca').fill(uid(k))
   await page.locator('tbody tr').first().click()
-  await page.locator('dialog').waitFor()
+  await page.locator('.account-view').waitFor()
+  await page.locator('.account-hero').getByText(email(k)).waitFor()
 }
 async function action(k, reason = false) {
-  await btn(k, page.locator('dialog')).click()
+  await btn(k, page.locator('.account-view')).click()
   if (reason) await label('Motivazione visibile all’utente').fill('Verifica')
   await btn('Continua').click()
   await confirm()
 }
 try {
+  const blue = await jpeg('#0a68aa'), green = await jpeg('#199966')
+  const portrait = (db) => doc(db, 'profilePhotos', uid('student'))
+  const guest = env.unauthenticatedContext().firestore()
+  await assertFails(getDocs(collection(guest, 'profilePhotos')))
+  await assertFails(getDoc(portrait(guest)))
+  await assertFails(setPhoto(as('pending'), 'pending', blue))
+  await assertFails(setPhoto(teacher, 'student', blue))
+  await assertFails(setPhoto(student, 'student', 'https://example.invalid'))
+  await assertFails(setPhoto(student, 'student', Bytes.fromUint8Array(new Uint8Array(512))))
+  await assertFails(setPhoto(student, 'student', blue, { uid: uid('owner') }))
+  await assertFails(updateDoc(doc(student, 'users', uid('student')), { photoVersion: randomUUID(), updated: ts() }))
+  await setPhoto(student, 'student', green)
+  assert((await getDoc(portrait(student))).get('jpeg').isEqual(green))
+  assert((await getDoc(portrait(as('student')))).get('jpeg').isEqual(green))
+  assert((await getDoc(portrait(owner))).get('jpeg').isEqual(green))
+  await assertFails(getDoc(portrait(teacher)))
+  await assertFails(getDoc(portrait(as('impostor'))))
+  await assertFails(getDocs(collection(owner, 'profilePhotos')))
+  await assertFails(setPhoto(owner, 'student', blue))
+  await assertFails(setPhoto(student, 'student', Bytes.fromUint8Array(new Uint8Array(65537))))
+  await assertFails(setPhoto(student, 'student', green, { updated: 'no' }))
+  await assertFails(setPhoto(student, 'student', green, { version: randomUUID() }))
+  await assertFails(deleteDoc(portrait(student)))
+  await assertFails(updateDoc(portrait(student), { jpeg: blue, updated: ts() }))
+  await assertFails(setDoc(doc(student, 'users', uid('student')), { state: 'deleted', updated: ts() }))
+  await setPhoto(owner, 'owner', blue)
+  console.log('OK · foto per UID, limiti, versione, scritture atomiche e isolamento')
   await page.goto('http://127.0.0.1:5181/')
   for (const k of ['student', 'teacher', 'representative', 'unverified']) {
     await login(k)
@@ -250,8 +312,32 @@ try {
   console.log('OK · negato altro UID con profilo admin')
   await login('owner')
   await page.locator('.metrics').first().waitFor()
+  await shows('.bar .avatar', blue)
+  await setPhoto(owner, 'owner', green)
+  await shows('.bar .avatar', green)
+  await setPhoto(owner, 'owner', null)
+  await page.locator('.bar .avatar img').waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.bar .avatar').innerText(), 'OP')
+  await setPhoto(owner, 'owner', blue)
+  await shows('.bar .avatar', blue)
+  await page.waitForTimeout(400)
   await page.screenshot({ path: 'test-results/dashboard.png' })
   console.log('OK · dashboard')
+  await page.keyboard.press('Control+k')
+  const search = label('Cerca impostazioni e funzioni')
+  await search.fill('festivita')
+  await search.press('Enter')
+  await page.locator('.found textarea').waitFor()
+  assert.equal(await page.locator('.found textarea').evaluate((x) => document.activeElement === x), true)
+  await search.fill('sospendere')
+  await search.press('Enter')
+  await page.locator('tbody').waitFor()
+  await page.context().setOffline(true)
+  await page.locator('[data-sonner-toast][data-type=warning]').waitFor()
+  await page.context().setOffline(false)
+  await page.locator('[data-sonner-toast][data-type=info]').waitFor()
+  console.log('OK · ricerca rapida, focus e avvisi di rete')
+
   for (const name of [
     'Centro notifiche',
     'Attività recenti',
@@ -281,6 +367,7 @@ try {
     'Sicurezza account',
   ]) {
     await route(name)
+    if (name === 'Profilo amministratore') await shows('main .account-hero .avatar', blue)
     await page.locator('main .panel, main .empty, main .error').first().waitFor()
     assert.equal(await page.locator('main .error').count(), 0, name)
   }
@@ -292,6 +379,14 @@ try {
   await label('Ricerca').fill('Student Prova')
   await page.locator('tbody tr').getByText('Student Prova', { exact: false }).first().waitFor()
   assert.equal(await page.locator('tbody tr').count(), 1)
+  await shows('tbody tr .avatar', green)
+  await setPhoto(student, 'student', blue)
+  await shows('tbody tr .avatar', blue)
+  await setPhoto(student, 'student', null)
+  await page.locator('tbody tr .avatar img').waitFor({ state: 'detached' })
+  await setPhoto(student, 'student', green)
+  await shows('tbody tr .avatar', green)
+  console.log('OK · profilo amministratore e directory, modifica e rimozione in diretta')
   for (const format of ['CSV', 'Excel', 'PDF']) {
     await label('Formato di esportazione').selectOption({ label: format })
     await btn('Esporta').click()
@@ -307,9 +402,23 @@ try {
     assert.equal((await getDoc(doc(owner, 'users', uid(k)))).data().state, 'active')
   }
   await person('student')
+  await shows('.account-hero .avatar', green)
   const suspension = doc(as('student'), 'suspensionNotices', uid('student'))
-  await action('Sospendi', true)
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: 'test-results/account.png', fullPage: true })
+  await btn('Sospendi').click()
+  await label('Motivazione visibile all’utente').fill('Verifica')
+  await btn('Continua').click()
+  await page.getByText('Operazione critica').waitFor()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'test-results/warning.png' })
+  await btn('Annulla').click()
+  assert.equal((await getDoc(doc(owner, 'users', uid('student')))).data().state, 'active')
+  await btn('Continua').click()
+  await confirm()
   assert.equal((await getDoc(suspension)).get('reason'), 'Verifica')
+  await assertFails(getDoc(portrait(student)))
+  await assertFails(setPhoto(student, 'student', blue))
   await person('student')
   await action('Riattiva')
   await assertFails(getDoc(suspension))
@@ -318,7 +427,7 @@ try {
   })
   await person('student')
   await btn('Salva ruolo e classi').click()
-  await label('Plesso', page.locator('dialog')).selectOption('Paternò')
+  await label('Plesso', page.locator('.account-view')).selectOption('Paternò')
   await label('Classe e sezione').fill('4B')
   await btn('Seleziona classe').click()
   await btn('Continua').click()
@@ -349,6 +458,8 @@ try {
   await btn('Anteprima modifiche').click()
   await confirm()
   await assertFails(getDoc(doc(restored, 'tickets', ticket)))
+  await assertFails(getDoc(portrait(restored)))
+  await assertFails(setPhoto(restored, 'student', blue))
   await label('Attiva manutenzione').uncheck()
   await btn('Anteprima modifiche').click()
   await confirm()
@@ -407,6 +518,85 @@ try {
   await confirm()
   assert.equal((await getDoc(doc(owner, 'users', uid('student')))).data().section, '4B')
   console.log('OK · promozione assistita e ripristino')
+  await route('Statistiche generali')
+  await person('owner')
+  assert.equal(await btn('Elimina account').count(), 0)
+  await person('student')
+  await btn('Scrivi comunicazione privata').click()
+  assert.equal(await label('UID del destinatario').inputValue(), uid('student'))
+  await label('Titolo').fill('Solo per te')
+  await label('Testo').fill('Comunicazione privata')
+  await label('Visibilità').selectOption('published')
+  await btn('Anteprima').click()
+  await confirm()
+  await person('student')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(300)
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.screenshot({ path: 'test-results/account-phone.png', fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 940 })
+  const local = services(true)
+  try {
+    await assert.rejects(removeLogin(local, uid('owner'), async () => true))
+    await assert.rejects(removeLogin(local, uid('student'), async () => true))
+    for (let i = 0; i < 6; i++) await local.db.doc('deviceTokens/token' + i).set({ uid: uid('student') })
+    await local.db.doc('announcements/one').set({ author: uid('student'), classId: group })
+    await action('Sospendi', true)
+    await page.locator('.account-view .tag.suspended').waitFor()
+    await btn('Elimina account').click()
+    await label('Per procedere scrivi ' + email('student')).fill('errato')
+    await label('Conferma con la tua password').fill(password)
+    await btn('Elimina definitivamente').click()
+    assert.equal((await local.db.doc('users/' + uid('student')).get()).get('state'), 'suspended')
+    await label('Per procedere scrivi ' + email('student')).fill(email('student'))
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: 'test-results/delete.png' })
+    await confirm()
+    const gone = await local.db.doc('users/' + uid('student')).get()
+    assert.equal(gone.get('state'), 'deleted')
+    assert.equal(gone.get('removal'), 'auth')
+    assert.equal((await local.db.doc('profilePhotos/' + uid('student')).get()).exists, false)
+    assert.equal((await local.db.doc('suspensionNotices/' + uid('student')).get()).exists, false)
+    assert.equal((await local.db.collection('deviceTokens').get()).size, 0)
+    assert.equal((await local.db.doc('announcements/one').get()).exists, false)
+    await page.getByText('Dati FRB eliminati', { exact: true }).waitFor()
+    await assert.rejects(removeLogin(local, uid('student'), async () => false))
+    assert.equal((await local.auth.getUser(uid('student'))).email, email('student'))
+    await removeLogin(local, uid('student'), async (value) => value === email('student'))
+    assert.deepEqual(Object.keys((await gone.ref.get()).data()).sort(), ['state', 'updated'])
+    await assert.rejects(local.auth.getUser(uid('student')), (e) => e.code === 'auth/user-not-found')
+    assert.equal((await local.db.doc('tickets/' + ticket).get()).exists, false)
+    assert.equal((await local.db.doc('replies/' + revision).get()).exists, false)
+    assert.equal((await local.db.doc('privateNotes/' + revision).get()).exists, false)
+    assert.equal((await local.db.collection('notifications/' + uid('student') + '/items').get()).size, 0)
+    assert.equal(
+      (
+        await local.db
+          .collection('bulletins')
+          .where('audience', '==', 'uid:' + uid('student'))
+          .get()
+      ).size,
+      0,
+    )
+    assert.equal((await local.db.doc('bulletins/' + mail.id).get()).exists, true)
+    assert.equal((await local.db.collection('auditLogs').where('action', '==', 'erase').get()).size, 1)
+    assert.equal((await local.auth.getUser(uid('owner'))).uid, uid('owner'))
+    console.log('OK · destinazione, protezioni, eliminazione dati FRB e login separato')
+    const second = local.db.doc('users/' + uid('teacher'))
+    const op = randomUUID()
+    await second.set({ state: 'deleted', removal: 'cleanup', operation: op, updated: new Date() })
+    await assert.rejects(removeLogin(local, uid('teacher'), async () => true))
+    await route('Eliminazioni in sospeso')
+    await btn('Completa eliminazione').click()
+    await label('Per procedere scrivi ' + uid('teacher')).fill(uid('teacher'))
+    await confirm()
+    assert.equal((await second.get()).get('removal'), 'auth')
+    await removeLogin(local, uid('teacher'), async () => true)
+    await assert.rejects(removeLogin(local, uid('teacher'), async () => true))
+    console.log('OK · ripresa e blocco doppia eliminazione')
+  } finally {
+    await local.db.terminate()
+  }
   await route('Statistiche generali')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })

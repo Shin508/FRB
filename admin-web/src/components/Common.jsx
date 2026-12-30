@@ -1,5 +1,55 @@
+import { Toaster, toast } from 'sonner'
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { Moon, Sun, X, LoaderCircle } from 'lucide-react'
+export function notify(message, type = 'success') {
+  const title = {
+    success: 'Fatto',
+    error: 'Operazione non riuscita',
+    warning: 'Attenzione',
+    info: 'Informazione',
+  }
+  toast[type](title[type], {
+    id: type + message,
+    description: message,
+    duration: type === 'error' ? 8500 : 4800,
+  })
+}
+// Native modal dialogs make the rest of the document inert, including live regions.
+export function Notifications() {
+  const [host] = useState(() => document.createElement('div'))
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme)
+  useEffect(() => {
+    function relocate() {
+      const parent = [...document.querySelectorAll('dialog[open]')].at(-1) || document.body
+      if (host.parentNode !== parent) parent.appendChild(host)
+      setTheme(document.documentElement.dataset.theme)
+    }
+    const observer = new MutationObserver(relocate)
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['open', 'data-theme'],
+    })
+    relocate()
+    return () => {
+      observer.disconnect()
+      host.remove()
+    }
+  }, [host])
+  return createPortal(
+    <Toaster
+      theme={theme}
+      richColors
+      closeButton
+      position="bottom-right"
+      visibleToasts={3}
+      containerAriaLabel="Notifiche"
+      toastOptions={{ closeButtonAriaLabel: 'Chiudi notifica' }}
+    />,
+    host,
+  )
+}
 export function Theme() {
   const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
   function toggle() {
@@ -30,7 +80,7 @@ export function Brand() {
     </div>
   )
 }
-export function Modal({ title, children, close }) {
+export function Modal({ title, children, close, danger = false, busy = false }) {
   const ref = useRef()
   useEffect(() => {
     const d = ref.current
@@ -39,6 +89,7 @@ export function Modal({ title, children, close }) {
   }, [])
   return (
     <dialog
+      className={danger ? 'danger-modal' : undefined}
       aria-label={title}
       ref={ref}
       onCancel={(e) => {
@@ -48,7 +99,7 @@ export function Modal({ title, children, close }) {
     >
       <div className="row spread">
         <h2>{title}</h2>
-        <button aria-label="Chiudi" className="icon" onClick={close}>
+        <button aria-label="Chiudi" disabled={busy} className="icon" onClick={close}>
           <X />
         </button>
       </div>

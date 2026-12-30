@@ -90,6 +90,29 @@ final class FRBTests: XCTestCase {
         let approved: SchoolStatus = try await account.fetch("state")
         let receiver = try XCTUnwrap(approved.user)
         XCTAssertEqual(receiver.role, .teacher)
+        // A second device has no local profile photo. Recover only by UID and server version.
+        let crop = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).pngData { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+        }
+        let jpeg = try ProfilePhoto.forAccount(crop)
+        let version = try await SchoolStore.savePhoto(uid: uid, jpeg: jpeg, expected: nil)
+        let fromServer: SchoolStatus = try await account.fetch("state")
+        XCTAssertEqual(fromServer.user?.photoVersion, version)
+        let fetched = try await SchoolStore.photo(uid: uid, version: version)
+        XCTAssertEqual(fetched, jpeg)
+        let exported = try await account.request("export")
+        let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+        XCTAssertEqual(archive["profilePhotoJPEG"] as? String, jpeg.base64EncodedString())
+        do {
+            _ = try await SchoolStore.savePhoto(uid: uid, jpeg: jpeg, expected: nil)
+            XCTFail("Modifica concorrente accettata")
+        } catch is FRBError {}
+        let removed = try await SchoolStore.savePhoto(uid: uid, jpeg: nil, expected: version)
+        XCTAssertEqual(removed, "")
+        let withoutPhoto: SchoolStatus = try await account.fetch("state")
+        XCTAssertEqual(withoutPhoto.user?.photoVersion, "")
+        _ = try await SchoolStore.savePhoto(uid: uid, jpeg: jpeg, expected: removed)
         let messageID = UUID().uuidString
         let routing: [String: Any] = [
             "status": ["stringValue": "published"], "priority": ["stringValue": "Urgente"],
@@ -614,6 +637,38 @@ final class FRBTests: XCTestCase {
         let details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "2A")
         XCTAssertThrowsError(try session.register(email: "ada@example.org", details: details))
         XCTAssertEqual(try Data(contentsOf: file), invalid)
+    }
+
+    @MainActor func testAccountPhotoCacheAcrossDevices() throws {
+        let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let local = AccountSession(file: url)
+        try local.register(email: "", details: ProfileDetails(firstName: "Ada", photo: Data([1])))
+        try local.setTutorialStep(4)
+        XCTAssertNil(AccountSession(file: url).profile?.photoVersion)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 620, height: 620)).pngData { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 620, height: 620))
+        }
+        let data = try ProfilePhoto.forAccount(image)
+        XCTAssertTrue(ProfilePhoto.validAccountJPEG(data))
+        XCTAssertLessThanOrEqual(data.count, 65536)
+        XCTAssertFalse(ProfilePhoto.validAccountJPEG(image))
+        XCTAssertFalse(ProfilePhoto.validAccountJPEG(Data(repeating: 0, count: 65537)))
+        XCTAssertThrowsError(try ProfilePhoto.forAccount(Data()))
+        try local.applyPhoto(data, version: "v1")
+        let reopened = AccountSession(file: url)
+        var details = try XCTUnwrap(reopened.profile?.details)
+        XCTAssertEqual(details.photo, data)
+        details.firstName = "Alias"
+        try reopened.update(details)
+        XCTAssertEqual(reopened.profile?.photoVersion, "v1")
+        try reopened.applyPhoto(nil, version: "")
+        let result = try XCTUnwrap(AccountSession(file: url).profile)
+        XCTAssertNil(result.details.photo)
+        XCTAssertEqual(result.photoVersion, "")
+        XCTAssertEqual(result.tutorialStep, 4)
+        XCTAssertEqual(result.details.firstName, "Alias")
     }
 
     func testProfileCrop() throws {

@@ -42,6 +42,8 @@ struct ProfileDetails: Codable, Equatable {
 struct LocalAccount: Codable, Equatable {
     let email: String
     var details: ProfileDetails
+    // nil identifies a pre-sync local photo. An empty version is a confirmed removal.
+    var photoVersion: String?
     // nil means the initial tour is complete.
     var tutorialStep: Int? = 0
 
@@ -73,6 +75,10 @@ final class AccountSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .registration
+    var profile: LocalAccount? {
+        guard case .active(let account) = state else { return nil }
+        return account
+    }
     var schoolClass: String {
         guard case .active(let account) = state else { return "" }
         return account.details.schoolClass
@@ -133,7 +139,17 @@ final class AccountSession: ObservableObject {
         guard case .active(let account) = state else { throw FRBError("Profilo non disponibile.") }
         var updated = try LocalAccount(email: email ?? account.email, details: details)
         updated.tutorialStep = account.tutorialStep
+        updated.photoVersion = account.photoVersion
         try save(updated)
+    }
+
+    func applyPhoto(_ data: Data?, version: String) throws {
+        guard case .active(var account) = state, version.isEmpty == (data == nil) else {
+            throw FRBError("Foto del profilo non disponibile.")
+        }
+        account.details.photo = data
+        account.photoVersion = version
+        try save(account)
     }
 
     func setTutorialStep(_ step: Int?) throws {

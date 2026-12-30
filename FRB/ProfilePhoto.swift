@@ -30,11 +30,38 @@ struct ProfilePhoto: Identifiable {
         guard let square = image.cropping(to: crop.rect(in: size)) else {
             throw FRBError("Impossibile ritagliare questa foto.")
         }
+        return Self.render(square, side: 512, quality: 0.88)
+    }
+
+    // Redraw even a previous local crop. Never upload the original file or its metadata.
+    static func forAccount(_ crop: Data) throws -> Data {
+        guard let square = ImageThumbnail.make(from: crop, maxPixels: 512), square.width == square.height else {
+            throw FRBError("Ritaglia di nuovo la foto.")
+        }
+        for (side, quality) in [(512, 0.80), (448, 0.68), (384, 0.58), (320, 0.45), (256, 0.35)] {
+            let data = render(square, side: CGFloat(side), quality: CGFloat(quality))
+            if validAccountJPEG(data) { return data }
+        }
+        throw FRBError("Non riesco a preparare la foto. Scegli un’altra immagine.")
+    }
+
+    static func validAccountJPEG(_ data: Data) -> Bool {
+        guard (128...65536).contains(data.count), data.starts(with: [0xff, 0xd8, 0xff]),
+              data.suffix(2).elementsEqual([0xff, 0xd9]),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...512).contains(width),
+              properties[kCGImagePropertyPixelHeight] as? Int == width else { return false }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+    }
+
+    private static func render(_ square: CGImage, side: CGFloat, quality: CGFloat) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.preferredRange = .standard
         format.opaque = true
-        let output = CGSize(width: 512, height: 512)
-        return UIGraphicsImageRenderer(size: output, format: format).jpegData(withCompressionQuality: 0.88) { _ in
+        let output = CGSize(width: side, height: side)
+        return UIGraphicsImageRenderer(size: output, format: format).jpegData(withCompressionQuality: quality) { _ in
             UIImage(cgImage: square).draw(in: CGRect(origin: .zero, size: output))
         }
     }

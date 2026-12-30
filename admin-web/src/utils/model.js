@@ -15,6 +15,9 @@ export const states = {
   rejected: 'Rifiutato',
 }
 export const actions = {
+  eraseStarted: 'Eliminazione avviata',
+  erase: 'Dati FRB eliminati',
+  eraseLogin: 'Login Firebase eliminato',
   approve: 'Approva',
   assign: 'Salva ruolo e classi',
   reject: 'Rifiuta',

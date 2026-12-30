@@ -3,6 +3,18 @@
   "summary": "Revisione del ramo portale eseguita sullo schema FRB e sulle operazioni autorizzate. Confrontati creazione, aggiornamento, ruoli, campi, lunghezze e query. I test su demo-frb coprono le decisioni atomiche, i permessi di consegna e l’assistenza. La valutazione è preliminare e richiede una revisione indipendente prima dell’uso esteso.",
   "findings": [
     {
+      "check": "Foto profilo",
+      "severity": "minor",
+      "issue": "Le regole controllano il formato esterno e la dimensione in byte, senza decodificare il JPEG. Anche un documento assente può generare una lettura.",
+      "recommendation": "Conservare i limiti dei decoder, verificare gli accessi per UID e misurare le letture del portale con l’uso reale."
+    },
+    {
+      "check": "Cancellazione amministrativa",
+      "severity": "minor",
+      "issue": "La pulizia avviene a lotti. Le regole vincolano i singoli dati al profilo cancellato, senza garantire lo svuotamento di ogni raccolta.",
+      "recommendation": "Controllare le operazioni in sospeso e i residui. La rimozione del login è separata e richiede il PC autorizzato."
+    },
+    {
       "check": "Storage abuse",
       "severity": "minor",
       "issue": "I limiti su testo e campi non limitano il numero di richieste distinte di un utente attivo. Gli avvisi già consegnati restano sui dispositivi.",

@@ -155,6 +155,11 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "profilePhotos",
+      "fieldPath": "jpeg",
+      "indexes": []
+    },
+    {
       "collectionGroup": "deviceTokens",
       "fieldPath": "token",
       "indexes": []

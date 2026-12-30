@@ -1,13 +1,28 @@
-import { useState, useMemo } from 'react'
-import { ArrowUpDown, ChevronLeft, ChevronRight, Settings2, X } from 'lucide-react'
+import { where } from 'firebase/firestore'
+import { useState, useMemo, useEffect, useRef } from 'react'
+import {
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Settings2,
+  X,
+  ShieldAlert,
+  Copy,
+  Send,
+  KeyRound,
+  UserRoundCog,
+  History,
+  MessagesSquare,
+  Trash2,
+} from 'lucide-react'
 import { usePortal, useLoad } from '../components/Session'
 import { Select, Check, Field, Empty, Modal } from '../components/Common'
 import Report from '../components/Report'
+import Avatar from '../components/Avatar'
 import {
   roles,
   states,
   fullName,
-  initials,
   date,
   asDate,
   actions,
@@ -23,7 +38,16 @@ import {
   stamp,
   promotion,
 } from '../utils/model'
-import { decide, users, directoryPage, history, read, currentFlags } from '../services/store'
+import {
+  decide,
+  users,
+  directoryPage,
+  history,
+  read,
+  currentFlags,
+  eraseAccount,
+  pages,
+} from '../services/store'
 import { reset, PortalError } from '../services/firebase'
 const cols = {
   name: 'Nominativo',
@@ -70,7 +94,7 @@ function cell(u, k) {
         ? Math.max(0, Math.floor((Date.now() - asDate(u.updated)) / 3600000)) + ' h'
         : ''
     case 'verification':
-      return u.privacy === 6 ? 'Email verificata all’invio' : 'Da verificare in Auth'
+      return [6, 7].includes(u.privacy) ? 'Email verificata all’invio' : 'Da verificare in Auth'
     default:
       return u[k]
   }
@@ -82,8 +106,8 @@ export function People({ rows }) {
   const { go } = usePortal()
   return rows.length ? (
     rows.map((u) => (
-      <button className="person" key={u.id} onClick={() => go('users', { q: u.id })}>
-        <span className="avatar">{initials(u)}</span>
+      <button className="person" key={u.id} onClick={() => go('account', { uid: u.id })}>
+        <Avatar user={u} />
         <span>
           {fullName(u)}
           <small>
@@ -136,8 +160,108 @@ export function ClassPicker({ value, set, multiple = false }) {
     </div>
   )
 }
+function Removal({ u }) {
+  const { ask, go } = usePortal()
+  const resume = u.removal === 'cleanup'
+  const label = resume ? 'Completa eliminazione' : 'Elimina account'
+  return (
+    <button
+      className="danger-button"
+      onClick={() =>
+        ask(
+          label,
+          <div>
+            <strong className="row">{!resume && <Avatar user={u} />}{resume ? 'UID ' + u.id : fullName(u) + ' · ' + u.email}</strong>
+            <p>
+              Si eliminano profilo, foto, notifiche, messaggi personali, post, segnalazioni e relative note. Restano
+              registro, blocco dell’UID, backup e copie sui dispositivi.
+            </p>
+            <p>
+              Il login Firebase rimane separato. Per liberare l’email, rimuovilo dal PC dopo questa
+              operazione.
+            </p>
+          </div>,
+          async () => {
+            const result = await eraseAccount(u)
+            go('cleanup')
+            return result
+          },
+          {
+            verify: resume ? u.id : u.email,
+            label: resume ? 'Completa eliminazione' : 'Elimina definitivamente',
+            message:
+              'L’account perderà l’accesso. I dati eliminati non potranno essere recuperati dal portale. Controlla con attenzione il destinatario.',
+          },
+        )
+      }
+    >
+      <Trash2 />
+      {label}
+    </button>
+  )
+}
+function Cleanup() {
+  const { toast } = usePortal()
+  const [rows, loading] = useLoad(async () =>
+    (await pages('users', where('state', '==', 'deleted'))).filter((row) => row.removal),
+  )
+  if (!rows) return loading
+  return (
+    <div className="panel stack">
+      <p>
+        Se la pulizia dei dati FRB si è interrotta, completala da qui. L’accesso ai servizi è già bloccato.
+      </p>
+      {rows.some((u) => u.removal === 'auth') && (
+        <div className="inset stack">
+          <h2>Rimuovi anche il login Firebase</h2>
+          <p>
+            Per liberare l’email, copia l’UID e apri <strong>Elimina account FRB.cmd</strong> nella cartella
+            SitoFRB del PC autorizzato. Incolla l’UID, controlla il destinatario, conferma e aggiorna questa
+            pagina.
+          </p>
+        </div>
+      )}
+      {!rows.length && <Empty>Nessuna eliminazione in sospeso.</Empty>}
+      {rows.map((u) => (
+        <div key={u.id} className="row spread wrap inset">
+          <span>
+            {u.id} · {date(u.updated)}
+          </span>
+          {u.removal === 'auth' ? (
+            <>
+              <span>Dati FRB eliminati</span>
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(u.id)
+                    toast('UID copiato.')
+                  } catch {
+                    toast('Seleziona e copia l’UID manualmente.', 'warning')
+                  }
+                }}
+              >
+                <Copy />
+                Copia UID
+              </button>
+            </>
+          ) : (
+            <Removal u={u} />
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
 function UserCard({ id, close }) {
-  const { advanced, ask, go } = usePortal()
+  const { advanced, ask, go, toast, profile } = usePortal()
+  const editor = useRef()
+  const [action, choose] = useState('')
+  useEffect(() => {
+    if (action) {
+      editor.current?.scrollIntoView({ block: 'center' })
+      editor.current?.querySelector('input,select')?.focus({ preventScroll: true })
+    }
+  }, [action])
   const [data, loading] = useLoad(async () => {
     const u = await read('users', id)
     return {
@@ -146,18 +270,18 @@ function UserCard({ id, close }) {
       tickets: advanced ? await history('tickets', 'uid', id) : [],
     }
   }, [id])
-  const [action, choose] = useState(''),
-    [v, set] = useState({})
-  if (!data)
-    return (
-      <Modal title="Scheda personale" close={close}>
-        {loading}
-      </Modal>
-    )
+  const [v, set] = useState({})
+  if (!data) return loading
   const { u, logs, tickets } = data
-  if (!u?.email) return <Modal title="Profilo non disponibile" close={close} />
+  if (!u?.email)
+    return (
+      <section className="panel stack">
+        <p>Profilo non disponibile.</p>
+        <button onClick={close}>Torna agli utenti</button>
+      </section>
+    )
   const pending = u.state === 'pending',
-    isOwner = u.role === 'admin',
+    isOwner = u.role === 'admin' || profile.id === u.id,
     role = pending ? u.requested : v.role,
     teacher = role === 'teacher'
   function open(k) {
@@ -182,15 +306,47 @@ function UserCard({ id, close }) {
         : []
   if (advanced) choices.push('edit')
   return (
-    <Modal title={fullName(u)} close={close}>
-      <div className="stack">
-        <div className="row wrap">
-          <Status value={u.state} />
-          {roles[u.role]} · {u.email}
+    <div className="stack account-view">
+      <div className="row spread wrap">
+        <button className="link" onClick={close}>
+          <ChevronLeft />
+          Torna agli utenti
+        </button>
+        <Report
+          title="Scheda account"
+          headers={Object.values(cols)}
+          rows={[Object.keys(cols).map((k) => cell(u, k) || '—')]}
+        />
+      </div>
+      <section className="panel account-hero row wrap">
+        <Avatar user={u} />
+        <div>
+          <h2>{fullName(u)}</h2>
+          <p>{u.email}</p>
         </div>
-        <details open={!action}>
-          <summary>Dati e autorizzazioni</summary>
+        <Status value={u.state} />
+        <button
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(u.id)
+              toast('UID copiato.')
+            } catch {
+              toast('Copia manualmente l’UID dai dati del profilo.', 'warning')
+            }
+          }}
+        >
+          <Copy />
+          Copia UID
+        </button>
+      </section>
+      <div className="account-grid">
+        <section className="panel stack account-data">
+          <h2>Dati e autorizzazioni</h2>
           <dl>
+            <div>
+              <dt>Ruolo attuale</dt>
+              <dd>{roles[u.role]}</dd>
+            </div>
             {[
               'id',
               'created',
@@ -209,134 +365,239 @@ function UserCard({ id, close }) {
             ))}
           </dl>
           <p>{u.material ? 'Materiali autorizzati' : 'Pubblicazione materiali disabilitata'}</p>
-          <p>{u.reason}</p>
-        </details>
-        {!isOwner && (
-          <>
-            <div className="row wrap">
-              {choices.map((k) => (
-                <button key={k} className={action === k ? 'primary' : ''} onClick={() => open(k)}>
-                  {actions[k]}
-                </button>
-              ))}
-            </div>
-            {action && (
-              <form
-                className="stack inset"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  ask(
-                    actions[action],
-                    <p>
-                      {fullName(u)} · {u.email}
-                      <br />
-                      {['assign', 'approve'].includes(action)
-                        ? [
-                            roles[role],
-                            ...v.classes.map(display),
-                            teacher && v.material ? 'Materiali abilitati' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : action === 'edit'
-                          ? fullName(v)
-                          : v.reason}
-                    </p>,
-                    async () => {
-                      await decide(u, action, v)
-                      close()
-                    },
-                  )
-                }}
-              >
-                {action === 'edit' && (
-                  <div className="grid2">
-                    <Field label="Nome" required maxLength={80} value={v.first} onChange={change('first')} />
-                    <Field label="Cognome" required maxLength={80} value={v.last} onChange={change('last')} />
-                  </div>
-                )}
-                {action === 'assign' && (
-                  <Select
-                    label="Ruolo"
-                    values={consentRoles}
-                    value={role}
-                    onChange={(role) => set({ ...v, role, classes: [], material: false })}
-                  />
-                )}
-                {(action === 'assign' || action === 'approve') && (
-                  <>
-                    <p>Verifica l’identità e l’appartenenza prima di concedere accesso.</p>
-                    {pending && !teacher ? (
-                      <strong>{display(declared(u))}</strong>
-                    ) : (
-                      <ClassPicker value={v.classes} set={change('classes')} multiple={teacher} />
+          {u.reason && <p className="warn">{u.reason}</p>}
+        </section>
+        <div className="stack">
+          <section className="panel stack">
+            <h2 className="row">
+              <UserRoundCog />
+              Gestisci profilo
+            </h2>
+            {isOwner && (
+              <>
+                <p>Il profilo amministratore è protetto dalle operazioni sugli altri utenti.</p>
+                {profile.id === u.id && <button onClick={() => go('profile')}>Profilo amministratore</button>}
+              </>
+            )}
+            {!isOwner && (
+              <>
+                <div className="row wrap">
+                  {choices
+                    .filter((k) => !['suspend', 'revokeRole'].includes(k))
+                    .map((k) => (
+                      <button key={k} className={action === k ? 'primary' : ''} onClick={() => open(k)}>
+                        {actions[k]}
+                      </button>
+                    ))}
+                </div>
+                {action && (
+                  <form
+                    ref={editor}
+                    className="stack inset"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const warnings = {
+                        suspend:
+                          'Bloccherai subito i servizi FRB e le sessioni attive. Il motivo sarà visibile alla persona. Per rientrare serviranno riattivazione e nuovo accesso.',
+                        revokeRole:
+                          'La persona perderà il ruolo, le classi e i permessi di pubblicazione. Conserverà solo l’accesso base.',
+                        reject:
+                          'La richiesta verrà rifiutata. L’utente vedrà il motivo e dovrà presentare di nuovo la domanda.',
+                        assign:
+                          'Cambierai i permessi di accesso alle classi. Le assegnazioni precedenti verranno sostituite.',
+                        approve:
+                          'Concederai accesso ai dati delle classi indicate. Verifica identità e appartenenza.',
+                        restore: 'La persona potrà tornare ad accedere a FRB con i permessi mantenuti.',
+                      }
+                      ask(
+                        actions[action],
+                        <p>
+                          <Avatar user={u} /> {fullName(u)} · {u.email}
+                          <br />
+                          {['assign', 'approve'].includes(action)
+                            ? [
+                                roles[role],
+                                ...v.classes.map(display),
+                                teacher && v.material ? 'Materiali abilitati' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : action === 'edit'
+                              ? fullName(v)
+                              : v.reason}
+                        </p>,
+                        async () => {
+                          await decide(u, action, v)
+                          choose('')
+                          return {
+                            suspend: 'Account sospeso. Accesso ai servizi bloccato.',
+                            restore: 'Account riattivato.',
+                            edit: 'Nome e cognome aggiornati.',
+                            approve: 'Richiesta approvata.',
+                            assign: 'Ruolo e classi aggiornati.',
+                            revokeRole: 'Ruolo e classi revocati.',
+                            reject: 'Richiesta rifiutata.',
+                            correction: 'Richiesta di correzione inviata.',
+                          }[action]
+                        },
+                        warnings[action] ? { message: warnings[action], label: actions[action] } : undefined,
+                      )
+                    }}
+                  >
+                    <div className="row spread">
+                      <h3>{actions[action]}</h3>
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label="Annulla modifica"
+                        onClick={() => choose('')}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    {action === 'edit' && (
+                      <div className="grid2">
+                        <Field
+                          label="Nome"
+                          required
+                          maxLength={80}
+                          value={v.first}
+                          onChange={change('first')}
+                        />
+                        <Field
+                          label="Cognome"
+                          required
+                          maxLength={80}
+                          value={v.last}
+                          onChange={change('last')}
+                        />
+                      </div>
                     )}
-                    {teacher && (
-                      <Check
-                        label="Autorizza link ai materiali"
-                        value={v.material}
-                        onChange={change('material')}
+                    {action === 'assign' && (
+                      <Select
+                        label="Ruolo"
+                        values={consentRoles}
+                        value={role}
+                        onChange={(role) => set({ ...v, role, classes: [], material: false })}
                       />
                     )}
-                  </>
+                    {(action === 'assign' || action === 'approve') && (
+                      <>
+                        <p>Verifica l’identità e l’appartenenza prima di concedere accesso.</p>
+                        {pending && !teacher ? (
+                          <strong>{display(declared(u))}</strong>
+                        ) : (
+                          <ClassPicker value={v.classes} set={change('classes')} multiple={teacher} />
+                        )}
+                        {teacher && (
+                          <Check
+                            label="Autorizza link ai materiali"
+                            value={v.material}
+                            onChange={change('material')}
+                          />
+                        )}
+                      </>
+                    )}
+                    {['reject', 'correction', 'suspend'].includes(action) && (
+                      <Field
+                        label="Motivazione visibile all’utente"
+                        value={v.reason}
+                        onChange={change('reason')}
+                        required
+                        maxLength={240}
+                      />
+                    )}
+                    <button
+                      className="primary"
+                      disabled={['assign', 'approve'].includes(action) && !teacher && !v.classes.length}
+                    >
+                      Continua
+                    </button>
+                  </form>
                 )}
-                {['reject', 'correction', 'suspend'].includes(action) && (
-                  <Field
-                    label="Motivazione visibile all’utente"
-                    value={v.reason}
-                    onChange={change('reason')}
-                    required
-                    maxLength={240}
-                  />
+                {advanced && (
+                  <button onClick={() => go('news0', { recipient: { id: u.id, name: fullName(u) } })}>
+                    <Send />
+                    Scrivi comunicazione privata
+                  </button>
                 )}
                 <button
-                  className="primary"
-                  disabled={['assign', 'approve'].includes(action) && !teacher && !v.classes.length}
+                  onClick={() => ask('Recupero password', 'Invia un link a ' + u.email, () => reset(u.email))}
                 >
-                  Continua
+                  <KeyRound />
+                  Invia recupero password
                 </button>
-              </form>
+              </>
             )}
-            <button
-              onClick={() => ask('Recupero password', 'Invia un link a ' + u.email, () => reset(u.email))}
-            >
-              Invia recupero password
-            </button>
-          </>
-        )}
-        <details>
-          <summary>Storico decisioni · {logs.length}</summary>
+          </section>
+          {!isOwner && (
+            <section className="panel stack account-critical">
+              <h2 className="row">
+                <ShieldAlert />
+                Operazioni critiche
+              </h2>
+              <p>Controlla il destinatario prima di procedere. Ogni azione richiede la tua password.</p>
+              <div className="row wrap">
+                {choices
+                  .filter((k) => ['suspend', 'revokeRole'].includes(k))
+                  .map((k) => (
+                    <button key={k} className="critical" onClick={() => open(k)}>
+                      {actions[k]}
+                    </button>
+                  ))}
+                <Removal u={u} />
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+      <div className="account-grid">
+        <section className="panel stack">
+          <h2 className="row">
+            <History />
+            Storico decisioni · {logs.length}
+          </h2>
+          {!logs.length && <Empty>Nessuna decisione registrata.</Empty>}
           {logs.map((l) => (
-            <p key={l.id}>
-              {date(l.created)} · {actions[l.action] || l.action} · {l.reason}
-            </p>
+            <div className="event" key={l.id}>
+              <strong>{actions[l.action] || l.action}</strong> <small>{date(l.created)}</small>
+              <p>
+                {roles[l.before]} {l.after && l.before !== l.after && '→ ' + roles[l.after]} {l.reason}
+              </p>
+            </div>
           ))}
-        </details>
+        </section>
         {advanced && (
-          <details>
-            <summary>Segnalazioni · {tickets.length}</summary>
+          <section className="panel stack">
+            <h2 className="row">
+              <MessagesSquare />
+              Segnalazioni · {tickets.length}
+            </h2>
+            {!tickets.length && <Empty>Nessuna segnalazione.</Empty>}
             {tickets.map((t) => (
-              <button key={t.id} onClick={() => go('tickets', { ticket: t.id })}>
+              <button key={t.id} className="row spread wrap" onClick={() => go('tickets', { ticket: t.id })}>
                 {t.topic} · {t.status}
+                <ChevronRight />
               </button>
             ))}
-          </details>
+          </section>
         )}
-        <p>
-          Ultimo accesso e ricevute personali non sono disponibili. Le richieste di cancellazione si
-          gestiscono da Segnalazioni.
-        </p>
       </div>
-    </Modal>
+    </div>
   )
 }
 export default function Directory() {
-  const { page, advanced, revision, pending } = usePortal()
+  const { page, go } = usePortal()
+  if (page.id === 'cleanup') return <Cleanup />
+  if (page.id === 'account') return <UserCard id={page.filters.uid} close={() => go('users')} />
+  return <UserList />
+}
+function UserList() {
+  const { page, advanced, revision, pending, go } = usePortal()
   const [f, set] = useState(page.filters || {}),
     [sort, order] = useState(['created', -1]),
     [p, move] = useState(0),
     [chosen, pick] = useState([]),
-    [user, show] = useState(),
     [bulk, plan] = useState(false)
   const [visible, toggle] = useState(
     page.id === 'requests'
@@ -490,7 +751,7 @@ export default function Directory() {
           </thead>
           <tbody>
             {rows.map((u) => (
-              <tr key={u.id} onClick={() => show(u.id)}>
+              <tr key={u.id} onClick={() => go('account', { uid: u.id })}>
                 <td onClick={(e) => e.stopPropagation()}>
                   {selectable.includes(u.id) && (
                     <input
@@ -507,7 +768,7 @@ export default function Directory() {
                   <td key={k}>
                     {k === 'name' ? (
                       <button className="quiet">
-                        <span className="avatar">{initials(u)}</span>
+                        <Avatar user={u} />
                         {fullName(u)}
                       </button>
                     ) : k === 'state' ? (
@@ -536,7 +797,6 @@ export default function Directory() {
           </button>
         </div>
       </div>
-      {user && <UserCard id={user} close={() => show(null)} />}
       {bulk && (
         <Bulk
           selected={bulk}
@@ -583,7 +843,7 @@ function Bulk({ selected, close, advanced }) {
     }
     done(results)
     return results.some((r) => r.error)
-      ? 'Operazione interrotta. Controlla gli esiti.'
+      ? { warning: 'Operazione interrotta. Controlla gli esiti.' }
       : 'Operazione completata.'
   }
   return (
@@ -599,7 +859,8 @@ function Bulk({ selected, close, advanced }) {
               Esiti elaborati · {result.length} di {changes.length}
             </p>
             {result.map((r) => (
-              <p key={r.u.id}>
+              <p key={r.u.id} className="row">
+                <Avatar user={r.u} />
                 {fullName(r.u)} · {r.error ? 'Interrotto' : 'Salvato'}
               </p>
             ))}
@@ -627,6 +888,11 @@ function Bulk({ selected, close, advanced }) {
                     close()
                     return 'Profili ripristinati · ' + restored
                   },
+                  {
+                    message:
+                      'Ruoli e classi torneranno alla situazione precedente solo per gli account invariati.',
+                    label: 'Ripristina',
+                  },
                 )
               }
             >
@@ -647,6 +913,7 @@ function Bulk({ selected, close, advanced }) {
             </button>
             {plan.map(({ u, mode, data }) => (
               <div className="inset" key={u.id}>
+                <Avatar user={u} />
                 <Select
                   label={fullName(u) + ' · ' + groups(u).map(display).join(', ')}
                   values={{
@@ -690,6 +957,11 @@ function Bulk({ selected, close, advanced }) {
                   async () => {
                     if ((await currentFlags())?.boards) throw new PortalError('Disattiva prima le bacheche.')
                     return apply(changes)
+                  },
+                  {
+                    message:
+                      'Questa operazione cambia i permessi di più profili e può sospendere gli accessi. Controlla ogni riga prima di continuare.',
+                    label: 'Applica modifiche',
                   },
                 )
               }

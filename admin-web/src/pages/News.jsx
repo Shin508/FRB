@@ -15,6 +15,7 @@ import {
 } from '../utils/model'
 import { Select, Check, Field, Empty, Modal } from '../components/Common'
 import { ClassPicker } from './Directory'
+import Avatar from '../components/Avatar'
 const visibility = { draft: 'Bozza', published: 'Pubblicata', archived: 'Archiviata', removed: 'Rimossa' }
 const audiences = {
   all: 'Tutti',
@@ -49,7 +50,23 @@ export default function News() {
     flags: await currentFlags(),
     legacy: await scan('announcements', where('author', '==', profile.id), limit(50)),
   }))
-  const [item, edit] = useState(null),
+  const direct = page.filters?.recipient
+  const [item, edit] = useState(() =>
+      direct && advanced
+        ? {
+            title: '',
+            body: '',
+            category,
+            priority: 'Ordinaria',
+            url: '',
+            pinned: false,
+            audience: 'uid:' + direct.id,
+            status: 'draft',
+            start: 0,
+            end: 0,
+          }
+        : null,
+    ),
     [legacy, setLegacy] = useState(false)
   if (!data) return loading
   const { items, flags } = data
@@ -105,6 +122,17 @@ export default function News() {
         else await saveRecord('bulletin', v, fields)
         edit(null)
       },
+      status === 'removed'
+        ? {
+            message: 'Il testo e il collegamento saranno cancellati. Resterà solo un segnaposto.',
+            label: 'Rimuovi testo',
+          }
+        : status === 'published' && audience === 'all'
+          ? {
+              message: 'Questa comunicazione sarà visibile a tutta la scuola nel periodo selezionato.',
+              label: 'Pubblica per tutti',
+            }
+          : undefined,
     )
   }
   return (
@@ -158,6 +186,9 @@ export default function News() {
               value={v.body}
               onChange={change('body')}
             />
+            {direct && v.audience === 'uid:' + direct.id && (
+              <p className="positive row"><Avatar user={direct} />Solo per {direct.name}</p>
+            )}
             <Select
               label="Destinatari"
               values={legacy ? { all: 'Tutti', ...Object.fromEntries(sites.map((s) => [s, s])) } : audiences}
@@ -174,7 +205,7 @@ export default function News() {
               <Field
                 label="UID del destinatario"
                 required
-                pattern="[a-zA-Z0-9_\\-]{1,128}"
+                pattern={'[a-zA-Z0-9_\\-]{1,128}'}
                 value={v.audience.slice(4)}
                 onChange={(id) => change('audience')('uid:' + id)}
               />

@@ -39,7 +39,7 @@ try {
     await page.goto(url + 'sito/index.html#scaduta')
     await page.waitForURL(url + 'sito/dist/index.html#scaduta')
     await login()
-    await page.getByText('Sessione terminata.', { exact: false }).waitFor()
+    await page.locator('.signin').getByText('Sessione terminata.', { exact: false }).waitFor()
     console.log('OK · anteprima, Live Server, sottocartella e frammento')
   } finally {
     await server.close()

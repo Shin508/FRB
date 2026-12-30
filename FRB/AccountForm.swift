@@ -54,6 +54,22 @@ private struct Avatar: View {
     }
 }
 
+struct SchoolAvatar: View {
+    let user: SchoolUser
+    let size: CGFloat
+    @State private var photo: Data?
+
+    var body: some View {
+        Avatar(details: ProfileDetails(firstName: user.first, lastName: user.last, photo: photo), size: size)
+            .task(id: user.id + "/" + (user.photoVersion ?? "")) {
+                photo = nil
+                guard let version = user.photoVersion, !version.isEmpty else { return }
+                let result = try? await SchoolStore.photo(uid: user.id, version: version)
+                if !Task.isCancelled { photo = result }
+            }
+    }
+}
+
 struct AccountForm: View {
     private enum Field { case email, firstName, lastName, schoolClass }
 
@@ -72,6 +88,11 @@ struct AccountForm: View {
     @Environment(\.modelContext) private var db
     @EnvironmentObject private var agenda: Agenda
     @State private var cropPhoto: ProfilePhoto?
+    @ObservedObject private var cloud = CloudAccount.shared
+    @State private var photoEdited = false
+    @State private var originalVersion: String?
+    @State private var savingPhoto = false
+    private var connected: Bool { cloud.school?.session === session }
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -115,8 +136,11 @@ struct AccountForm: View {
         .background(FRBStyle.canvas.ignoresSafeArea())
         .safeAreaInset(edge:.bottom, spacing:0) { actions }
         .onAppear { appeared = true }
-        .navigationBarBackButtonHidden(deleting)
-        .disabled(deleting || recovering)
+        .navigationBarBackButtonHidden(deleting || savingPhoto)
+        .disabled(deleting || recovering || savingPhoto)
+        .onChange(of: session.profile?.photoVersion) { _, _ in
+            if !photoEdited { details.photo = session.profile?.details.photo }
+        }
         .confirmationDialog("Revoca sul server non confermata", isPresented: $remotePending, titleVisibility: .visible) {
             Button("Elimina solo dal dispositivo", role: .destructive) { deleteProfile(localOnly: true) }
             Button("Annulla", role: .cancel) {}
@@ -125,7 +149,7 @@ struct AccountForm: View {
         }
         .overlay { if deleting { ProgressView("Eliminazione…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
         .sheet(item: $cropPhoto) { photo in
-            PhotoCropEditor(photo: photo) { details.photo = $0 }
+            PhotoCropEditor(photo: photo) { editPhoto($0) }
         }
         .tint(FRBStyle.blue)
         .frbNavigation("Il mio profilo")
@@ -183,7 +207,10 @@ struct AccountForm: View {
             }
             Button(action:submit) {
                 HStack(spacing:10) {
-                    if recovering {
+                    if savingPhoto {
+                        ProgressView().tint(.white)
+                        Text("Salvo la foto…")
+                    } else if recovering {
                         ProgressView().tint(.white)
                     } else {
                         Text(firstStep ? "Continua" : (account == nil ? "Crea profilo" : "Salva modifiche"))
@@ -206,8 +233,8 @@ struct AccountForm: View {
                 do { try session.setTutorialStep(0) }
                 catch { self.error = error.localizedDescription }
             }
-            .disabled(details != account?.details || email != account?.email || selection != nil)
-            if details != account?.details || email != account?.email {
+            .disabled(photoEdited || details != account?.details || email != account?.email || selection != nil)
+            if photoEdited || details != account?.details || email != account?.email {
                 Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
             }
             Divider()
@@ -281,10 +308,47 @@ struct AccountForm: View {
                         do { cropPhoto = try ProfilePhoto(data: data) }
                         catch { self.error = error.localizedDescription }
                     }
-                    Button("Rimuovi foto", role: .destructive) { details.photo = nil }
+                    Button("Rimuovi foto", role: .destructive) { editPhoto(nil) }
                 }.font(.subheadline).frame(minHeight: 44)
             }
+            if connected { photoStatus }
         }
+    }
+
+    private func editPhoto(_ photo: Data?) {
+        if connected && !photoEdited { originalVersion = session.profile?.photoVersion }
+        photoEdited = true
+        details.photo = photo
+    }
+
+    private var photoStatus: some View {
+        VStack(spacing: 8) {
+            if photoEdited {
+                if details.photo != nil {
+                    Label("Salva per sincronizzare il ritaglio sui tuoi dispositivi. Anche l’amministratore potrà vederlo.", systemImage: "icloud.and.arrow.up")
+                } else {
+                    Text("Salva per rimuovere la foto dal profilo.")
+                }
+                Button("Annulla modifica foto") {
+                    details.photo = session.profile?.details.photo
+                    photoEdited = false
+                }
+            } else if cloud.photoUnavailable {
+                Text("Impossibile aggiornare la foto dell’account.")
+                Button("Riprova") { Task { await cloud.syncPhoto() } }
+            } else if details.photo != nil && session.profile?.photoVersion == nil {
+                Text("Questa foto è solo su questo dispositivo.")
+                Button("Usa come foto dell’account") { editPhoto(details.photo) }
+            } else {
+                Label(details.photo == nil
+                      ? "La foto sarà visibile sui tuoi dispositivi e all’amministratore."
+                      : "Foto sincronizzata con l’account FRB e visibile all’amministratore.",
+                      systemImage: details.photo == nil ? "icloud" : "checkmark.icloud")
+            }
+        }
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .foregroundStyle(.secondary)
     }
 
     private func loadPhoto(_ item: PhotosPickerItem) async {
@@ -303,7 +367,7 @@ struct AccountForm: View {
     private var personalFields: some View {
         VStack(alignment:.leading,spacing:12) {
             if CloudSettings.enabled {
-                Text("Queste preferenze restano sul dispositivo. Per modificare i dati verificati apri Gestisci account FRB.").font(.footnote)
+                Text("Nome, email e preferenze scolastiche qui sotto restano sul dispositivo. Per modificare i dati verificati apri Gestisci account FRB.").font(.footnote)
             }
             Text("I tuoi dati").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
             field("Nome o alias", symbol:"person", prompt:"Il tuo nome", value:$details.firstName, id:.firstName, next:.lastName)
@@ -446,8 +510,28 @@ struct AccountForm: View {
                 } else {
                     try session.register(email: email, details: details)
                 }
+            } else if connected && photoEdited && (details.photo != nil || !(originalVersion ?? "").isEmpty) {
+                _ = try LocalAccount(email: email, details: details)
+                savingPhoto = true
+                Task {
+                    defer { savingPhoto = false }
+                    do {
+                        var updated = details
+                        try await cloud.savePhoto(details.photo, expected: originalVersion, session: session)
+                        guard connected else { return }
+                        updated.photo = session.profile?.details.photo
+                        try session.update(updated, email: email)
+                        dismiss()
+                    } catch is CancellationError {
+                    } catch { self.error = error.localizedDescription }
+                }
             } else {
-                try session.update(details, email: email)
+                // Saving a local preference must never overwrite a newer account photo.
+                var updated = details
+                if connected && (!photoEdited || session.profile?.photoVersion != originalVersion) {
+                    updated.photo = session.profile?.details.photo
+                }
+                try session.update(updated, email: email)
                 dismiss()
             }
         } catch { self.error = error.localizedDescription }

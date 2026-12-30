@@ -64,6 +64,9 @@ export default function SchoolPage() {
         await saveRecord('school', record, { year, group, note, archived })
         edit(null)
       },
+      archived
+        ? { message: 'La voce non sarà più disponibile nel catalogo attivo.', label: 'Archivia' }
+        : undefined,
     )
   }
   function activate(r) {
@@ -76,6 +79,11 @@ export default function SchoolPage() {
           boards: false,
           portal: { ...portalDefaults, ...config?.portal, year: r.year },
         }),
+      {
+        message:
+          'Il cambio anno disattiva le bacheche per tutta la scuola. Verifica le assegnazioni prima di riaprirle.',
+        label: 'Cambia anno',
+      },
     )
   }
   const dup =

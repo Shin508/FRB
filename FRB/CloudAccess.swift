@@ -678,7 +678,7 @@ struct AccountControls:View {
         Form {
             if let user=account.user {
                 Section("Account FRB") {
-                    Text(user.email)
+                    HStack { SchoolAvatar(user:user, size:48); Text(user.email) }
                     Text(user.displayRole.label)
                     if user.state == "active" {
                         TextField("Nome",text:$first)
@@ -692,7 +692,7 @@ struct AccountControls:View {
                         account.run { output = DataExport(try await account.request("export")); exporting = true }
                     }
                     }
-                    Text("Il file JSON è in chiaro. Esporta i dati locali separatamente da Archivio ed esportazione.").font(.footnote)
+                    Text("Il file JSON è in chiaro e include l’eventuale foto dell’account attivo. Esporta i dati locali separatamente da Archivio ed esportazione.").font(.footnote)
                 }
                 if CloudSettings.messaging, account.school != nil {
                     Section("Notifiche") {

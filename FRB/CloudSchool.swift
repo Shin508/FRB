@@ -162,10 +162,13 @@ private struct Administration:View {
                             NavigationLink {
                                 UserReview(user:user) { reload=UUID() }
                             } label: {
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text(user.name).font(.headline)
-                                    Text(user.email)
-                                    Text(user.displayRole.label+" · "+user.label).foregroundStyle(.secondary)
+                                HStack(spacing:12) {
+                                    SchoolAvatar(user:user, size:40)
+                                    VStack(alignment:.leading,spacing:4) {
+                                        Text(user.name).font(.headline)
+                                        Text(user.email)
+                                        Text(user.displayRole.label+" · "+user.label).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
@@ -298,7 +301,7 @@ private struct UserReview:View {
         Form {
             if account.admin {
                 Section(user.name) {
-                    Text(user.email)
+                    HStack { SchoolAvatar(user:user, size:56); Text(user.email) }
                     Text(user.label)
                     LabeledContent("Ruolo richiesto",value:user.requested.label)
                     if !user.site.isEmpty { Text(user.site+" "+user.section+" "+user.track) }
