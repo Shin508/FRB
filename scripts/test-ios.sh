@@ -47,6 +47,7 @@ if [[ -z "${SIMULATOR_ID:-}" ]]; then
       -destination "platform=iOS Simulator,id=$tablet,arch=$arch" \
       -only-testing:FRBUITests/FRBNavigationTests/testCloudFormsWithoutNetwork \
       -only-testing:FRBUITests/FRBNavigationTests/testCloudAccessExamples \
+      -only-testing:FRBUITests/FRBNavigationTests/testProtectedProfileAndCorrection \
       -only-testing:FRBUITests/FRBNavigationTests/testStudySections \
       -only-testing:FRBUITests/FRBNavigationTests/testCreateAssignmentAndSeeItOnDashboard \
       -only-testing:FRBUITests/FRBNavigationTests/testCircularAnswerOffline \

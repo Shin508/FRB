@@ -467,7 +467,7 @@ private struct CircularArchive: View {
                 }
                 if matches.isEmpty && !saved.isEmpty && !(filtered && sync.indexing) {
                     ContentUnavailableView("Nessuna circolare trovata",systemImage:"doc.text.magnifyingglass",
-                                           description:Text(filtered ? "Controlla classe, indirizzo e sede nel profilo o passa a Tutte." : "Prova il numero esatto o una parola del titolo."))
+                                           description:Text(filtered ? "Controlla classe, indirizzo e sede nel profilo o passa a Tutte." : "Cerca il numero esatto o una parola del titolo."))
                 }
                 if pages > 1 {
                     HStack {

@@ -325,8 +325,7 @@ private struct UserReview:View {
                             Button("Sospendi",role:.destructive) { decide("suspend") }.disabled(reason.isEmpty)
                         }
                         if user.state == "suspended" { Button("Riattiva") { decide("restore") }.schoolAction() }
-                        Text("La sospensione blocca i dati FRB. Per disabilitare o cancellare un altro account Authentication usa la console Firebase.").font(.footnote)
-                        Link("Apri Firebase Authentication",destination:URL(string:"https://console.firebase.google.com/project/frb-francesco-redi/authentication/users")!)
+                        Text("La sospensione blocca l’accesso ai dati FRB. Per gestire l’eliminazione usa il portale di amministrazione.").font(.footnote)
                     }
                 }
             }

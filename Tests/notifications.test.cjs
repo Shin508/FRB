@@ -104,7 +104,7 @@ function additions(historyId, messages, nextPageToken) {
   }] });
 }
 
-test('installation is quiet and repeatable, test delivery and removal use the paired topic', () => {
+test('installation is quiet and repeatable and deactivation stops delivery', () => {
   const { ctx, triggers, sent, state } = setup();
   ctx.attivaFRB();
   const topic = state.getProperty('topic');
@@ -112,15 +112,13 @@ test('installation is quiet and repeatable, test delivery and removal use the pa
   assert.equal(triggers.size, 2);
   assert.equal(state.getProperty('topic'), topic);
   assert.equal(sent.length, 0);
-  ctx.provaFRB();
-  assert.equal(sent[0].topic, topic);
-  assert.equal(sent[0].click, 'stefy://oggi');
+  assert.equal(ctx.provaFRB, undefined);
   triggers.add({ getHandlerFunction: () => 'altro' });
   ctx.disattivaFRB();
   assert.deepEqual([...triggers].map(t => t.getHandlerFunction()), ['altro']);
-  assert.throws(() => ctx.provaFRB(), /attivaFRB/);
+  assert.equal(state.getProperty("topic"), null);
   ctx.controllaStefy();
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
 });
 
 test('new mail and multi-page circulars arrive once without a running iPhone client', () => {

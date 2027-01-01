@@ -238,7 +238,7 @@ struct FilesView: View {
                     ContentUnavailableView("Nessun documento",systemImage:"folder",
                         description:Text("Tocca Importa per scegliere un file o una foto, oppure salva un allegato da una circolare."))
                 } else if loading == nil {
-                    ContentUnavailableView("Nessun documento trovato",systemImage:"magnifyingglass",description:Text("Prova con un altro nome o una categoria."))
+                    ContentUnavailableView("Nessun documento trovato",systemImage:"magnifyingglass",description:Text("Cerca un altro nome o scegli una categoria."))
                 }
             } else if query.isEmpty && !recent.isEmpty {
                 Section("Ultima importazione") { rows(files.filter { recent.contains($0.digest) }) }

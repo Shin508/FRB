@@ -13,7 +13,7 @@ struct SchoolPanel {
         self.publicFeed = publicFeed
         guard let rows = snapshot.items(for:section, at:date) else {
             items = []
-            message = WidgetData.groupID == nil ? "Verifica la firma" : "Tocca per attivare"
+            message = WidgetData.groupID == nil ? "Apri FRB" : "Tocca per attivare"
             url = WidgetSection.settings
             return
         }

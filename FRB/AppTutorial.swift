@@ -16,7 +16,7 @@ enum TourStep: Int, CaseIterable {
     var content: (title: String, symbol: String, text: String) {
         switch self {
         case .today:
-            ("La tua giornata", "sun.max.fill", "Tocca la lezione per provare l’orario senza salvare dati. In Oggi vedrai quanto manca alla fine della lezione. Con i cursori in alto riordini la pagina.")
+            ("La tua giornata", "sun.max.fill", "Tocca la lezione per vedere l’orario. In Oggi vedrai quanto manca alla fine della lezione. Con i cursori in alto riordini la pagina.")
         case .circulars:
             ("Circolari", "newspaper.fill", "FRB filtra gli avvisi in base a classe, indirizzo e sede. Cerca per numero o titolo. In Tutte trovi l’archivio completo.")
         case .mail:
@@ -38,7 +38,7 @@ enum TourStep: Int, CaseIterable {
         case .assistant:
             ("Assistente IA", "sparkles", "Scrivi cosa vuoi ricordare e controlla la proposta prima di salvarla. Puoi anche cercare circolari e verificare variazioni di orario in FRB.")
         case .profile:
-            ("Il tuo profilo", "person.crop.circle.fill", "Da Oggi tocca la foto o le iniziali per cambiare i tuoi dati. Qui trovi anche Rivedi il tutorial. Quando vuoi, premi Inizia.")
+            ("Il tuo profilo", "person.crop.circle.fill", "Da Oggi tocca la foto o le iniziali per aggiornare la foto o chiedere una correzione dei dati. Qui trovi anche Rivedi il tutorial. Quando vuoi, premi Inizia.")
         }
     }
 
@@ -64,7 +64,7 @@ enum TourStep: Int, CaseIterable {
         case .documents:
             ("Autorizzazione.pdf", "Assegna a Uscite", "Uscite / Autorizzazione.pdf", "folder.badge.plus")
         case .settings:
-            ("Aspetto chiaro", "Prova il tema scuro", "Aspetto scuro", "moon.stars.fill")
+            ("Aspetto chiaro", "Mostra il tema scuro", "Aspetto scuro", "moon.stars.fill")
         case .assistant:
             ("Ricordami domani alle 8 di portare il modulo", "Prepara il promemoria", "Domani alle 8 · Portare il modulo", "bell.badge.fill")
         case .profile:
@@ -243,7 +243,7 @@ struct AppTutorial: View {
                 .buttonStyle(.plain)
                 .frame(width: hole.width, height: hole.height)
                 .position(hole.centerPoint)
-                .accessibilityLabel(done ? "Ripeti la prova" : step.example.action)
+                .accessibilityLabel(done ? "Ripeti l’esempio" : step.example.action)
                 .accessibilityHint("Esempio senza salvataggio")
                 .accessibilityIdentifier("spotlight.\(step.rawValue)")
             }
@@ -370,7 +370,7 @@ private struct TourExercise: View {
             layout {
                 badge
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(done ? "Prova completata" : "Esempio").font(.caption.weight(.medium))
+                    Text(done ? "Esempio completato" : "Esempio").font(.caption.weight(.medium))
                         .foregroundStyle(done ? FRBStyle.success : Color.secondary)
                     Text(caption).font(.subheadline.bold()).foregroundStyle(FRBStyle.heading)
                         .strikethrough(done && step == .tasks)
@@ -380,7 +380,7 @@ private struct TourExercise: View {
                             .tint(done ? FRBStyle.success : FRBStyle.blue)
                             .padding(.vertical, 3)
                     }
-                    Label(done ? "Riprova" : step.example.action,
+                    Label(done ? "Ripeti" : step.example.action,
                           systemImage: done ? "arrow.counterclockwise" : "hand.tap.fill")
                         .font(.footnote.bold()).foregroundStyle(FRBStyle.blue)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -393,9 +393,9 @@ private struct TourExercise: View {
         .transformEnvironment(\.colorScheme) { scheme in
             if step == .settings { scheme = done ? .dark : .light }
         }
-        .accessibilityLabel("Esempio. " + (done ? "Riprova" : step.example.action))
-        .accessibilityValue(done ? "Prova completata. " + caption : caption)
-        .accessibilityHint("Questa prova non salva dati.")
+        .accessibilityLabel("Esempio. " + (done ? "Ripeti" : step.example.action))
+        .accessibilityValue(done ? "Esempio completato. " + caption : caption)
+        .accessibilityHint("L’esempio non salva dati.")
         .accessibilityIdentifier("tourPractice")
     }
 

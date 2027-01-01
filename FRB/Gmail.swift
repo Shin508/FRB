@@ -198,7 +198,7 @@ struct MailAccount: Codable, Equatable, Identifiable {
         let (data, response) = try await HTTP.session.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             let code = (try? JSONSerialization.jsonObject(with:data) as? [String:String])?["error"]
-            throw FRBError(code == "invalid_grant" ? "Autorizzazione Google scaduta. Scollega e ricollega Gmail." : "Google ha rifiutato l’accesso. Controlla il client iOS e gli utenti di test in Google Cloud.")
+            throw FRBError(code == "invalid_grant" ? "Autorizzazione Google scaduta. Scollega e ricollega Gmail." : "Google ha rifiutato l’accesso. Verifica le autorizzazioni della casella e riprova.")
         }
         return try JSONDecoder().decode(Token.self, from:data)
     }

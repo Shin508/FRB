@@ -355,7 +355,7 @@ struct CircularSearch {
             }
             if datedHits > 1 { parts.append("Verifica prima la comunicazione più recente e le eventuali rettifiche.") }
         } else if asksForClass && student == nil && !pinned && number == nil {
-            parts.append("Aggiungi classe, indirizzo o sede al profilo. Per ora cerco in tutte le classi.")
+            parts.append("Puoi chiedere all’amministratore di completare il profilo scolastico. Per ora cerco in tutte le classi.")
         } else if asksForClass, let student, !pinned, number == nil, hits.isEmpty {
             parts.append("Non ho trovato circolari con destinatari riconoscibili per \(student.label)\(when). Controlla anche gli avvisi generali e gli allegati.")
         } else if hits.isEmpty {

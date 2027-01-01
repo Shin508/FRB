@@ -184,9 +184,8 @@ struct CloudAccess: View {
     var body: some View {
         Group {
             if !account.ready {
-                AccessPage(title: "Configurazione FRB incompleta", detail: CloudSettings.configurationMessage) {
-                    Text("Build " + CloudSettings.setting("CFBundleVersion"))
-                        .font(.footnote).foregroundStyle(.secondary)
+                AccessPage(title: "Accesso non disponibile", detail: CloudSettings.configurationMessage) {
+                    EmptyView()
                 }
             } else if let reason = account.suspensionReason {
                 suspension(reason)
@@ -417,7 +416,7 @@ struct CloudAccess: View {
             }
         case .migration:
             AccessPage(title: "Archivio sul dispositivo", detail: account.address) {
-                Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. Non verranno caricati su Firebase. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
+                Text("Collega il vecchio profilo e i suoi dati solo se sono tuoi. I contenuti dell’archivio resteranno su questo dispositivo. L’associazione è esclusiva e richiede lo sblocco del dispositivo.")
                 action("Collega il mio archivio", symbol: "link") { account.run { try await account.chooseArchive(true) } }
                 secondary("Inizia con un archivio separato", symbol: "folder.badge.plus") {
                     account.run { try await account.chooseArchive(false) }
@@ -481,10 +480,6 @@ struct CloudAccess: View {
         AccessPage(title: user.label, detail: user.name + " · " + user.displayRole.label) {
             if !user.reason.isEmpty { Text(user.reason) }
             Label(user.email, systemImage: "envelope").font(.callout)
-            if CloudSettings.emulator {
-                Text("UID di prova").font(.caption).foregroundStyle(.secondary)
-                Text(user.id).font(.footnote.monospaced()).textSelection(.enabled)
-            }
             if !user.section.isEmpty { Text([user.site, user.section, user.track].joined(separator: " · ")) }
             if ["correction", "rejected"].contains(user.state) {
                 action("Correggi e reinvia", symbol: "paperplane") { account.draft.load(user); editing = true }
@@ -667,8 +662,6 @@ struct AccountControls:View {
     @State private var confirmation = false
     @State private var output:DataExport?
     @State private var exporting = false
-    @State private var first = ""
-    @State private var last = ""
     @State private var password = ""
     @State private var newPassword = ""
     @State private var repeatPassword = ""
@@ -677,17 +670,17 @@ struct AccountControls:View {
         Form {
             if let user=account.user {
                 Section("Account FRB") {
-                    HStack { SchoolAvatar(user:user, size:48); Text(user.email) }
-                    Text(user.displayRole.label)
+                    HStack {
+                        SchoolAvatar(user:user, size:48)
+                        Text(user.displayRole.label)
+                    }
                     if user.state == "active" {
-                        TextField("Nome",text:$first)
-                        TextField("Cognome",text:$last)
-                        Button("Aggiorna i dati dell’account") {
-                            account.run { try await account.change("rename",["first":first,"last":last]) }
-                        }.schoolAction()
+                        ProtectedProfile(identity: ProfileIdentity(user: user))
+                    } else {
+                        Text(user.email)
                     }
                     if user.state != "deleted" {
-                        Button("Esporta dati Firebase") {
+                        Button("Esporta dati dell’account") {
                             account.run { output = DataExport(try await account.request("export")); exporting = true }
                         }.schoolAction(.secondary)
                     }
@@ -757,7 +750,6 @@ struct AccountControls:View {
                 }
             }
         }.frbNavigation("Gestisci account").disabled(account.busy)
-        .onAppear { first=account.user?.first ?? ""; last=account.user?.last ?? "" }
         .fileExporter(isPresented:$exporting,document:output,contentType:.json,defaultFilename:"Account-FRB") { _ in output=nil }
     }
     private func reauthenticate() async throws {

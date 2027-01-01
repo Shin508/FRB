@@ -3,6 +3,12 @@
   "summary": "Revisione del ramo portale eseguita sullo schema FRB e sulle operazioni autorizzate. Confrontati creazione, aggiornamento, ruoli, campi, lunghezze e query. I test su demo-frb coprono le decisioni atomiche, i permessi di consegna e l’assistenza. La valutazione è preliminare e richiede una revisione indipendente prima dell’uso esteso.",
   "findings": [
     {
+      "check": "Rettifiche con informativa 8",
+      "severity": "minor",
+      "issue": "Il cambio della casella richiede due servizi distinti. Un’interruzione può lasciare temporaneamente login e profilo diversi.",
+      "recommendation": "Verificare il richiedente e il nuovo recapito, richiedere la presa in carico dal portale e controllare entrambi i servizi in caso di interruzione. I test su emulatore coprono accesso di terzi, campi extra, dimensioni, stato, scritture offline, cambio di nome senza registro, email diversa, annullamento, ripetizione e revoca delle sessioni."
+    },
+    {
       "check": "Foto profilo",
       "severity": "minor",
       "issue": "Le regole controllano il formato esterno e la dimensione in byte, senza decodificare il JPEG. Anche un documento assente può generare una lettura.",

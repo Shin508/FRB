@@ -126,21 +126,6 @@ enum Server {
         }
     }
 
-    static func testPush() async throws {
-        guard let endpoint = pushURL, let token = Vault.read("apns") else {
-            throw FRBError("Collega il servizio e attendi la registrazione del dispositivo.")
-        }
-        guard let secret = Vault.read("push-service:" + endpoint.absoluteString) else {
-            throw FRBError("Salva il token personale del servizio per inviare una prova.")
-        }
-        var req = URLRequest(url:endpoint.appendingPathComponent("v1/push-test"))
-        req.httpMethod = "POST"
-        req.setValue("Bearer " + secret,forHTTPHeaderField:"Authorization")
-        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.httpBody = try JSONEncoder().encode(["token":token])
-        _ = try await HTTP.send(req)
-    }
-
     // Preference changes and token callbacks can overlap. Apply them in order.
     @MainActor private static var pendingUpdate: Task<Void,Never>?
     @MainActor static func updateSubscriptions() async {
@@ -279,8 +264,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         }
     }
     func application(_ application:UIApplication, didFailToRegisterForRemoteNotificationsWithError error:Error) {
-        FRBSpace.defaults.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"mailPushStatus")
-        FRBSpace.defaults.set("Registrazione APNs fallita. Controlla rete e firma.",forKey:"pushStatus")
+        FRBSpace.defaults.set("Notifiche non attivate. Controlla la connessione e i permessi di iOS.",forKey:"mailPushStatus")
+        FRBSpace.defaults.set("Notifiche non attivate. Controlla la connessione e i permessi di iOS.",forKey:"pushStatus")
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {

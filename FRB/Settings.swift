@@ -62,7 +62,6 @@ private struct NotificationSettings:View {
     @State private var server = ""
     @State private var secret = ""
     @State private var message = ""
-    @State private var testing = false
     @State private var allowed = false
     @State private var background = false
     var body:some View {
@@ -80,7 +79,7 @@ private struct NotificationSettings:View {
                 Toggle("Avvisi locali",isOn: notification($circulars))
                 Toggle("Push dal servizio personale",isOn: notification($circularRemote, service: true))
                 Text("Le push inviano al server il token Apple e la fascia silenziosa. Gli avvisi locali richiedono l’aggiornamento delle circolari.").font(.footnote)
-                if !circularStatus.isEmpty { Text(circularStatus).font(.footnote) }
+                if !circularStatus.isEmpty { Text(pushMessage(circularStatus)).font(.footnote) }
                 else if circulars { Text("Controllo locale negli intervalli concessi da iOS.").font(.footnote) }
             }
             Section("Gmail") {
@@ -91,23 +90,13 @@ private struct NotificationSettings:View {
                     Toggle("Push dal servizio personale",isOn: notification($remote, service: true))
                     Text("Invia al server il token Apple e l’indirizzo della prima casella. L’accesso del server a Google va autorizzato e revocato separatamente.").font(.footnote)
                 }
-                if !mailStatus.isEmpty { Text(mailStatus).font(.footnote) }
+                if !mailStatus.isEmpty { Text(pushMessage(mailStatus)).font(.footnote) }
                 if !gmail.accounts.isEmpty { Text("iOS controlla tutte le caselle negli intervalli consentiti. Il servizio personale segue solo la prima casella collegata.").font(.footnote) }
             }
             Section {
                 TextField("Indirizzo HTTPS",text:$server).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Token del servizio personale",text:$secret).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Salva e verifica iscrizione") { save() }.schoolAction()
-                Button("Invia notifica di prova") {
-                    testing = true
-                    Task {
-                        defer { testing = false }
-                        do {
-                            try await Server.testPush()
-                            message = "Apple ha accettato la notifica di prova."
-                        } catch { message = error.localizedDescription }
-                    }
-                }.schoolAction(.secondary).disabled(testing || !Server.hasPushService)
                 if !message.isEmpty { Text(message).font(.footnote) }
             } header: { Text("Servizio Apple Push") } footer: {
                 Text("Solo per il tuo server personale. Serve un token anche per le circolari. Disattiva le push prima di cambiare server.")
@@ -133,6 +122,11 @@ private struct NotificationSettings:View {
             allowed = [.authorized,.provisional,.ephemeral].contains(status)
             background = UIApplication.shared.backgroundRefreshStatus == .available
         }
+    }
+
+    // A previous installation can still have the old technical status saved.
+    private func pushMessage(_ status: String) -> String {
+        status.hasPrefix("Registrazione APNs") ? "Notifiche non attivate. Controlla la connessione e i permessi di iOS." : status
     }
 
     private func notification(_ preference: Binding<Bool>, service: Bool = false) -> Binding<Bool> {
@@ -218,10 +212,10 @@ private struct SideloadNotificationSetup: View {
                 if !showBark {
                     Text("Copia il valore di NTFY_TOPIC dalle proprietà del progetto personale. In ntfy tocca +, lascia ntfy.sh come server e incolla il topic. Tienilo privato.")
                 }
-                Text("Chiudi Francesco Redi, blocca il dispositivo ed esegui provaFRB da Google sul computer. Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
+                Text("Google controlla la posta ogni minuto circa e le circolari ogni cinque.")
                 Toggle("Silenzia gli avvisi locali di Gmail e circolari", isOn: $muteLocal)
-            } header: { Text("Collega e prova") } footer: {
-                Text("Dopo la prova puoi silenziare i duplicati all’apertura di Francesco Redi. Per fermare i controlli su Google esegui disattivaFRB nello script.")
+            } header: { Text("Gestisci gli avvisi") } footer: {
+                Text("Puoi silenziare i duplicati all’apertura di Francesco Redi. Per fermare i controlli su Google esegui disattivaFRB nello script.")
             }
         }.navigationTitle("Avvisi ad app chiusa")
     }
@@ -231,7 +225,7 @@ private struct SideloadNotificationSetup: View {
         return Button("Copia " + filename) {
             guard let url = Bundle.main.url(forResource: name, withExtension: suffix, subdirectory: "apps-script"),
                   let source = try? String(contentsOf: url, encoding: .utf8) else {
-                copied = "File non disponibile. Lo trovi nella cartella notifications/apps-script del progetto."
+                copied = "File non disponibile. Aggiorna FRB e riprova."
                 return
             }
             UIPasteboard.general.string = source
@@ -268,11 +262,11 @@ struct WidgetSettings: View {
         Form {
             Section {
                 if !Self.hasExtension {
-                    Label("Estensione widget assente. Durante la rifirma mantieni FRBWidget e aggiorna l’app.",systemImage:"exclamationmark.triangle")
+                    Label("I widget non sono disponibili in questa installazione. Aggiorna FRB.",systemImage:"exclamationmark.triangle")
                 } else if locked {
                     Label("Il blocco di FRB sospende i widget e Siri. Puoi gestirlo in Privacy e assistente.",systemImage:"lock.fill")
                 } else if WidgetData.groupID == nil {
-                    Label("Gruppo condiviso assente. Per i dati personali conserva l’estensione e lo stesso App Group durante la firma. Puoi usare Circolari dal sito anche senza gruppo.",systemImage:"exclamationmark.triangle")
+                    Label("I widget non riescono a leggere i dati dell’app. Puoi comunque usare Circolari dal sito.",systemImage:"exclamationmark.triangle")
                 } else {
                     syncStatus
                 }
@@ -332,7 +326,7 @@ struct WidgetSettings: View {
             Label(refreshing ? "Aggiornamento…" : "Sincronizza ora",systemImage:"arrow.triangle.2.circlepath")
         }.schoolAction().disabled(refreshing)
         if requested {
-            Text("Aggiornamento richiesto a iOS. Se la lettura non arriva, verifica la firma dell’estensione e il gruppo condiviso.").font(.footnote)
+            Text("Aggiornamento richiesto. iOS decide quando aggiornare i widget.").font(.footnote)
         }
     }
 }
@@ -412,7 +406,7 @@ struct PrivacySettings: View {
 }
 
 struct PrivacyNotice: View {
-    nonisolated static let version = 7
+    nonisolated static let version = 8
     var onContinue: (() -> Void)? = nil
 
     var body: some View {
@@ -426,12 +420,12 @@ struct PrivacyNotice: View {
                 Text("Gmail, agenda, IA, widget e notifiche sono facoltativi. Puoi cambiare idea nelle impostazioni. Il pulsante Continua non attiva nuovi accessi e mantiene le scelte già salvate.")
             }
             Section("Se usi un account FRB") {
-                Text("Firebase Authentication gestisce email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio FRB su Firestore. Lo studente accede subito. L’amministratore verifica ruoli speciali e accessi alle bacheche di classe. Per un docente le classi si assegnano separatamente.")
-                Text("Il proprietario gestisce profili, ruoli e comunicazioni anche dal portale web. Se invii una segnalazione, Firestore conserva identificativo, testo, categoria, risposte e stato. Le note amministrative sono separate. Evita dati sensibili. Note e registro richiedono verifica e rimozione manuale secondo i tempi stabiliti.")
-                Text("La foto profilo è facoltativa. Quando la scegli e salvi, FRB invia a Firestore solo il ritaglio. Puoi vederlo sui tuoi dispositivi e l’amministratore può vederlo anche sul portale. Per cancellarlo dall’account scegli Rimuovi foto e salva. Le vecchie foto locali restano sul dispositivo finché non scegli di sincronizzarle.")
+                Text("FRB usa i servizi di Google per gestire email, password e sessioni. Dopo la verifica invii nome, cognome, ruolo richiesto, sede ed eventuali classe e indirizzo al servizio online di FRB. Lo studente accede subito. L’amministratore verifica ruoli speciali e accessi alle bacheche di classe. Per un docente le classi si assegnano separatamente.")
+                Text("Il proprietario gestisce profili, ruoli e comunicazioni anche dal portale web. Per le segnalazioni e le richieste di modifica FRB conserva sui servizi di Google il tuo identificativo, la categoria, il testo, le risposte e lo stato. Il testo della richiesta include il campo, il nuovo valore e la motivazione. Le note amministrative sono separate. Evita dati sensibili. Note e registro richiedono verifica e rimozione manuale secondo i tempi stabiliti.")
+                Text("La foto profilo è facoltativa. Quando la scegli e salvi, FRB invia al servizio online solo il ritaglio. Puoi vederlo sui tuoi dispositivi e l’amministratore può vederlo anche sul portale. Per cancellarlo dall’account scegli Rimuovi foto e salva. Le vecchie foto locali restano sul dispositivo finché non scegli di sincronizzarle.")
                 Text("Le comunicazioni pubblicate sono visibili ai destinatari autorizzati. Non pubblicare informazioni private, soprattutto su minori. Gmail, documenti, chat, altre foto e dettagli delle raccolte locali non vengono importati nel servizio account.")
-                Text("Le push facoltative usano un identificatore del dispositivo tramite Firebase Cloud Messaging e Apple. Con firma compatibile App Check può verificare l’app. Nessuna pubblicità o profilazione.")
-                Text("Profilo e richiesta restano fino all’eliminazione. La rimozione conserva un segnaposto per bloccare il riuso della sessione e il registro delle decisioni. La revisione della conservazione è manuale. Da Gestisci account puoi esportare, modificare o eliminare i dati. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
+                Text("Le push facoltative usano un identificatore del dispositivo tramite Google e Apple. Quando disponibile, il servizio verifica l’autenticità dell’app. Nessuna pubblicità o profilazione.")
+                Text("Profilo e richiesta restano fino all’eliminazione. La rimozione conserva un segnaposto per bloccare il riuso della sessione e il registro delle decisioni. La revisione della conservazione è manuale. Da Gestisci account puoi esportare i dati o eliminare l’account. Solo l’amministratore può correggere i dati del profilo su richiesta. Puoi cambiare la foto in autonomia. Le copie locali sugli altri dispositivi vanno rimosse separatamente.")
             }
             Section("Cosa resta sul dispositivo") {
                 Text("In Widget e Siri scegli quali sezioni condividere. Titoli, date, materie e avanzamento delle raccolte possono comparire anche sulla schermata di blocco. Siri può leggere solo le lezioni. Il blocco di FRB rimuove i dati condivisi. Il widget facoltativo Circolari dal sito legge solo il feed pubblico, anche con il blocco attivo. Il sito riceve la richiesta e l’indirizzo IP.")
@@ -451,12 +445,12 @@ struct PrivacyNotice: View {
                 Text("Le nuove installazioni tengono le chat in memoria durante la sessione. Puoi scegliere 7 o 30 giorni. Le chat scadute sono rimosse al riavvio o alla riapertura. Le istruzioni personali restano fino alla cancellazione o al ritorno a Solo sessione.")
             }
             Section("Come intervenire") {
-                Text("Da Scuola → Impostazioni puoi correggere o eliminare il profilo, esportare o cancellare l’archivio e gestire le preferenze. La cancellazione non rimuove backup, file già condivisi o dati nelle altre app.")
+                Text("Da Scuola → Impostazioni puoi chiedere una correzione, eliminare il profilo, esportare o cancellare l’archivio e gestire le preferenze. La cancellazione non rimuove backup, file già condivisi o dati nelle altre app.")
                 Text("Per scollegare Gmail usa il menu della casella. Revoca separatamente i permessi di iOS e le autorizzazioni Google. Per i dati gestiti da terzi rivolgiti al rispettivo gestore.")
                 Text("Nei casi previsti puoi chiedere accesso, rettifica, cancellazione, limitazione e portabilità, opporti al trattamento, revocare il consenso e proporre reclamo al Garante.")
                 Link("Connessioni Google", destination: URL(string: "https://myaccount.google.com/connections")!)
                 Link("Garante per la protezione dei dati personali", destination: URL(string: "https://www.garanteprivacy.it/")!)
-                Text("Versione 7 · 30 dicembre 2026").font(.caption).foregroundStyle(.secondary)
+                Text("Versione 8 · 1 gennaio 2027").font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("I tuoi dati in FRB")

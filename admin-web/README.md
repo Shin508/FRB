@@ -2,9 +2,17 @@
 
 Questo portale è per il solo proprietario dell’app Francesco Redi. È un progetto indipendente. La versione statica usa direttamente Firebase Authentication e Cloud Firestore Standard sul progetto `frb-francesco-redi`, database `(default)`. Il PC può rimanere spento. Non servono MySQL, PHP, Node sul server, Firebase Hosting, un worker o un piano a pagamento.
 
+## Richieste di modifica del profilo
+
+1. Apri **Sistema → Segnalazioni**, seleziona la categoria **Dati personali** e apri la richiesta. Controlla il campo, il nuovo valore, la motivazione e l’UID collegato. Verifica l’identità tramite un canale indipendente. Se la pagina era già aperta, riapri Segnalazioni per aggiornare l’elenco.
+2. Apri **Profilo** per correggere nome o cognome con **Modifica nome**. Per classe, indirizzo e sede usa **Salva ruolo e classi** solo dopo avere verificato l’appartenenza. Questa azione assegna anche l’accesso alla classe. Controlla ruolo e tutte le classi dei docenti prima di salvare.
+3. Per l’email di un altro utente attivo verifica anche la nuova casella. Porta la richiesta allo stato **Presa in carico** e salva una risposta con la conferma della password. Nel PC autorizzato apri **Cambia email FRB.cmd**, inserisci UID e nuovo indirizzo, controlla il riepilogo e conferma. Serve una sola richiesta corrispondente presa in carico. Il comando usa Google Cloud FRBHost. Tienilo fuori dal sito. Mantieni spento il vecchio worker.
+4. Per il cambio email il comando aggiorna il login, revoca le sessioni e registra profilo, risposta, chiusura e operazione. Se il login è già cambiato ma la scrittura non è stata completata, ripeti con gli stessi dati e la richiesta invariata. In caso di conflitto verifica i due servizi. L’utente accede con la nuova email, sceglie **Invia un altro link**, apre il link e conferma con **Ho verificato l’email**. Il comando protegge l’account del proprietario da questa operazione.
+5. Per le altre decisioni torna alla segnalazione e salva lo stato e la risposta. La modifica del profilo è separata dalla risposta. Le note private rimangono riservate al proprietario.
+
 ## Foto profilo
 
-Il portale 1.2 mostra la foto salvata dall’app FRB dalla build 13. Il profilo dell’amministratore appare anche nella barra in alto. Per modificarlo apri **Oggi → Il mio profilo** nell’app e salva. Per chi aveva già una foto sul telefono, **Usa come foto dell’account** e poi **Salva modifiche** la rendono visibile anche sul sito.
+Il portale 1.2 mostra la foto salvata dall’app FRB dalla build 13. Il profilo dell’amministratore appare anche nella barra in alto. Per modificarlo apri **Oggi → Il mio profilo** nell’app e salva. Per chi aveva già una foto sul telefono, **Usa come foto dell’account** e poi **Salva foto** la rendono visibile anche sul sito.
 
 Le immagini appaiono nelle liste, nelle schede e nei gruppi scolastici. Quando una foto manca o non è disponibile restano le iniziali. Le foto sono escluse dai report. Aggiorna le regole e l’eccezione di indicizzazione prima della pubblicazione.
 

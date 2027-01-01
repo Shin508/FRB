@@ -107,10 +107,13 @@ test('Registration requires verified email, password provider and strict schema'
     {created:Timestamp.fromMillis(0)},{version:55},{material:true},{action:'approve'}]){
     await assertFails(apply(db,uid,'student',payload))
   }
-  await apply(db,uid)
+  await apply(db,uid,'student',{privacy:8})
   const ref=user(db,uid)
   assert.equal((await getDoc(ref)).get('state'),'active')
-  await updateDoc(ref,{first:'Cambio',updated:now()})
+  for (const patch of [{first:'Cambio'}, {last:'Altro'}, {first:'Ada',last:'Cambiato'},
+    {site:'Paternò'}, {section:'1B'}, {track:'Liceo'}, {email:'altro@example.org'},
+    {first:'Cambio',blockedAt:now()}]) await assertFails(updateDoc(ref,{...patch,updated:now()}))
+  assert.equal((await getDoc(ref)).get('first'),'Ada')
   for(const data of [{role:'admin'},{classes:[a]},{state:'pending'},{email:email('owner')},{last:''},{material:true},{authorized:true}]){
     await assertFails(updateDoc(ref,{...data,updated:now()}))
   }
@@ -130,6 +133,16 @@ test('Registration requires verified email, password provider and strict schema'
   assert.equal((await getCountFromServer(unread)).data().count,0)
   await assertFails(updateDoc(n.ref,{title:'falso'}))
   await assertFails(getDocs(collection(client('other'),'notifications',uid,'items')))
+})
+
+test('Only an audited owner decision changes active user names',async()=>{
+  const uid='correctionTest', db=client(uid)
+  await apply(db,uid)
+  await assertFails(updateDoc(user(owner,uid),{first:'Esempio',updated:now()}))
+  await assertFails(decide(uid,'edit',{first:'Esempio'},{noLog:true}))
+  await assertFails(decide(uid,'edit',{first:'Esempio',email:'other@example.org'}))
+  await decide(uid,'edit',{first:'Esempio',last:'Modificato'})
+  assert.equal((await getDocFromServer(user(db,uid))).get('last'),'Modificato')
 })
 
 test('Pending, correction, rejection, resubmission and atomic approval with mandatory evidence',async()=>{
@@ -199,11 +212,11 @@ test('Multi-campus teacher, HTTPS materials and publication, maintenance and sta
   assert.equal((await getDocFromCache(user(db,uid))).get('state'),'pending')
   await assert.rejects(getDocFromServer(user(db,uid)))
   const queued=assertFails(post(db,uid,'teacher',b,4))
-  const profileUpdate=updateDoc(user(db,uid),{last:'Aggiornato',updated:now()})
+  const profileUpdate=assertFails(updateDoc(user(db,uid),{last:'Aggiornato',updated:now()}))
   await decide(uid,'revokeRole',{role:'student',classes:[],authorized:false,material:false})
   await enableNetwork(db)
   await Promise.all([queued,profileUpdate])
-  assert.equal((await getDocFromServer(user(db,uid))).get('last'),'Aggiornato')
+  assert.equal((await getDocFromServer(user(db,uid))).get('last'),'Prova')
   await assertFails(board(db,b))
   await assertFails(post(db,uid,'teacher',a,4))
   await assertFails(board(client(uid,{frbRole:'teacher',frbVersion:4}),b))

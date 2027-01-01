@@ -379,7 +379,7 @@ struct AssistantView: View {
                         Label("Circolari · " + student.label,systemImage:"person.2")
                             .font(.footnote).foregroundStyle(FRBStyle.heading)
                     } else {
-                        Text("Per filtrare le circolari, aggiungi classe, indirizzo o sede al profilo.")
+                        Text("Per attivare il filtro delle circolari, chiedi all’amministratore di completare il profilo scolastico.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }

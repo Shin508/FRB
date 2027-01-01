@@ -2,6 +2,8 @@ rules_version = '2';
 // users/{uid} is both the current application and the grant. Legacy requests,
 // memberships, claims and signals cannot grant privileges. appConfig/owner is
 // provisioned out of band. Decisions change users, auditLogs and inbox atomically.
+// Once active, only the verified owner can edit names. Personal corrections are
+// private tickets with topic Dati personali. A ticket never grants write access.
 // announcements uses a site|section|track audience. No public document reads.
 // appConfig/settings.portal: validated display strings, links, feature switches,
 // millisecond maintenance window, active school year. configHistory mirrors settings.
@@ -73,7 +75,7 @@ service cloud.firestore {
         'role','state','reason','classes','material','version','created','updated','revoked',
         'blockedAt','operation','action','authorized','photoVersion'])
         && validLine(d.first,80) && validLine(d.last,80) && d.email is string && d.email.size() <= 320
-        && d.requested in ['teacher','student','representative'] && d.privacy in [5,6,7]
+        && d.requested in ['teacher','student','representative'] && d.privacy in [5,6,7,8]
         && d.role in ['student','teacher','representative','none','admin']
         && d.state in ['active','pending','rejected','correction','suspended']
         && d.reason is string && d.reason.size() <= 240
@@ -86,7 +88,7 @@ service cloud.firestore {
     function noticePath(uid,id) { return /databases/$(database)/documents/notifications/$(uid)/items/$(id); }
     function application(uid,d) {
       return accepting(d) && uid != owner() && d.email == request.auth.token.email
-        && d.privacy in [6,7] && !('photoVersion' in d)
+        && d.privacy in [6,7,8] && !('photoVersion' in d)
         && key(d.operation) && d.authorized == false && !d.material
         && d.classes.size() == 0 && d.reason == ''
         && (d.requested == 'teacher' ? (d.site == '' || site(d.site)) && d.track == '' && d.section == ''
@@ -98,7 +100,7 @@ service cloud.firestore {
     }
     function personal(uid,d,p,fields) {
       return current(p) && (
-        (fields.hasOnly(['first','last','updated']) && p.state == 'active' && (!maintenance() || admin()))
+        (fields.hasOnly(['first','last','updated']) && admin())
         || (fields.hasOnly(['photoVersion','updated']) && p.state == 'active'
           && (!maintenance() || admin()) && validPhotoChange(uid,d,p))
         || (fields.hasOnly(['blockedAt','updated']) && d.blockedAt == request.time && recent())

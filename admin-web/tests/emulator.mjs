@@ -21,6 +21,7 @@ import { mkdirSync } from 'node:fs'
 import { rules } from './firestore.mjs'
 import { chromium, firefox, webkit } from 'playwright'
 import { randomUUID } from 'node:crypto'
+import { changeEmail } from '../scripts/email.mjs'
 import { services, removeLogin } from '../scripts/account.mjs'
 const projectId = 'demo-frb'
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080')
@@ -147,7 +148,21 @@ const ticketData = {
   revision: ticket,
 }
 await assertFails(setDoc(t, { ...ticketData, private: 'campo imprevisto' }))
+await assertFails(setDoc(t, { ...ticketData, uid: uid('teacher') }))
+await assertFails(setDoc(t, { ...ticketData, body: 'x'.repeat(2001) }))
+await assertFails(setDoc(t, { ...ticketData, status: 'Risolta' }))
 await setDoc(t, ticketData)
+const correctionId = randomUUID()
+const correction = doc(student, 'tickets', correctionId)
+await setDoc(correction, {
+  ...ticketData, revision: correctionId, topic: 'Dati personali',
+  body: 'Richiesta di modifica del profilo\nCampo: Classe\nNuovo valore: 4B\nMotivazione: Cambio sezione',
+})
+assert.equal((await getDoc(doc(student, 'users', uid('student')))).get('section'), '3C')
+await assertFails(updateDoc(correction, { body: 'Altro', updated: ts() }))
+await assertFails(getDoc(doc(teacher, 'tickets', correctionId)))
+await assertFails(getDocs(collection(student, 'tickets')))
+await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), 'tickets')))
 await assertFails(getDoc(doc(teacher, 'tickets', ticket)))
 await assertFails(updateDoc(t, { status: 'Chiusa' }))
 await assertFails(setDoc(doc(student, 'school', randomUUID()), {}))
@@ -435,6 +450,13 @@ try {
   assert.equal((await getDoc(doc(owner, 'users', uid('student')))).data().site, 'Paternò')
   console.log('OK · decisioni, sospensione e cambio classe')
   await route('Segnalazioni')
+  await page.locator('button').filter({ hasText: 'Dati personali ·' }).click()
+  await page.getByText('Motivazione: Cambio sezione', { exact: false }).waitFor()
+  await label('Risposta all’utente').fill('Classe aggiornata')
+  await btn('Salva e rispondi').click()
+  await confirm()
+  assert.equal((await getDoc(doc(owner, 'users', uid('student')))).get('section'), '4B')
+  console.log('OK · richiesta privata di modifica profilo nel portale e risposta')
   await page.locator('button').filter({ hasText: 'Bug ·' }).click()
   await label('Risposta all’utente').fill('Risposta')
   await label('Nota privata · solo amministratore').fill('Nota')
@@ -594,6 +616,31 @@ try {
     await removeLogin(local, uid('teacher'), async () => true)
     await assert.rejects(removeLogin(local, uid('teacher'), async () => true))
     console.log('OK · ripresa e blocco doppia eliminazione')
+    const who = uid('representative'), next = 'nuova@example.org'
+    const request = randomUUID()
+    await setDoc(doc(as('representative'), 'tickets', request), {
+      ...ticketData, uid: who, topic: 'Dati personali', revision: request,
+      body: 'Richiesta di modifica del profilo\nCampo: Email\nNuovo valore: nuova@example.org\nMotivazione: Nuova casella',
+    })
+    await assert.rejects(changeEmail(local, who, next, async () => true))
+    await route('Segnalazioni')
+    await page.locator('button').filter({ hasText: 'Dati personali ·' }).click()
+    await label('Stato', page.locator('dialog').last()).selectOption('Presa in carico')
+    await label('Risposta all’utente').fill('Identità controllata')
+    await btn('Salva e rispondi').click()
+    await confirm()
+    await assert.rejects(changeEmail(local, uid('owner'), next, async () => true))
+    await assert.rejects(changeEmail(local, who, 'diversa@example.org', async () => true))
+    await assert.rejects(changeEmail(local, who, next, async () => false))
+    assert.equal((await local.auth.getUser(who)).email, email('representative'))
+    await changeEmail(local, who, next, async (old) => old === email('representative'))
+    assert.equal((await local.auth.getUser(who)).email, next)
+    assert.equal((await local.auth.getUser(who)).emailVerified, false)
+    assert.equal((await local.db.doc('users/' + who).get()).get('email'), next)
+    assert.equal((await local.db.doc('tickets/' + request).get()).get('status'), 'Risolta')
+    await assertFails(getDoc(doc(as('representative'), 'users', who)))
+    await assert.rejects(changeEmail(local, who, next, async () => true))
+    console.log('OK · email su richiesta, conferma, sessione precedente negata e casella da verificare')
   } finally {
     await local.db.terminate()
   }

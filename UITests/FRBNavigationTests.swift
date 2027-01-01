@@ -122,41 +122,69 @@ final class FRBNavigationTests:XCTestCase {
             return XCTFail("Profilo non raggiungibile dopo il benvenuto")
         }
         profile.tap()
-        let field = app.textFields["account.schoolClass"]
+        let field = app.buttons["profile.Classe"]
         XCTAssertTrue(field.waitForExistence(timeout:8))
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for:.runningBackground,timeout:5) || app.state == .runningBackgroundSuspended)
+        let enteredBackground = app.wait(for: .runningBackground, timeout: 12)
+        XCTAssertTrue(enteredBackground || app.state == .runningBackgroundSuspended)
         app.activate()
         XCTAssertTrue(field.waitForExistence(timeout:12))
         XCTAssertEqual(field.value as? String,"3A")
         // Il foglio può essere già accessibile mentre la finestra del benvenuto copre ancora il pulsante.
         let save = app.buttons["saveAccount"]
         guard save.wait(for:\.isHittable, toEqual:true, timeout:12) else {
-            return XCTFail("Salva modifiche non raggiungibile al rientro nel profilo")
+            return XCTFail("Fine non raggiungibile al rientro nel profilo")
         }
         save.tap()
         XCTAssertTrue(profile.waitForExistence(timeout:8))
     }
 
-    func testProfileRecognizesAndChangesStudyTrack() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-FRBUITest","-FRBCircularTest","-AppleLanguages","(it)","-AppleLocale","it_IT"]
-        app.launch()
+    func testProtectedProfileAndCorrection() {
+        let app = launch()
         let profile = app.buttons["openProfile"]
         XCTAssertTrue(profile.waitForExistence(timeout:15))
         profile.tap()
-        let menu = app.buttons["account.track"]
-        XCTAssertTrue(menu.waitForExistence(timeout:8))
-        if !menu.isHittable { app.swipeUp() }
-        let recognized = app.descendants(matching:.any)["account.recognized"].firstMatch
-        XCTAssertTrue(recognized.label.contains("3C · Informatica"))
-        menu.tap()
-        app.buttons["Elettronica"].tap()
-        XCTAssertTrue(recognized.label.contains("3C · Elettronica"))
-        app.buttons["saveAccount"].tap()
-        openTab("Circolari",title:"Circolari",in:app)
-        XCTAssertTrue(app.staticTexts["3C · Elettronica"].waitForExistence(timeout:8))
-        XCTAssertTrue(app.staticTexts["2 risultati"].waitForExistence(timeout:8))
+        let name = app.buttons["profile.Nome"]
+        XCTAssertTrue(name.waitForExistence(timeout:8))
+        for key in ["Nome", "Cognome", "Email", "Classe", "Indirizzo di studi", "Sede"] {
+            XCTAssertTrue(app.buttons["profile." + key].exists)
+        }
+        XCTAssertFalse(app.textFields["account.firstName"].exists)
+        XCTAssertFalse(app.textFields["account.schoolClass"].exists)
+        XCTAssertFalse(app.buttons["account.track"].exists)
+        XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("Profilo")
+        name.tap()
+        let proceed = app.buttons["profile.continue"]
+        XCTAssertTrue(proceed.waitForExistence(timeout: 8))
+        XCTAssertTrue(proceed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("AvvisoProfilo")
+        proceed.tap()
+        let proposed = app.textFields["profile.value"]
+        XCTAssertTrue(proposed.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["profile.send"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["profile.send"].isEnabled)
+        proposed.tap()
+        proposed.typeText("Anna")
+        let reason = app.descendants(matching: .any)["profile.reason"].firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        if !reason.isHittable { app.swipeUp() }
+        reason.tap()
+        reason.typeText("Correzione")
+        let send = app.buttons["profile.send"]
+        if !send.isHittable { app.swipeUp() }
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        send.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout:5))
+        XCTAssertTrue(alert.buttons["Conferma e invia"].exists)
+        capture("ConfermaProfilo")
+        alert.buttons["Torna al modulo"].tap()
+        let cancel = app.buttons["Annulla"].firstMatch
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(name.value as? String, "Ada")
     }
 
     func testCropProfilePhoto() {
@@ -229,7 +257,7 @@ final class FRBNavigationTests:XCTestCase {
         let practice = app.buttons["tourPractice"]
         XCTAssertTrue(practice.waitForExistence(timeout: 5))
         app.buttons["spotlight.0"].tap()
-        XCTAssertTrue(practice.label.contains("Riprova"))
+        XCTAssertTrue(practice.label.contains("Ripeti"))
         practice.tap()
         XCTAssertTrue(practice.label.contains("Apri l’orario"))
         app.buttons["Avanti"].tap()
@@ -252,14 +280,16 @@ final class FRBNavigationTests:XCTestCase {
         let profile = app.buttons["openProfile"]
         XCTAssertTrue(profile.waitForExistence(timeout: 8))
         profile.tap()
-        XCTAssertTrue(email.waitForExistence(timeout: 5))
-        XCTAssertEqual(email.value as? String, "anna@example.org")
-        XCTAssertTrue(site.isSelected)
-        enter("schoolClass", "S\n")
+        let address = app.buttons["profile.Email"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, "anna@example.org")
+        XCTAssertFalse(email.exists)
+        XCTAssertEqual(app.buttons["profile.Sede"].value as? String, "Paternò")
         app.buttons["saveAccount"].tap()
         XCTAssertTrue(profile.waitForExistence(timeout: 5))
         profile.tap()
-        XCTAssertEqual(app.textFields["account.schoolClass"].value as? String, "3BS")
+        XCTAssertTrue(app.buttons["profile.Classe"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["profile.Classe"].value as? String, "3B")
         if !app.buttons["Elimina profilo e dati"].isHittable { app.swipeUp() }
         app.buttons["Elimina profilo e dati"].tap()
         app.buttons["Elimina tutto"].tap()
@@ -287,7 +317,7 @@ final class FRBNavigationTests:XCTestCase {
         let spotlight = app.buttons["spotlight.5"]
         XCTAssertTrue(spotlight.waitForExistence(timeout: 5))
         spotlight.tap()
-        XCTAssertTrue(app.buttons["tourPractice"].label.contains("Riprova"))
+        XCTAssertTrue(app.buttons["tourPractice"].label.contains("Ripeti"))
         app.buttons["Salta"].tap()
         XCTAssertTrue(profile.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["tourTitle"].exists)

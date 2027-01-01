@@ -70,6 +70,292 @@ struct SchoolAvatar: View {
     }
 }
 
+enum ProfileField: String, CaseIterable, Identifiable {
+    case first = "Nome", last = "Cognome", email = "Email"
+    case section = "Classe", track = "Indirizzo di studi", site = "Sede"
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .first: "person"
+        case .last: "person.text.rectangle"
+        case .email: "envelope"
+        case .section: "graduationcap"
+        case .track: "book.closed"
+        case .site: "mappin.and.ellipse"
+        }
+    }
+
+    var choices: [String] {
+        switch self {
+        case .site: SchoolSite.allCases.map(\.rawValue)
+        case .track: StudyTrack.allCases.map(\.rawValue)
+        default: []
+        }
+    }
+
+    func normalized(_ input: String) -> String {
+        let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch self {
+        case .section: return clean.uppercased()
+        case .email: return clean.lowercased()
+        default: return clean
+        }
+    }
+
+    func issue(_ value: String, current: String) -> String? {
+        let clean = normalized(value)
+        guard clean.utf8.count <= 512 else { return "Il valore è troppo lungo." }
+        guard !clean.isEmpty else { return "Indica il nuovo valore." }
+        guard clean != normalized(current) else { return "Questo valore è già nel profilo." }
+        switch self {
+        case .email:
+            return LocalAccount.validEmail(clean) ? nil : "Inserisci un indirizzo email valido."
+        case .section:
+            return RegistrationData(section: clean).validSection ? nil : "Indica anno e sezione, ad esempio 3C."
+        case .first, .last:
+            return clean.count <= 80 && clean.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+                ? nil : "Usa una sola riga di massimo 80 caratteri."
+        case .track, .site:
+            return choices.contains(clean) ? nil : "Scegli una delle opzioni disponibili."
+        }
+    }
+
+    func message(value: String, reason: String, current: String) -> String? {
+        let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard issue(value, current: current) == nil, !why.isEmpty, why.unicodeScalars.count <= 800 else { return nil }
+        return "Richiesta di modifica del profilo\nCampo: \(rawValue)\nNuovo valore: \(normalized(value))\nMotivazione: \(why)"
+    }
+}
+
+struct ProfileIdentity {
+    let uid: String?
+    let version: Int?
+    let values: [ProfileField: String]
+
+    init(user: SchoolUser? = nil, local: LocalAccount? = nil) {
+        uid = user?.id
+        version = user?.version
+        if let user {
+            let groups = user.groups.map { $0.components(separatedBy: "|") }.filter { $0.count == 3 }
+            func display(_ value: String, _ index: Int) -> String {
+                guard value.isEmpty, user.role == .teacher else { return value }
+                return Set(groups.map { $0[index] }).sorted().joined(separator: ", ")
+            }
+            values = [.first: user.first, .last: user.last, .email: user.email,
+                      .section: display(user.section, 1), .track: display(user.track, 2), .site: display(user.site, 0)]
+        } else {
+            let details = local?.details ?? ProfileDetails()
+            let student = StudentClass(details.schoolClass, site: details.site)
+            values = [.first: details.firstName, .last: details.lastName, .email: local?.email ?? "",
+                      .section: student?.code ?? details.schoolClass, .track: student?.track?.rawValue ?? "",
+                      .site: student?.site?.rawValue ?? ""]
+        }
+    }
+}
+
+struct ProtectedProfile: View {
+    let identity: ProfileIdentity
+    @State private var selected: ProfileField?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("I tuoi dati").font(DeskStyle.heading).foregroundStyle(FRBStyle.heading)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(ProfileField.allCases) { field in
+                    let value = identity.values[field] ?? ""
+                    if field != .first { Divider().padding(.leading, 50) }
+                    Button {
+                        selected = field
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: field.symbol).frame(width: 24).foregroundStyle(FRBStyle.blue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(field.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(value.isEmpty ? "Non indicato" : value)
+                                    .font(.body.weight(.medium)).foregroundStyle(FRBStyle.heading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "lock.fill").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .multilineTextAlignment(.leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(SchoolPressStyle())
+                    .accessibilityLabel(field.rawValue)
+                    .accessibilityValue(value.isEmpty ? "Non indicato" : value)
+                    .accessibilityHint("Sola lettura. Tocca per richiedere una modifica.")
+                    .accessibilityIdentifier("profile." + field.rawValue)
+                }
+            }
+            .background(FRBStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+            if identity.uid == nil {
+                Text("Per inviare una richiesta serve un account FRB attivo.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("Tocca un dato per chiedere una correzione all’amministratore.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .sheet(item: $selected) { field in
+            ProfileCorrection(identity: identity, field: field)
+        }
+    }
+}
+
+private struct ProfileCorrection: View {
+    // Freeze the reviewed revision even if the listener receives an admin edit.
+    @State private var identity: ProfileIdentity
+    @ObservedObject private var account = CloudAccount.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var field: ProfileField
+    @State private var detent = PresentationDetent.medium
+    @State private var value = ""
+    @State private var reason = ""
+    @State private var composing = false
+    @State private var confirming = false
+    @State private var sending = false
+    @State private var sent = false
+    @State private var error = ""
+    @State private var requestID = UUID().uuidString
+
+    init(identity: ProfileIdentity, field: ProfileField) {
+        _identity = State(initialValue: identity)
+        _field = State(initialValue: field)
+    }
+
+    private var current: String { identity.values[field] ?? "" }
+    private var message: String? { field.message(value: value, reason: reason, current: current) }
+
+    var body: some View {
+        NavigationStack {
+            if sent {
+                VStack(spacing: 18) {
+                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(FRBStyle.success)
+                    Text("Richiesta inviata").font(DeskStyle.title)
+                    Text("L’amministratore esaminerà la modifica. Trovi lo stato e la risposta in Scuola → Segnalazioni e assistenza.")
+                    Button("Fine") { dismiss() }.schoolAction()
+                }.multilineTextAlignment(.center).padding(24)
+            } else if composing {
+                editor
+            } else {
+                warning
+            }
+        }
+        .interactiveDismissDisabled(sending)
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .onAppear { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+    }
+
+    private var warning: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Attenzione!", systemImage: "exclamationmark.triangle.fill")
+                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Solo l’amministratore può modificare i tuoi dati personali.").font(.headline)
+                    Text("Conferma per indicare il dato da correggere, il nuovo valore e il motivo. Potrai controllare la richiesta prima di inviarla all’amministratore.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(.white)
+                .background(Color(red: 0.69, green: 0.045, blue: 0.13).gradient, in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityIdentifier("profile.warning")
+                Button("Conferma") { detent = .large; composing = true }
+                    .schoolAction().accessibilityIdentifier("profile.continue")
+                Button("Annulla", role: .cancel) { dismiss() }.frame(minHeight: 44)
+            }.padding(20)
+        }
+    }
+
+    private var editor: some View {
+        Form {
+            Section("Quale dato vuoi modificare?") {
+                Picker("Campo", selection: $field) {
+                    ForEach(ProfileField.allCases) { Text($0.rawValue).tag($0) }
+                }.onChange(of: field) { _, _ in value = ""; error = "" }
+                LabeledContent("Valore attuale", value: current.isEmpty ? "Non indicato" : current)
+                if field.choices.isEmpty {
+                    TextField("Nuovo valore", text: $value)
+                        .keyboardType(field == .email ? .emailAddress : .default)
+                        .textInputAutocapitalization(field == .email ? .never : (field == .section ? .characters : .words))
+                        .autocorrectionDisabled().accessibilityIdentifier("profile.value")
+                } else {
+                    Picker("Nuovo valore", selection: $value) {
+                        Text("Scegli").tag("")
+                        ForEach(field.choices.filter { $0 != current }, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                if field == .email {
+                    Text("Dopo la modifica dovrai accedere con il nuovo indirizzo e verificarlo.").font(.footnote).foregroundStyle(.secondary)
+                }
+                if !value.isEmpty, let issue = field.issue(value, current: current) {
+                    Text(issue).font(.footnote).foregroundStyle(FRBStyle.missing)
+                }
+            }
+            Section {
+                TextField("Motivazione", text: $reason, axis: .vertical)
+                    .lineLimit(2...5).accessibilityIdentifier("profile.reason")
+            } footer: {
+                Text("Spiega il motivo senza inserire password o dati di altre persone. \(reason.unicodeScalars.count)/800")
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(FRBStyle.missing) }
+                Button(sending ? "Invio in corso…" : "Invia") { confirming = true }
+                    .schoolAction().disabled(message == nil || reason.unicodeScalars.count > 800)
+                    .accessibilityIdentifier("profile.send")
+            }.padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+        }
+        .disabled(sending)
+        .navigationTitle("Richiedi modifica").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Annulla") { dismiss() }.disabled(sending)
+            }
+        }
+        .alert("Inviare la richiesta?", isPresented: $confirming) {
+            Button("Torna al modulo", role: .cancel) {}
+            Button("Conferma e invia", role: .destructive) { submit() }
+        } message: {
+            Text("\(field.rawValue) → \(field.normalized(value))\n\nL’amministratore riceverà il nuovo valore e la motivazione insieme al tuo identificativo. Il profilo resterà invariato fino alla sua decisione.")
+        }
+    }
+
+    private func submit() {
+        guard !sending, !sent, let message = self.message else { return }
+        guard let uid = identity.uid, let version = identity.version,
+              account.user?.id == uid, account.school != nil, account.user?.state == "active" else {
+            error = "Per inviare una richiesta devi accedere con un account FRB attivo."
+            return
+        }
+        guard !account.offline, account.status?.readOnly != true, account.status?.portal?.support != false else {
+            error = "Invio non disponibile. Controlla la connessione o riprova più tardi."
+            return
+        }
+        error = ""
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                try await SchoolStore.submitCorrection(uid: uid, version: version, message: message, id: requestID)
+                guard account.user?.id == uid else { return }
+                sent = true
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch let problem as FRBError {
+                error = problem.localizedDescription
+            } catch {
+                self.error = "Invio non confermato. Controlla le tue segnalazioni prima di riprovare."
+            }
+        }
+    }
+}
+
 struct AccountForm: View {
     private enum Field { case email, firstName, lastName, schoolClass }
 
@@ -121,9 +407,14 @@ struct AccountForm: View {
                     .offset(y:appeared || still ? 0 : 8)
                     .animation(FRBStyle.arrival.delay(0.05),value:appeared)
                 VStack(alignment:.leading, spacing:18) {
-                    if account != nil || firstStep { personalFields }
-                    if !firstStep { schoolFields }
-                    if account != nil { management }
+                    if let account {
+                        ProtectedProfile(identity: ProfileIdentity(user: connected ? cloud.user : nil, local: session.profile ?? account))
+                        management
+                    } else if firstStep {
+                        personalFields
+                    } else {
+                        schoolFields
+                    }
                 }
                 .id(schoolStep)
                 .transition(pageTransition)
@@ -212,7 +503,7 @@ struct AccountForm: View {
                     } else if recovering {
                         ProgressView().tint(.white)
                     } else {
-                        Text(firstStep ? "Continua" : (account == nil ? "Crea profilo" : "Salva modifiche"))
+                        Text(firstStep ? "Continua" : (account == nil ? "Crea profilo" : (photoEdited ? "Salva foto" : "Fine")))
                         Image(systemName:firstStep ? "arrow.right" : "checkmark").accessibilityHidden(true)
                     }
                 }
@@ -231,9 +522,9 @@ struct AccountForm: View {
                 do { try session.setTutorialStep(0) }
                 catch { self.error = error.localizedDescription }
             }
-            .disabled(photoEdited || details != account?.details || email != account?.email || selection != nil)
-            if photoEdited || details != account?.details || email != account?.email {
-                Text("Salva le modifiche prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
+            .disabled(photoEdited || selection != nil)
+            if photoEdited {
+                Text("Salva o annulla la modifica alla foto prima di rivedere la guida.").font(.footnote).foregroundStyle(.secondary)
             }
             Divider()
             Button("Blocca ed esci", systemImage: "lock") {
@@ -266,12 +557,14 @@ struct AccountForm: View {
     }
 
     private var photoPicker: some View {
-        let name = [details.trimmed.firstName, details.trimmed.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        var display = session.profile?.details ?? details
+        display.photo = details.photo
+        let name = [display.trimmed.firstName, display.trimmed.lastName].filter { !$0.isEmpty }.joined(separator: " ")
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 18))
         return VStack(spacing: 8) {
             PhotosPicker(selection: $selection, matching: .images) {
                 layout {
-                    Avatar(details: details, size: 78)
+                    Avatar(details: display, size: 78)
                         .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 2))
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "camera.fill").font(.footnote)
@@ -282,8 +575,8 @@ struct AccountForm: View {
                         Text(name.isEmpty ? "Il tuo profilo" : name)
                             .font(.system(.title3, weight: .bold))
                             .lineLimit(2).minimumScaleFactor(0.8)
-                        if !details.schoolLabel.isEmpty {
-                            Text(details.schoolLabel).font(.subheadline.weight(.medium))
+                        if !display.schoolLabel.isEmpty {
+                            Text(display.schoolLabel).font(.subheadline.weight(.medium))
                         }
                         Text(details.photo == nil ? "Aggiungi foto (facoltativa)" : "Cambia foto")
                             .font(.footnote.weight(.medium)).underline()
@@ -323,7 +616,7 @@ struct AccountForm: View {
         VStack(spacing: 8) {
             if photoEdited {
                 if details.photo != nil {
-                    Label("Salva per sincronizzare il ritaglio sui tuoi dispositivi. Anche l’amministratore potrà vederlo.", systemImage: "icloud.and.arrow.up")
+                    Label("Salva per aggiornare la foto sui tuoi dispositivi.", systemImage: "icloud.and.arrow.up")
                 } else {
                     Text("Salva per rimuovere la foto dal profilo.")
                 }
@@ -337,11 +630,6 @@ struct AccountForm: View {
             } else if details.photo != nil && session.profile?.photoVersion == nil {
                 Text("Questa foto è solo su questo dispositivo.")
                 Button("Usa come foto dell’account") { editPhoto(details.photo) }
-            } else {
-                Label(details.photo == nil
-                      ? "La foto sarà visibile sui tuoi dispositivi e all’amministratore."
-                      : "Foto sincronizzata con l’account FRB e visibile all’amministratore.",
-                      systemImage: details.photo == nil ? "icloud" : "checkmark.icloud")
             }
         }
         .font(.footnote)
@@ -364,23 +652,18 @@ struct AccountForm: View {
 
     private var personalFields: some View {
         VStack(alignment:.leading,spacing:12) {
-            if CloudSettings.enabled {
-                Text("Nome, email e preferenze scolastiche qui sotto restano sul dispositivo. Per modificare i dati verificati apri Gestisci account FRB.").font(.footnote)
-            }
             Text("I tuoi dati").font(.headline).foregroundStyle(FRBStyle.heading).accessibilityAddTraits(.isHeader)
             field("Nome o alias", symbol:"person", prompt:"Il tuo nome", value:$details.firstName, id:.firstName, next:.lastName)
                 .textContentType(.givenName)
             field("Cognome facoltativo", symbol:"person.text.rectangle", prompt:"Il tuo cognome", value:$details.lastName, id:.lastName, next:.email)
                 .textContentType(.familyName)
-            field("Email facoltativa", symbol:"envelope", prompt:"nome@scuola.it", value:$email, id:.email, next:account == nil ? nil : .schoolClass)
+            field("Email facoltativa", symbol:"envelope", prompt:"nome@scuola.it", value:$email, id:.email, next:nil)
                 .textContentType(.emailAddress).keyboardType(.emailAddress)
             if invalidEmail && (attempted || (!email.isEmpty && focus != .email)) {
                 Text("Inserisci un indirizzo email valido.").font(.footnote).foregroundStyle(FRBStyle.missing)
             }
-            if account == nil {
-                Label("Basta un nome o un alias. Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
-                      systemImage:"lock.fill").font(.footnote).foregroundStyle(.secondary)
-            }
+            Label("Basta un nome o un alias. Il profilo resta sul dispositivo. Potrai collegare Gmail separatamente.",
+                  systemImage:"lock.fill").font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -477,6 +760,27 @@ struct AccountForm: View {
     }
 
     private func submit() {
+        if account != nil {
+            guard photoEdited else { dismiss(); return }
+            if connected && (details.photo != nil || !(originalVersion ?? "").isEmpty) {
+                savingPhoto = true
+                Task {
+                    defer { savingPhoto = false }
+                    do {
+                        try await cloud.savePhoto(details.photo, expected: originalVersion, session: session)
+                        if connected { dismiss() }
+                    } catch is CancellationError {
+                    } catch { self.error = error.localizedDescription }
+                }
+            } else if !CloudSettings.enabled || (connected && session.profile?.photoVersion == originalVersion) {
+                // A local photo or a pre-sync crop can be removed without touching identity.
+                do { try session.applyLocalPhoto(details.photo); dismiss() }
+                catch { self.error = error.localizedDescription }
+            } else {
+                error = "Il profilo è cambiato. Riaprilo prima di salvare la foto."
+            }
+            return
+        }
         attempted = true
         let clean = details.trimmed
         if clean.firstName.isEmpty { focus = .firstName; return }
@@ -508,29 +812,6 @@ struct AccountForm: View {
                 } else {
                     try session.register(email: email, details: details)
                 }
-            } else if connected && photoEdited && (details.photo != nil || !(originalVersion ?? "").isEmpty) {
-                _ = try LocalAccount(email: email, details: details)
-                savingPhoto = true
-                Task {
-                    defer { savingPhoto = false }
-                    do {
-                        var updated = details
-                        try await cloud.savePhoto(details.photo, expected: originalVersion, session: session)
-                        guard connected else { return }
-                        updated.photo = session.profile?.details.photo
-                        try session.update(updated, email: email)
-                        dismiss()
-                    } catch is CancellationError {
-                    } catch { self.error = error.localizedDescription }
-                }
-            } else {
-                // Saving a local preference must never overwrite a newer account photo.
-                var updated = details
-                if connected && (!photoEdited || session.profile?.photoVersion != originalVersion) {
-                    updated.photo = session.profile?.details.photo
-                }
-                try session.update(updated, email: email)
-                dismiss()
             }
         } catch { self.error = error.localizedDescription }
     }

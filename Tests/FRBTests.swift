@@ -28,7 +28,7 @@ final class FRBTests: XCTestCase {
         XCTAssertFalse(account.ready)
         XCTAssertNil(account.school)
         XCTAssertEqual(account.error, CloudSettings.configurationMessage)
-        XCTAssertTrue(account.error.contains("IPA privata"))
+        XCTAssertTrue(account.error.contains("Aggiorna FRB"))
     }
 
     #if DEBUG && FRB_INTEGRATION && targetEnvironment(simulator)
@@ -90,6 +90,13 @@ final class FRBTests: XCTestCase {
         let approved: SchoolStatus = try await account.fetch("state")
         let receiver = try XCTUnwrap(approved.user)
         XCTAssertEqual(receiver.role, .teacher)
+        let changeID = UUID().uuidString
+        let requestText = try XCTUnwrap(ProfileField.first.message(value: "Anna", reason: "Correzione", current: receiver.first))
+        try await SchoolStore.submitCorrection(uid: uid, version: receiver.version, message: requestText, id: changeID)
+        do {
+            try await SchoolStore.submitCorrection(uid: uid, version: receiver.version - 1, message: requestText, id: UUID().uuidString)
+            XCTFail("Richiesta accettata su una versione obsoleta")
+        } catch is FRBError {}
         // A second device has no local profile photo. Recover only by UID and server version.
         let crop = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).pngData { context in
             UIColor.systemIndigo.setFill()
@@ -103,6 +110,12 @@ final class FRBTests: XCTestCase {
         XCTAssertEqual(fetched, jpeg)
         let exported = try await account.request("export")
         let archive = try XCTUnwrap(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+        let tickets = try XCTUnwrap(archive["tickets"] as? [[String:Any]])
+        XCTAssertEqual(tickets.count, 1)
+        XCTAssertEqual(tickets.first?["id"] as? String, changeID)
+        XCTAssertEqual(tickets.first?["body"] as? String, requestText)
+        XCTAssertEqual(tickets.first?["topic"] as? String, "Dati personali")
+        XCTAssertEqual(fromServer.user?.first, receiver.first)
         XCTAssertEqual(archive["profilePhotoJPEG"] as? String, jpeg.base64EncodedString())
         do {
             _ = try await SchoolStore.savePhoto(uid: uid, jpeg: jpeg, expected: nil)
@@ -637,6 +650,43 @@ final class FRBTests: XCTestCase {
         let details = ProfileDetails(firstName: "Ada", lastName: "Rossi", schoolClass: "2A")
         XCTAssertThrowsError(try session.register(email: "ada@example.org", details: details))
         XCTAssertEqual(try Data(contentsOf: file), invalid)
+    }
+
+    func testProtectedProfileRequests() {
+        let cases: [(ProfileField, String, String)] = [
+            (.first,"Anna"," "), (.last,"Rossi","A\nB"), (.email,"anna@example.org","anna@"),
+            (.section,"3c","6F"), (.site,"Paternò","Roma"), (.track,"Liceo","Altro")
+        ]
+        XCTAssertEqual(cases.count, ProfileField.allCases.count)
+        for (field, valid, invalid) in cases {
+            XCTAssertNotNil(field.message(value: valid, reason: "Correzione", current: ""))
+            XCTAssertNil(field.message(value: invalid, reason: "Correzione", current: ""))
+            XCTAssertNil(field.message(value: valid, reason: "Correzione", current: valid))
+            XCTAssertNil(field.message(value: valid, reason: " \n ", current: ""))
+            XCTAssertNil(field.message(value: valid, reason: String(repeating: "à", count: 801), current: ""))
+        }
+        XCTAssertEqual(ProfileField.section.normalized(" 3c "), "3C")
+    }
+
+    @MainActor func testVerifiedIdentityReplacesLocalOverridesWithoutLosingPhoto() throws {
+        let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let session = AccountSession(file: url)
+        try session.register(email: "", details: ProfileDetails(firstName: "Alias", schoolClass: "1A"))
+        try session.setTutorialStep(nil)
+        try session.applyPhoto(Data([1, 2]), version: "foto")
+        let user = SchoolUser(id:"u", first:"Ada", last:"Rossi", email:"ada@example.org", state:"active",
+            reason:"", site:"Belpasso", section:"4B", track:"Liceo", requested:.student, role:.student,
+            classes:[], material:false, authorized:false, version:2, created:0)
+        try session.syncIdentity(user)
+        let saved = try XCTUnwrap(AccountSession(file: url).profile)
+        XCTAssertEqual(saved.details.firstName, "Ada")
+        XCTAssertEqual(saved.email, user.email)
+        XCTAssertEqual(saved.details.schoolClass, "4B Liceo")
+        XCTAssertEqual(saved.details.site, .belpasso)
+        XCTAssertEqual(saved.photoVersion, "foto")
+        XCTAssertEqual(saved.details.photo, Data([1, 2]))
+        XCTAssertNil(saved.tutorialStep)
     }
 
     @MainActor func testAccountPhotoCacheAcrossDevices() throws {

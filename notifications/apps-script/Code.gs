@@ -8,7 +8,7 @@ function attivaFRB() {
       topic = 'stefy-' + Utilities.getUuid();
       state.setProperty('topic', topic);
     }
-    if (chiaveBark_()) console.log('Bark configurato. Esegui provaFRB per verificare la consegna.');
+    if (chiaveBark_()) console.log('Bark configurato.');
     else {
       PropertiesService.getScriptProperties().setProperty('NTFY_TOPIC', topic);
       console.log('Copia NTFY_TOPIC dalle proprietà del progetto personale. Non condividerlo.');
@@ -18,12 +18,6 @@ function attivaFRB() {
     if (!installed.has('controllaPostaStefy')) ScriptApp.newTrigger('controllaPostaStefy').timeBased().everyMinutes(1).create();
     controllaCanali_(state, topic);
   });
-}
-
-function provaFRB() {
-  const topic = PropertiesService.getUserProperties().getProperty('topic');
-  if (!topic) throw new Error('Esegui prima attivaFRB.');
-  pubblica_(topic, 'Francesco Redi · Prova', 'La notifica è partita da Google. Tocca per aprire Francesco Redi.', 'stefy://oggi');
 }
 
 function disattivaFRB() {

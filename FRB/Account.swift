@@ -143,6 +143,28 @@ final class AccountSession: ObservableObject {
         try save(updated)
     }
 
+    // The verified profile is authoritative, including when a legacy archive is linked.
+    func syncIdentity(_ user: SchoolUser) throws {
+        let old = profile
+        let details = ProfileDetails(firstName: user.first, lastName: user.last,
+            schoolClass: [user.section, user.track].filter { !$0.isEmpty }.joined(separator: " "),
+            site: SchoolSite(rawValue: user.site), photo: old?.details.photo)
+        if let old {
+            guard details != old.details || user.email != old.email else { return }
+            try update(details, email: user.email)
+        } else {
+            try register(email: user.email, details: details)
+        }
+    }
+
+    func applyLocalPhoto(_ photo: Data?) throws {
+        guard case .active(var account) = state, account.photoVersion == nil else {
+            throw FRBError("La foto è cambiata. Riapri il profilo.")
+        }
+        account.details.photo = photo
+        try save(account)
+    }
+
     func applyPhoto(_ data: Data?, version: String) throws {
         guard case .active(var account) = state, version.isEmpty == (data == nil) else {
             throw FRBError("Foto del profilo non disponibile.")

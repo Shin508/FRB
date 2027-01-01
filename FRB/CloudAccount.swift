@@ -31,7 +31,7 @@ enum CloudSettings {
         }
     }
 
-    static let configurationMessage = "Questa copia di FRB non contiene una configurazione valida per gli account. Aggiorna l’app con l’IPA privata senza disinstallarla."
+    static let configurationMessage = "Aggiorna FRB senza disinstallare l’app. Se il problema persiste, contatta l’amministratore."
     private static let backupURL = Bundle.main.url(forResource: "FRBClient", withExtension: "plist")
     private static let bundled = Client(appID: setting("FRBFirebaseAppID"),
                                         sender: setting("FRBFirebaseSender"), key: setting("FRBFirebaseKey"))
@@ -59,7 +59,7 @@ enum CloudSettings {
     static let messaging = !emulator && setting("FRBMessaging") == "YES"
     @MainActor static func configure(testing:Bool = false) throws {
         #if DEBUG && targetEnvironment(simulator)
-        if testing && FirebaseApp.app() != nil { throw FRBError("Il test richiede un simulatore pulito.") }
+        if testing && FirebaseApp.app() != nil { throw FRBError("Ambiente già inizializzato.") }
         let emulator = testing || Self.emulator
         #else
         let emulator = false
@@ -219,12 +219,7 @@ struct SchoolStatus: Decodable {
         session = AccountSession(file:FRBSpace.profile)
         agenda = Agenda()
         switch session.state {
-        case .registration:
-            let details = ProfileDetails(firstName:user.first,lastName:user.last,
-                schoolClass:[user.section,user.track].filter{ !$0.isEmpty }.joined(separator:" "),
-                site:SchoolSite(rawValue:user.site))
-            try session.register(email:user.email,details:details)
-        case .active: break
+        case .registration, .active: try session.syncIdentity(user)
         default: throw FRBError("Sblocca il dispositivo e riprova. Il profilo non è stato modificato.")
         }
         FRBSpace.defaults.set(PrivacyNotice.version,forKey:"privacyNotice")
@@ -306,7 +301,7 @@ struct PasswordRequirements {
                 if problem.domain.lowercased().contains("firestore") {
                     switch problem.code {
                     case 7: self.error = "Operazione non autorizzata. Verifica stato, ruolo e dati inseriti."
-                    case 8: self.error = "Quota Firebase raggiunta. Riprova più tardi."
+                    case 8: self.error = "Il servizio ha raggiunto il limite di utilizzo. Riprova più tardi."
                     case 10: self.error = "Dati aggiornati da un altro dispositivo. Riapri la scheda."
                     default: self.error = "Operazione non confermata. Controlla la rete e aggiorna lo stato."
                     }
@@ -432,6 +427,12 @@ struct PasswordRequirements {
                     migration = hasArchive
                 }
                 if !migration { try mount(user,key:key,legacy:owner == key) }
+            } else if let school {
+                do { try school.session.syncIdentity(user) }
+                catch {
+                    closeSpace()
+                    throw FRBError("Impossibile aggiornare il profilo. Sblocca il dispositivo e riprova.")
+                }
             }
         } else { closeSpace() }
         listen()
@@ -555,7 +556,7 @@ struct PasswordRequirements {
         Messaging.messaging().apnsToken = apns
         do {
             _ = try await Messaging.messaging().token()
-        } catch { self.error = "FCM non disponibile. Il centro notifiche resta attivo." }
+        } catch { self.error = "Notifiche push non disponibili. Il centro notifiche resta attivo." }
     }
     func disableMessaging() async {
         try? await Messaging.messaging().deleteToken()
@@ -697,7 +698,7 @@ struct PasswordRequirements {
         }
         offline = true
         if code.domain.lowercased().contains("firestore") && code.code == 8 {
-            error = "Quota Firebase raggiunta. Riprova più tardi."
+            error = "Il servizio ha raggiunto il limite di utilizzo. Riprova più tardi."
         } else if problem is DecodingError {
             error = "FRB non riesce a leggere i dati dell’account. Verifica di avere l’ultima versione dell’app."
         } else {

@@ -143,9 +143,6 @@ enum SchoolStore {
                     for key in ["classId","kind","title","body","due"] { post[key] = input[key] }
                     tx.setData(post,forDocument:db.collection("announcements").document(op))
                     if role == "admin" { audit("publish","admin","admin") }
-                case "rename":
-                    tx.updateData(["first":input["first"] as? String ?? "", "last":input["last"] as? String ?? "",
-                                   "updated":now],forDocument:profile)
                 case "revoke":
                     tx.updateData(["blockedAt":now,"updated":now],forDocument:profile)
                 case "read":
@@ -225,6 +222,31 @@ enum SchoolStore {
             throw FRBError("La foto è cambiata su un altro dispositivo. Riapri il profilo prima di modificarla.")
         }
         return version
+    }
+
+    // A correction goes to the existing private support queue. Never queue an
+    // offline write or send a proposed change against a superseded profile.
+    static func submitCorrection(uid: String, version: Int, message: String, id: String) async throws {
+        let db = Firestore.firestore()
+        let profile = db.collection("users").document(uid)
+        let ticket = db.collection("tickets").document(id)
+        let now = FieldValue.serverTimestamp()
+        let sent = try await db.runTransaction { tx, errorPointer -> Any? in
+            do {
+                let current = try tx.getDocument(profile)
+                guard current.get("version") as? Int == version,
+                      current.get("state") as? String == "active" else { return false }
+                tx.setData(["uid": uid, "topic": "Dati personali", "body": message, "priority": "Ordinaria",
+                            "status": "Nuova", "created": now, "updated": now, "revision": id], forDocument: ticket)
+                return true
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+        }
+        guard sent as? Bool == true else {
+            throw FRBError("Il profilo è cambiato. Riaprilo e verifica i dati prima di inviare.")
+        }
     }
 
     static func unread(uid: String) async throws -> Int {
